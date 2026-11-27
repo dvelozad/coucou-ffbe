@@ -361,8 +361,14 @@ pub fn close(pane: &str) -> Result<Value, String> {
     run(&["pane", "close", pane_arg(pane)?])
 }
 
-/// Selects the agent's pane in herdr (`herdr agent focus`), as `focus` does for
-/// a hook session, but by pane id.
+/// Selects the pane in herdr (`herdr agent focus <pane>`).
+///
+/// Agent commands take either a live agent name or the id of the pane hosting
+/// that agent, which is why this is an `agent` verb and not `pane focus`:
+/// `pane focus` is directional only (`--direction left|right|up|down`) and
+/// cannot select a pane by id. Verified against herdr on 2026-11-27: this moved
+/// focus from `w4:p1` to `w2:p4` and back. A pane with no agent answers
+/// `agent_not_found`, which the caller shows rather than hides.
 pub fn focus_pane(pane: &str) -> Result<Value, String> {
     run(&["agent", "focus", pane_arg(pane)?])
 }

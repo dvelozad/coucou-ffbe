@@ -18,9 +18,9 @@ import { State } from "../core/state";
 import { SPOTIFY_ID, Spotify, islandDances } from "../core/spotify";
 import { BotEngine, hexToRGB } from "../mochi/engine";
 import { Greeting } from "../mochi/greeting";
-import { createMiniBot, pruneMiniBots, syncMiniBotStates, tickMiniBots } from "../mochi/minibots";
+import { createSessionChip, pruneMiniBots, syncMiniBotStates, tickMiniBots } from "../mochi/minibots";
 import { SeasonCache, parseOutfit } from "../mochi/wardrobe";
-import { characterSetting, loadSprites } from "../mochi/sprite";
+import { characterSetting, loadSprites, lastSpriteError } from "../mochi/sprite";
 import { herdrWorkspaceList } from "./herdr-sync";
 import { groupByWorkspace, pillTag, stripTasks } from "./workspace-groups";
 import { UploadCanvas } from "../upload/canvas";
@@ -1541,7 +1541,9 @@ export class Island {
         this.miniGrid.classList.toggle("tagged", tagged);
         this.miniGrid.replaceChildren();
         others.forEach((t, i) => {
-          const mini = createMiniBot(t, 13);
+          // One calm marker per session on the strip: the character belongs to
+          // the island itself, not to every pill beside it.
+          const mini = createSessionChip(t, 13);
           if (!tagged) return void this.miniGrid.append(mini);
           const tag = tags[i];
           // A service keeps an empty tag line, so every mini sits on one baseline.
@@ -1630,6 +1632,10 @@ export class Island {
     void loadSprites().then((set) => {
       if (load !== this.spriteLoads) return;
       this.engine.sprite = set;
+      document.documentElement.dataset.spriteStatus = set ? "ok" : (lastSpriteError || "null");
+      // Logged only when it fails, so a broken sprite source is visible in
+      // coucou.log instead of silently drawing Mochi for ever.
+      if (!set) void Bridge.log(`sprite: ${lastSpriteError || "null"}`);
       this.dirty = true;
       this.ensureRunning();
     });

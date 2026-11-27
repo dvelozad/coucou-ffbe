@@ -301,6 +301,15 @@ pub fn from_args(args: &[String]) -> Option<&'static str> {
     def.ported.then_some(def.id)
 }
 
+/// `coucou --open <page>` → a page of the Coucou window, for launchers such as
+/// the Plasma widget. Only a plain identifier is passed on to the page.
+pub fn open_from_args(args: &[String]) -> Option<String> {
+    let at = args.iter().position(|a| a == "--open")?;
+    let page = args.get(at + 1)?;
+    let plain = !page.is_empty() && page.len() <= 32 && page.chars().all(|c| c.is_ascii_alphabetic());
+    plain.then(|| page.clone())
+}
+
 // ── Registration ──────────────────────────────────────────────────────────────
 
 /// The plugin, with every press routed through `dispatch`.
@@ -845,6 +854,15 @@ mod tests {
         // A hand-edited entry without `enabled` stays on.
         let partial: Bindings = serde_json::from_str(r#"{"openChat":{"keys":"Ctrl+Alt+K"}}"#).unwrap();
         assert!(partial["openChat"].enabled);
+    }
+
+    #[test]
+    fn open_takes_only_a_plain_page_id() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(open_from_args(&a(&["coucou", "--open", "labMail"])), Some("labMail".into()));
+        assert_eq!(open_from_args(&a(&["coucou", "--open"])), None);
+        assert_eq!(open_from_args(&a(&["coucou", "--open", "x;id"])), None);
+        assert_eq!(open_from_args(&a(&["coucou"])), None);
     }
 
     #[test]

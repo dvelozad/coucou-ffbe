@@ -17,10 +17,17 @@ const { buildHerdrCard } = await import("../src/views/herdr.ts");
 
 const herdrTask = (extra = {}) => ({
   id: "w2:p3", name: "AGY-WORKER", color: "#E879F9", state: "idle", stepIndex: 0, steps: [],
-  source: "herdr", isIntegration: false, sessionId: null, sessionCwd: "/home/me", ...extra,
+  source: "herdr", isIntegration: false, sessionId: null, sessionCwd: "/home/me",
+  agentKind: "agy", ...extra,
 });
 
 // ── actionsFor ────────────────────────────────────────────────────────────────
+
+test("a pane with no agent offers no Focus, because herdr cannot focus it", () => {
+  const shell = actionsFor(herdrTask({ agentKind: null }));
+  assert.equal(shell.some((a) => a.id === "focus"), false);
+  assert.equal(actionsFor(herdrTask()).some((a) => a.id === "focus"), true, "an agent pane does");
+});
 
 test("a task that is not a herdr pane gets no actions", () => {
   for (const source of ["claudeCode", "n8n", "agent"]) {

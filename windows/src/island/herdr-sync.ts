@@ -118,7 +118,9 @@ export function herdrSessions(panes: unknown, agents: unknown, workspaces?: unkn
     seen.add(pane);
     const workspace = str(p.workspace_id) ?? pane.split(":")[0];
     const session = isObj(a?.agent_session) ? a.agent_session : isObj(p.agent_session) ? p.agent_session : null;
-    const name = str(a?.name) ?? str(p.label) ?? str(p.terminal_title_stripped) ?? agent;
+    // Herdr's pane label is the user's session identity (MANAGER, CODEX-IMAGE).
+    // agent.list's `name` is often the CLI process name, so use it only as fallback.
+    const name = str(p.label) ?? str(a?.label) ?? str(a?.name) ?? str(p.terminal_title_stripped) ?? agent;
     out.push({
       pane,
       agent,
@@ -147,6 +149,7 @@ function newTask(s: HerdrSession): AgentTask {
     sessionCwd: s.cwd,
     workspace: s.workspace,
     workspaceLabel: s.workspaceLabel,
+    agentKind: s.agent,
   };
 }
 
@@ -185,10 +188,11 @@ export function reconcile(tasks: AgentTask[], panes: unknown, agents: unknown, w
     const sessionId = s.sessionId ?? t.sessionId ?? null;
     const cwd = s.cwd ?? t.sessionCwd ?? null;
     const same = t.name === s.name && t.state === s.state && (t.sessionId ?? null) === sessionId
-      && (t.sessionCwd ?? null) === cwd && t.workspace === s.workspace && t.workspaceLabel === s.workspaceLabel;
+      && (t.sessionCwd ?? null) === cwd && t.workspace === s.workspace && t.workspaceLabel === s.workspaceLabel
+      && t.agentKind === s.agent;
     out.push(same ? t : {
       ...t, name: s.name, state: s.state, sessionId, sessionCwd: cwd,
-      workspace: s.workspace, workspaceLabel: s.workspaceLabel,
+      workspace: s.workspace, workspaceLabel: s.workspaceLabel, agentKind: s.agent,
     });
   }
   for (const s of live.values()) out.push(newTask(s));
@@ -199,32 +203,58 @@ export function reconcile(tasks: AgentTask[], panes: unknown, agents: unknown, w
 
 let timer: number | null = null;
 let busy = false;
+let refreshQueued = false;
+let nextHiddenPoll = 0;
 let workspaceList: HerdrWorkspace[] = [];
 let workspaceKey = "";
+let workspaceRefreshAt = 0;
+const WORKSPACE_REFRESH_MS = 30000;
 
 /** The workspaces as herdr last listed them (number, focus), for ordering the pills. */
 export function herdrWorkspaceList(): readonly HerdrWorkspace[] {
   return workspaceList;
 }
 
-async function tick() {
-  if (busy || State.paused) return;
+async function refreshWorkspaces() {
+  const result = await Bridge.herdrWorkspaces();
+  if (result == null) return;
+  const parsed = listOf(result, "workspaces");
+  if (!parsed) return;
+  const list = herdrWorkspaces(result);
+  const key = JSON.stringify(list);
+  if (key === workspaceKey) return;
+  workspaceList = list;
+  workspaceKey = key;
+  State.tasks = State.tasks.map((task) => {
+    if (task.source !== "herdr") return task;
+    const label = list.find((w) => w.id === task.workspace)?.label ?? task.workspace ?? task.id.split(":")[0];
+    return task.workspaceLabel === label ? task : { ...task, workspaceLabel: label };
+  });
+  State.notify();
+}
+
+async function tick(force = false) {
+  if (busy) {
+    if (force) refreshQueued = true;
+    return;
+  }
+  if (State.paused) return;
+  if (!force && State.mode === "hidden" && Date.now() < nextHiddenPoll) return;
+  nextHiddenPoll = State.mode === "hidden" ? Date.now() + 30000 : 0;
   busy = true;
   try {
-    const [panes, agents, workspaces] = await Promise.all([
-      Bridge.herdrPanes(), Bridge.herdrAgents(), Bridge.herdrWorkspaces(),
-    ]);
+    const [panes, agents] = await Promise.all([Bridge.herdrPanes(), Bridge.herdrAgents()]);
     if (panes == null) return;
-    const list = herdrWorkspaces(workspaces);
-    const key = JSON.stringify(list);
-    const metaChanged = key !== workspaceKey;
-    workspaceList = list;
-    workspaceKey = key;
+    if (Date.now() >= workspaceRefreshAt) {
+      workspaceRefreshAt = Date.now() + WORKSPACE_REFRESH_MS;
+      void refreshWorkspaces();
+    }
     const before = State.tasks;
-    const next = reconcile(before, panes, agents, workspaces);
+    const next = reconcile(before, panes, agents, { result: { workspaces: workspaceList.map((w) => ({
+      workspace_id: w.id, label: w.label, number: w.number, focused: w.focused,
+    })) } });
     if (next.length === before.length && next.every((t, i) => t === before[i])) {
       // Only the workspaces moved (focus, order): the pill row still regroups.
-      if (metaChanged) State.notify();
       return;
     }
     const kept = new Set(next.map((t) => t.id));
@@ -236,12 +266,16 @@ async function tick() {
     State.notify();
   } finally {
     busy = false;
+    if (refreshQueued) {
+      refreshQueued = false;
+      void tick(true);
+    }
   }
 }
 
 /** Re-reads herdr now, after an action, instead of waiting for the next poll. */
 export function refreshHerdrNow(): Promise<void> {
-  return IS_TAURI ? tick() : Promise.resolve();
+  return IS_TAURI ? tick(true) : Promise.resolve();
 }
 
 /** Mirrors herdr's agent panes into the island every few seconds. Once per window. */

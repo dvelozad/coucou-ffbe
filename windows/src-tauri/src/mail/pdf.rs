@@ -71,7 +71,10 @@ mod tests {
 
     #[test]
     fn a_pdf_is_cut_into_pages_with_their_text() {
-        let dir = std::env::temp_dir().join(format!("coucou-pdf-{}", std::process::id()));
+        // Not "coucou-pdf-{pid}": openai_compat.rs's PDF test uses that exact
+        // name and deletes it, so the two raced and this one read a file the
+        // other had just removed.
+        let dir = std::env::temp_dir().join(format!("coucou-mail-pdf-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let source = dir.join("plans.pdf");

@@ -303,10 +303,22 @@ fn add_terminal_context(map: &mut Map<String, Value>, env: &dyn Fn(&str) -> Opti
 /// for a plain Claude Code session.
 fn agent_tag(arg: &str, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     if !arg.is_empty() {
-        return Some(arg.to_string());
+        // Antigravity calls its CLI `agy`; normalize both setup spellings to
+        // the single catalog pill so approval routing and display stay aligned.
+        return Some(if arg == "agy" { "antigravity".to_string() } else { arg.to_string() });
+    }
+    if env("CLAUDE_CONFIG_DIR").as_deref().is_some_and(is_fcc_config_dir) {
+        return Some("fcc-claude".to_string());
     }
     (env("CLAUDE_CODE_ENTRYPOINT").as_deref() == Some("claude-desktop"))
         .then(|| "claude-desktop".to_string())
+}
+
+/// Claude Code's documented config-dir override is the reliable fcc marker;
+/// executable names are not reliable when a shell, shim, or wrapper launches it.
+fn is_fcc_config_dir(path: &str) -> bool {
+    let normalized = path.trim_end_matches(['/', '\\']);
+    normalized.rsplit(['/', '\\']).next() == Some(".claude-fcc")
 }
 
 /// `cursor` when the session runs in Cursor's integrated terminal. Cursor sets
@@ -472,6 +484,14 @@ mod tests {
         assert_eq!(agent_tag("gemini", &desktop).as_deref(), Some("gemini"));
         assert_eq!(agent_tag("", &env_of(&[("CLAUDE_CODE_ENTRYPOINT", "cli")])), None);
         assert_eq!(agent_tag("", &env_of(&[])), None);
+    }
+
+    #[test]
+    fn fcc_claude_uses_its_config_directory_and_agy_aliases_antigravity() {
+        assert_eq!(agent_tag("", &env_of(&[("CLAUDE_CONFIG_DIR", "/home/me/.claude-fcc")] )).as_deref(), Some("fcc-claude"));
+        assert_eq!(agent_tag("", &env_of(&[("CLAUDE_CONFIG_DIR", r"C:\\Users\\me\\.claude-fcc\\")] )).as_deref(), Some("fcc-claude"));
+        assert_eq!(agent_tag("", &env_of(&[("CLAUDE_CONFIG_DIR", "/home/me/.claude")] )).as_deref(), None);
+        assert_eq!(agent_tag("agy", &env_of(&[])).as_deref(), Some("antigravity"));
     }
 
     #[test]

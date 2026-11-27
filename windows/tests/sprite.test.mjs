@@ -4,7 +4,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  animForState, characterSetting, frameIndex, parseSpriteSet, spriteAnimates, spriteRect,
+  animForState, characterSetting, frameIndex, leaderCharId, leaderId, loadSprites,
+  parseSpriteSet, spriteAnimates, spriteFromChar, spriteRect,
 } from "../src/mochi/sprite.ts";
 
 const anim = (sheet, frameW, frameH, count, fps) => ({ sheet, frameW, frameH, count, fps });
@@ -115,7 +116,7 @@ test("the leader is the member Mission Control marks active", () => {
   assert.deepEqual(Object.keys(set.anims), ["idle"]);
   assert.deepEqual(
     { ...set.anims.idle, url: undefined },
-    { sheet: "idle.png", url: undefined, frameW: 100, frameH: 100, count: 2, fps: 4, image: null },
+    { sheet: "idle.png", url: undefined, frameW: 100, frameH: 100, count: 2, fps: 4, cols: 2, image: null },
   );
 });
 
@@ -129,7 +130,7 @@ test("a member's character field, not its id, names the sprite", () => {
   assert.equal(set.anims.atk.url, "http://host:1/static/companion/cloud%20ac/atk.png");
   assert.deepEqual(
     { ...set.anims.idle, url: undefined },
-    { sheet: "idle.png", url: undefined, frameW: 300, frameH: 250, count: 4, fps: 6, image: null },
+    { sheet: "idle.png", url: undefined, frameW: 300, frameH: 250, count: 4, fps: 6, cols: 4, image: null },
   );
 });
 
@@ -239,4 +240,128 @@ test("the engine draws the strip of its state, and stays busy while it plays", a
   engine.setState("idle");
   assert.equal(engine.busy, true, "idle has 4 frames: the loop keeps running");
   engine.sprite = null;
+});
+
+// ── The leader and its own unit manifest ─────────────────────────────────────
+
+// A live party as Mission Control reports it: the unit ids, not the curated
+// manifest's character ids.
+const LIVE = {
+  active: "u100046107",
+  party: ["u100046107", "u100027705"],
+  members: [
+    { id: "u100046107", character: "u100046107", name: "Rhus -Ultimate Summon-", level: 4 },
+    { id: "u100027705", character: "u100027705", name: "War Hero Raegen", level: 4 },
+  ],
+};
+
+// What /static/companion/u100046107/manifest.json holds.
+const UNIT = {
+  id: "u100046107", name: "Rhus -Ultimate Summon-", dir: "u100046107", displayHeight: 120,
+  animations: {
+    idle: anim("idle.png", 231, 252, 8, 4),
+    atk: anim("atk.png", 727, 462, 26, 15),
+  },
+};
+
+test("the leader is the active member, else party[0], else nothing", () => {
+  assert.equal(leaderId(LIVE), "u100046107");
+  assert.equal(leaderId({ ...LIVE, active: "gone" }), "u100046107", "an active not in the party falls back");
+  assert.equal(leaderId({ party: ["a"] }), "a");
+  assert.equal(leaderId({ party: [] }), null);
+  assert.equal(leaderId({}), null);
+  assert.equal(leaderId(null), null);
+});
+
+test("the leader's manifest name is its character, else its id", () => {
+  assert.equal(leaderCharId(LIVE), "u100046107");
+  assert.equal(leaderCharId({ party: ["x"], members: [{ id: "x", character: "cloud-ac" }] }), "cloud-ac");
+  assert.equal(leaderCharId({ party: ["x"] }), "x");
+  assert.equal(leaderCharId({}), null);
+});
+
+test("a unit's own manifest makes a sprite set", () => {
+  const set = spriteFromChar(UNIT, "u100046107");
+  assert.equal(set.id, "u100046107");
+  assert.equal(set.name, "Rhus -Ultimate Summon-");
+  assert.equal(set.displayHeight, 120);
+  assert.equal(set.anims.idle.count, 8);
+  assert.equal(set.anims.idle.url, "http://127.0.0.1:8811/static/companion/u100046107/idle.png");
+  assert.equal(set.anims.atk.count, 26);
+  assert.equal(spriteFromChar({ animations: {} }, "x"), null, "no idle: no set");
+  assert.equal(spriteFromChar(null, "x"), null);
+});
+
+test("a curated manifest entry and a unit manifest read the same", () => {
+  const a = spriteFromChar(JSON_.characters[0], "cloud-ac");
+  const b = spriteFromChar({ ...JSON_.characters[0] }, "cloud-ac");
+  assert.deepEqual(Object.keys(a.anims), Object.keys(b.anims));
+});
+
+/** Replaces fetch for one test; returns the URLs asked for. */
+async function withFetch(routes, run) {
+  const asked = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    asked.push(u);
+    const body = Object.entries(routes).find(([suffix]) => u.endsWith(suffix))?.[1];
+    if (body === undefined) return { ok: false, status: 404, json: async () => ({}) };
+    return { ok: true, status: 200, json: async () => body };
+  };
+  try {
+    return { result: await run(), asked };
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
+test("a leader missing from the curated manifest uses its own unit manifest", async () => {
+  const { result: set, asked } = await withFetch(
+    { "/api/party": LIVE, "/static/companion/party.json": { characters: [] }, "/u100046107/manifest.json": UNIT },
+    () => loadSprites("http://127.0.0.1:8811"),
+  );
+  assert.ok(set, "the fallback produced a sprite set");
+  assert.equal(set.id, "u100046107");
+  assert.equal(set.anims.idle.count, 8);
+  assert.ok(asked.some((u) => u.endsWith("/u100046107/manifest.json")), "the unit manifest was read");
+});
+
+test("a leader in the curated manifest costs no extra request", async () => {
+  const { result: set, asked } = await withFetch(
+    { "/api/party": { ...CLOUD, party: ["cloud"] }, "/static/companion/party.json": JSON_ },
+    () => loadSprites("http://127.0.0.1:8811"),
+  );
+  assert.equal(set.id, "cloud-ac");
+  assert.equal(asked.filter((u) => u.endsWith("/manifest.json")).length, 0);
+});
+
+test("no unit manifest either leaves Mochi in place", async () => {
+  const { result } = await withFetch(
+    { "/api/party": LIVE, "/static/companion/party.json": { characters: [] } },
+    () => loadSprites("http://127.0.0.1:8811"),
+  );
+  assert.equal(result, null);
+});
+
+test("a server that is not there is still just no sprites", async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error("ECONNREFUSED"); };
+  try {
+    assert.equal(await loadSprites("http://127.0.0.1:8811"), null);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("a grid sheet draws from the right row, not off the end of the first", async () => {
+  const { drawSprite } = await import("../src/mochi/sprite.ts");
+  const set = spriteFromChar({ animations: {
+    idle: { sheet: "i.png", frameW: 10, frameH: 20, count: 12, fps: 10, cols: 8 },
+  } }, "x");
+  set.anims.idle.image = {};
+  const calls = [];
+  const ctx = { imageSmoothingEnabled: true, drawImage: (...a) => calls.push(a) };
+  drawSprite(ctx, 100, 100, set, "idle", 900); // frame 9: second row, second column
+  assert.deepEqual(calls[0].slice(1, 3), [10, 20]);
 });

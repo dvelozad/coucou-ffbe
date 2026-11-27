@@ -21,6 +21,8 @@ mod identity;
 mod integrations;
 mod calcom;
 mod island;
+mod kde;
+mod lab;
 mod launch;
 mod local_chat;
 mod log;
@@ -822,6 +824,10 @@ fn create_settings_window(app: &AppHandle) {
         .inner_size(1100.0, 720.0)
         .min_inner_size(820.0, 560.0)
         .resizable(true)
+        // The page draws the desktop's window colour at 82 %; the compositor
+        // blurs what is behind it (KWin rule `coucou-blur`). Without this the
+        // webview would paint an opaque surface and the window is black again.
+        .transparent(true)
         .visible(false)
         .center()
         .build()
@@ -931,8 +937,9 @@ pub fn run() {
             // settings run where we can't listen for keys ourselves (Wayland).
             match shortcuts::from_args(&argv) {
                 Some(action) => shortcuts::dispatch(app, action),
-                // Opening Coucou again (its shortcut, the Start menu) shows its window.
-                None => show_hub(app, None),
+                // Opening Coucou again (its shortcut, the Start menu) shows its window,
+                // on the page a launcher asked for.
+                None => show_hub(app, shortcuts::open_from_args(&argv).as_deref()),
             }
         }))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![AUTOSTART_ARG])));
@@ -952,6 +959,9 @@ pub fn run() {
         .manage(recap::load())
         .invoke_handler(tauri::generate_handler![
             boot,
+            kde::kde_theme,
+            lab::lab_projects,
+            lab::lab_projects_set,
             mail::mail_refresh,
             mail::mail_more,
             mail::mail_search,
@@ -1150,8 +1160,20 @@ pub fn run() {
             secrets::warm_up();
             app.manage(phone_link::PhoneLink::new(handle.clone()));
             tray::build(&handle)?;
+            // The desktop's colours and fonts, re-read when they change.
+            kde::watch(handle.clone());
             // Before the island: see create_settings_window.
             create_settings_window(&handle);
+            // `--open <page>` on the launch that starts Coucou. The page listens
+            // for `hub-page` only once it has loaded, hence the delay.
+            if let Some(page) = shortcuts::open_from_args(&std::env::args().collect::<Vec<_>>()) {
+                let later = handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    let main = later.clone();
+                    let _ = later.run_on_main_thread(move || show_hub(&main, Some(&page)));
+                });
+            }
             // Same rule for Mochi's desktop window and the dictation pill.
             desktop::setup(&handle);
             flow::setup(&handle);

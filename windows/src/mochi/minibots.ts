@@ -24,6 +24,25 @@ const live = new Map<HTMLCanvasElement, MiniBot>();
  * `.frame(width: 22)`. Sizing the canvas itself to `bodySize` would shrink the
  * whole drawing to 60 %, which is what used to happen.
  */
+/**
+ * A session's marker without a character: the agent's colour, its state, and a
+ * ring when it is waiting on the user. Used wherever many sessions sit side by
+ * side — a dozen animated Mochis is noise, not information.
+ */
+export function createSessionChip(task: AgentTask, size = 13): HTMLElement {
+  // One element, no child: a dot cannot be styled away by a rule aimed at the
+  // old canvas slot, and its colour is the agent's own.
+  const dot = document.createElement("span");
+  dot.className = "mini chip";
+  dot.style.width = `${size}px`;
+  dot.style.height = `${size}px`;
+  dot.style.background = task.color || "#94A3B8";
+  dot.dataset.state = task.state;
+  dot.dataset.blocked = task.state === "approval" ? "1" : "0";
+  dot.title = task.name;
+  return dot;
+}
+
 export function createMiniBot(task: AgentTask, bodySize: number, dancing?: () => boolean): HTMLElement {
   const slot = document.createElement("span");
   slot.className = "mini";

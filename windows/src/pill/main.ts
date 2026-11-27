@@ -6,12 +6,16 @@
 // window lets clicks through; it draws only while something moves.
 
 import "./pill.css";
+import { initKdeTheme } from "../theme/kde";
 import { Bridge, onEvent } from "../core/bridge";
 import { FlowBridge, clock, type PillState } from "../core/flow";
 import type { Settings } from "../core/state";
 import { BotEngine, hexToRGB } from "../mochi/engine";
 import { resolveLanguage, setLanguage, systemLanguages, t } from "../i18n/i18n";
 import { HUB_ICONS, keyLabel } from "../hub/ui";
+
+// The desktop's colours, when Coucou wears them (theme/kde.ts).
+void initKdeTheme();
 
 const RESTING_LENGTH = 44;
 const RESTING_THICKNESS = 8;

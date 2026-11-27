@@ -8,6 +8,7 @@
 // all while he sleeps.
 
 import { Bridge, emitToWindow, onEvent, type DesktopMode } from "../core/bridge";
+import { initKdeTheme } from "../theme/kde";
 import type { BotEmoteName } from "../core/layout";
 import { Sound } from "../core/sound";
 import { BotEngine } from "../mochi/engine";
@@ -16,6 +17,9 @@ import {
   layerDragTopLeft, lookOrigin, pointerDistance, shouldSleep, windowDragTopLeft,
   type DesktopSnapshot, type Point,
 } from "../mochi/desktop-logic";
+
+// The desktop's colours, when Coucou wears them (theme/kde.ts).
+void initKdeTheme();
 
 const ISLAND = "island";
 

@@ -32,6 +32,8 @@ export function shellQuote(word: string): string {
 
 const cmd = (...argv: string[]) => ["herdr", ...argv.map(shellQuote)].join(" ");
 
+// `pane focus` is directional only; a pane is selected with the agent verb,
+// which takes the pane id hosting that agent (verified against herdr 2026-11-27).
 export const focusCommand = (pane: string) => cmd("agent", "focus", pane);
 export const replyCommand = (pane: string, text: string) => cmd("pane", "run", pane, text);
 export const keysCommand = (pane: string, key: string) => cmd("pane", "send-keys", pane, key);
@@ -49,7 +51,10 @@ export const startCommand = (kind: string, name: string, pane: string) =>
 export function actionsFor(task: AgentTask | null | undefined): HerdrAction[] {
   if (!task || task.source !== "herdr" || !task.id) return [];
   const pane = task.id;
-  const out: HerdrAction[] = [{ id: "focus", label: "Focus", command: focusCommand(pane) }];
+  const out: HerdrAction[] = [];
+  // A pane with no agent cannot be focused: `agent focus` answers
+  // agent_not_found for a bare shell, so no button is offered there.
+  if (task.agentKind) out.push({ id: "focus", label: "Focus", command: focusCommand(pane) });
   if (task.state === "approval") {
     out.push({ id: "answer", label: "Answer", command: screenCommand(pane) });
   }

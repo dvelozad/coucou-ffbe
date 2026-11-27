@@ -7,29 +7,34 @@
   /* After the Latin fonts: the scripts of the other interface languages —
      Devanagari and Bengali (Nirmala UI), Simplified Chinese (Microsoft YaHei)
      on Windows, the Noto families on Linux. Arabic and Cyrillic are in Segoe UI. */
-  --font: system-ui, "Segoe UI Variable Text", "Segoe UI", "Segoe UI Emoji", "Nirmala UI",
+  /* The desktop's UI font first when KDE is present (--kde-font carries its
+     family plus this list as the fallback for scripts it does not cover). */
+  --font: var(--kde-font, system-ui, "Segoe UI Variable Text", "Segoe UI", "Segoe UI Emoji", "Nirmala UI",
     "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans", "Noto Sans Devanagari", "Noto Sans Bengali",
-    "Noto Sans Arabic", "Noto Sans CJK SC", "Noto Sans SC", "Droid Sans Fallback", sans-serif;
-  --mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+    "Noto Sans Arabic", "Noto Sans CJK SC", "Noto Sans SC", "Droid Sans Fallback", sans-serif);
+  --mono: var(--kde-mono, "Cascadia Mono", "Consolas", ui-monospace, monospace);
 
-  --ink: #f5f6f8;        /* primary text */
-  --ink-2: #f1f2f4;
-  --dim: #9398a1;
-  --dim-2: #8e939c;
-  --dim-3: #6b7079;
-  --dim-4: #5f646d;
-  --dim-5: #4b5563;
-  --card: #141518;
-  --card-flat: #0e0f11;
-  --tab-on: #1d1f23;
-  --hairline: rgba(255, 255, 255, 0.035);
-  --red: #f4505e;
-  --red-text: #ff8d97;
-  --green: #22c55e;
-  --green-2: #34d399;
-  --amber: #f5a524;
+  /* Each name prefers the desktop's own value (theme/kde.ts sets --kde-*, from
+     the KDE colour scheme, fonts and Qt style) and falls back to the palette
+     copied from the Swift views, so a machine without KDE is unchanged. */
+  --ink: var(--kde-text, #f5f6f8);        /* primary text */
+  --ink-2: var(--kde-text, #f1f2f4);
+  --dim: var(--kde-text-inactive, #9398a1);
+  --dim-2: var(--kde-text-dim, #8e939c);
+  --dim-3: var(--kde-text-dim-2, #6b7079);
+  --dim-4: var(--kde-text-dim-3, #5f646d);
+  --dim-5: var(--kde-text-dim-3, #4b5563);
+  --card: var(--kde-surface-raised, #141518);
+  --card-flat: var(--kde-surface-sunken, #0e0f11);
+  --tab-on: var(--kde-surface-overlay, #1d1f23);
+  --hairline: var(--kde-hairline, rgba(255, 255, 255, 0.035));
+  --red: var(--kde-red, #f4505e);
+  --red-text: var(--kde-red, #ff8d97);
+  --green: var(--kde-green, #22c55e);
+  --green-2: var(--kde-green, #34d399);
+  --amber: var(--kde-amber, #f5a524);
   --cyan: #22d3ee;
-  --indigo: #6366f1;
+  --indigo: var(--kde-accent, #6366f1);
   --pink: #f472b6;
 }
 
@@ -74,8 +79,13 @@ body {
   position: absolute;
   top: 0;
   left: 50%;
-  background: #000;
-  border-radius: 0 0 14px 14px;
+  /* Frosted: the desktop behind is a soft tint, never sharp text. A slight
+     vertical light falloff and a fine grain do what a compositor blur would
+     here — this KWin build refuses a blur rule for a GTK/WebKit window. */
+  /* The desktop's window colour instead of a black panel; black stays the
+     fallback off KDE. */
+  background: var(--kde-surface, #000);
+  border-radius: 0 0 var(--kde-radius-lg, 14px) var(--kde-radius-lg, 14px);
   overflow: visible;
   will-change: width, height, transform;
 }
@@ -336,6 +346,42 @@ body {
   top: 50%;
   transform: translate(-50%, -50%);
   pointer-events: none;
+}
+
+/* ── Session chip ───────────────────────────────────────────────────────────
+   A session shown as its agent's colour, not as a second character: one round
+   dot, ringed while it waits on the user, pulsing while it works. */
+.mini.chip {
+  display: inline-block;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  opacity: 0.9;
+  transition: opacity 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+
+.mini.chip[data-state="working"],
+.mini.chip[data-state="thinking"],
+.mini.chip[data-state="searching"] {
+  animation: chip-work 1.6s ease-in-out infinite;
+}
+
+.mini.chip[data-blocked="1"] {
+  opacity: 1;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--kde-red, #f4505e) 70%, transparent);
+}
+
+.mini.chip[data-state="finished"],
+.mini.chip[data-state="done"] {
+  opacity: 0.4;
+}
+
+@keyframes chip-work {
+  0%, 100% { transform: scale(1); opacity: 0.7; }
+  50% { transform: scale(1.15); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mini.chip .chip-dot { animation: none !important; }
 }
 
 /* ── Content shell (expanded) ───────────────────────────────────────────── */
@@ -4040,4 +4086,17 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 .pill-group.services {
   font-weight: 500;
   color: var(--dim-3);
+}
+
+/* ── Frosted surface ────────────────────────────────────────────────────────
+   A soft light falloff from the top edge, the way a blurred KDE panel catches
+   the wallpaper. No noise texture: it costs a full-frame composite and the
+   panel is already near-opaque. */
+#island::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), transparent 42%);
 }

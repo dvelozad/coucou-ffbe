@@ -3,22 +3,26 @@
    look as the Mac's Coucou window (FlowHub.swift). */
 
 :root {
-  --hub-panel: #0e0f11;
-  --hub-card: #18191c;
-  --hub-field: #1f2024;
-  --hub-line: rgba(255, 255, 255, 0.07);
-  --hub-text: #f5f6f8;
-  --hub-body: #e1e3e6;
-  --hub-secondary: #8e939c;
-  --hub-muted: #6b7079;
-  --hub-accent: #fb923c;
+  /* The desktop's own colours when Coucou wears them (theme/kde.ts), the
+     Coucou/Mac palette otherwise. The window was OLED black; on this desktop
+     a window is the colour scheme's window colour. */
+  --hub-panel: var(--kde-surface, #0e0f11);
+  --hub-card: var(--kde-surface-raised, #18191c);
+  --hub-field: var(--kde-surface-sunken, #1f2024);
+  --hub-line: var(--kde-hairline, rgba(255, 255, 255, 0.07));
+  --hub-text: var(--kde-text, #f5f6f8);
+  --hub-body: var(--kde-text, #e1e3e6);
+  --hub-secondary: var(--kde-text-inactive, #8e939c);
+  --hub-muted: var(--kde-text-dim-2, #6b7079);
+  --hub-accent: var(--kde-accent, #fb923c);
   --hub-on-accent: #170c04;
-  --hub-green: #34d399;
-  --hub-red: #ff453a;
+  --hub-green: var(--kde-green, #34d399);
+  --hub-red: var(--kde-red, #ff453a);
 }
 
 body.hub-window {
-  background: #000;
+  /* Translucent: KWin draws the blur behind it (kwinrulesrc: coucou-blur). */
+  background: var(--kde-surface, #0e0f11);
   color: var(--hub-text);
   font: 400 13px/1.45 var(--font);
   -webkit-font-smoothing: antialiased;
@@ -1174,3 +1178,194 @@ button.hub-icon svg {
 ::-webkit-scrollbar-thumb:hover {
   background-color: rgba(255, 255, 255, 0.3);
 }
+
+/* ── Lab mailbox ────────────────────────────────────────────────────────────
+   A reading list, not a card wall: one line per message, the sender in a fixed
+   column so the eye can run down it, the subject taking the space that is left.
+   Colours come from the desktop theme when one is worn (theme/kde.ts). */
+.lab-mail-row {
+  display: grid;
+  grid-template-columns: 8px minmax(90px, 12em) 1fr auto auto;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 2px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: var(--kde-font-size, 13px);
+  color: var(--dim-2);
+}
+
+.lab-mail-row:hover { background: var(--kde-hover, rgba(255, 255, 255, 0.04)); }
+
+.lab-mail-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: transparent;
+  align-self: center;
+}
+
+.lab-mail-dot[data-unread="1"] { background: var(--kde-accent, #315bef); }
+
+.lab-mail-from {
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lab-mail-row[data-unread="1"] .lab-mail-subject { color: var(--ink); font-weight: 600; }
+
+.lab-mail-subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dim);
+}
+
+.lab-mail-acct,
+.lab-mail-when {
+  color: var(--dim-3);
+  font-size: var(--kde-font-size-sm, 12px);
+  white-space: nowrap;
+}
+
+/* ── Lab projects ───────────────────────────────────────────────────────────
+   One line per project: a state dot, the name, the live session count, then the
+   folder and the note. A project waiting on the user is the only loud row. */
+.lab-project {
+  display: grid;
+  grid-template-columns: 10px minmax(120px, 1.2fr) 28px minmax(160px, 1.4fr) minmax(140px, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: var(--kde-font-size, 13px);
+}
+
+.lab-project-state {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dim-4);
+}
+
+.lab-project[data-blocked="1"] .lab-project-state {
+  background: var(--kde-red, #da4453);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--kde-red, #da4453) 30%, transparent);
+}
+
+.lab-project-name {
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lab-project-count {
+  color: var(--dim-3);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.lab-input {
+  width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--kde-radius-md, 6px);
+  background: var(--kde-surface-sunken, rgba(0, 0, 0, 0.2));
+  color: var(--dim-2);
+  font: inherit;
+  font-size: var(--kde-font-size-sm, 12px);
+}
+
+.lab-input:focus {
+  outline: none;
+  border-color: var(--kde-focus, #315bef);
+  color: var(--ink);
+}
+
+/* The same falloff as the island, so both panels catch the light alike. */
+body.hub-window::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.04), transparent 30%);
+}
+
+/* ── herdr ──────────────────────────────────────────────────────────────────
+   Workspaces as sections, panes as rows: state, pane id, label, agent, cwd.
+   The row that is waiting on the user is the only one with a coloured dot. */
+.herdr-summary {
+  display: flex;
+  gap: 14px;
+  padding: 4px 2px 10px;
+  font-size: var(--kde-font-size-sm, 12px);
+  color: var(--dim-3);
+}
+
+.herdr-stat[data-blocked="1"] { color: var(--kde-red, #da4453); font-weight: 600; }
+
+.herdr-ws { margin-bottom: 14px; }
+
+.herdr-ws-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 2px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.herdr-ws-num { color: var(--dim-4); font-variant-numeric: tabular-nums; }
+.herdr-ws-label { color: var(--ink); font-weight: 600; letter-spacing: 0.01em; }
+.herdr-focus {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--kde-accent, #315bef);
+}
+.herdr-ws-count { margin-left: auto; color: var(--dim-3); font-variant-numeric: tabular-nums; }
+
+.herdr-row {
+  display: grid;
+  grid-template-columns: 8px 62px minmax(90px, 1.1fr) 70px minmax(80px, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 2px;
+  font-size: var(--kde-font-size, 13px);
+  color: var(--dim-2);
+}
+
+.herdr-row:hover { background: var(--kde-hover, rgba(255, 255, 255, 0.04)); }
+
+.herdr-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dim-5); }
+.herdr-row[data-state="working"] .herdr-dot { background: var(--kde-green, #27ae60); }
+.herdr-row[data-state="blocked"] .herdr-dot {
+  background: var(--kde-red, #da4453);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--kde-red, #da4453) 28%, transparent);
+}
+.herdr-row[data-state="done"] .herdr-dot { background: var(--kde-accent, #315bef); }
+
+.herdr-pane { color: var(--dim-4); font-family: var(--kde-mono, ui-monospace); font-size: 11px; }
+.herdr-label { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.herdr-agent { color: var(--dim-3); font-size: var(--kde-font-size-sm, 12px); }
+.herdr-cwd { color: var(--dim-4); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.herdr-acts { display: flex; gap: 4px; }
+
+.hub-btn.small { padding: 2px 8px; font-size: 11px; }
+
+.herdr-screen {
+  margin: 4px 0 8px;
+  padding: 8px 10px;
+  max-height: 220px;
+  overflow: auto;
+  background: var(--kde-surface-sunken, rgba(0, 0, 0, 0.25));
+  border: 1px solid var(--hairline);
+  border-radius: var(--kde-radius-sm, 4px);
+  color: var(--dim-2);
+  font: 11px/1.45 var(--kde-mono, ui-monospace);
+  white-space: pre-wrap;
+}
+
+.herdr-send { display: flex; gap: 6px; padding-bottom: 8px; }
+.herdr-note { min-height: 18px; color: var(--kde-red, #da4453); font-size: 12px; }

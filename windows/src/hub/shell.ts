@@ -15,7 +15,7 @@ import { searchSettings, type SettingsSearchHit } from "./search";
 export type PageId =
   | "dictation" | "notes" | "insights" | "dictionary" | "snippets" | "styles" | "flowsettings"
   | "general" | "pills" | "agents" | "chat" | "voice" | "integrations" | "phone" | "shortcuts"
-  | "mailOverview" | "mailRules" | "mailBanned" | "mailVIP";
+  | "mailOverview" | "mailRules" | "mailBanned" | "mailVIP" | "lab" | "labMail" | "herdr";
 
 interface PageDef {
   id: PageId;
@@ -54,7 +54,18 @@ export const MAIL_PAGES: PageDef[] = [
   { id: "mailVIP", icon: "star", title: () => t("VIP") },
 ];
 
-const ALL = [...FLOW_PAGES, ...NOTCH_PAGES, ...MAIL_PAGES];
+/**
+ * The lab's mailbox, which is not Outlook: it reads the mailbox the
+ * Mission Control dashboard already collects (mail-hub), over HTTP. Shown
+ * wherever that transport works, which is everything but the Windows build.
+ */
+export const LAB_PAGES: PageDef[] = [
+  { id: "lab", icon: "grid", title: () => t("Projects") },
+  { id: "herdr", icon: "terminal", title: () => "herdr" },
+  { id: "labMail", icon: "tray", title: () => t("Mail") },
+];
+
+const ALL = [...FLOW_PAGES, ...NOTCH_PAGES, ...MAIL_PAGES, ...LAB_PAGES];
 
 /** What a page gets to draw itself and reach the rest of the window. */
 export interface HubContext {
@@ -244,6 +255,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   group("Flow", FLOW_PAGES);
   const notchGroup = group(t("Notch"), NOTCH_PAGES);
   if (status.platform === "windows") group("Mail", MAIL_PAGES);
+  else group("Mail", LAB_PAGES);
 
   function renderSearchResults() {
     clear(resultsContainer);

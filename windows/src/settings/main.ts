@@ -4,6 +4,7 @@
 // island's settings are drawn here, one Notch page at a time.
 
 import "./settings.css";
+import { initKdeTheme } from "../theme/kde";
 import { Bridge, onEvent, type HookPreview, type HookStatus, type ShortcutsReport, type SubscriptionStatus } from "../core/bridge";
 import { CUSTOM_SERVER_KEY, providerDef, urlExposure } from "../core/providers";
 import {
@@ -34,6 +35,7 @@ import {
 } from "../i18n/i18n";
 
 /** Where secrets.rs keeps the keys on this OS. */
+void initKdeTheme();
 const KEY_STORE = navigator.userAgent.includes("Windows")
   ? "Windows Credential Manager"
   : "Secret Service (GNOME Keyring, KWallet)";

@@ -43,6 +43,8 @@ export interface AgentTask {
   /** herdr pills only: the workspace the pane is in ("w2") and its label ("EMAIL"). */
   workspace?: string | null;
   workspaceLabel?: string | null;
+  /** herdr pills only: the agent herdr sees in the pane, null for a bare shell. */
+  agentKind?: string | null;
 }
 
 export interface ApprovalInfo {

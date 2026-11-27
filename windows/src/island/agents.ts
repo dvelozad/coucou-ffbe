@@ -8,6 +8,7 @@ export interface KnownAgent {
 }
 
 export const KNOWN_AGENTS: Record<string, KnownAgent> = {
+  "fcc-claude": { name: "Claude (fcc)", color: "#D97757" },
   cursor: { name: "Cursor", color: "#C0C4CC" },
   antigravity: { name: "Antigravity", color: "#E879F9" },
   codex: { name: "Codex", color: "#2DD4BF" },
@@ -38,7 +39,7 @@ export const AGY_CARD_KIND = "agy_pre_tool";
 /** Whether the island shows a card for this agent's permission request. */
 export function takesCard(agent: string | null, kind: unknown): boolean {
   if (agent === null) return true; // Claude Code
-  if (APPROVAL_AGENTS.has(agent)) return true;
+  if (APPROVAL_AGENTS.has(agent) || agent === "fcc-claude") return true;
   return agent === "antigravity" && kind === AGY_CARD_KIND;
 }
 

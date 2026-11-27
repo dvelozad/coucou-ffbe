@@ -10,6 +10,9 @@ import { stylesPage } from "./pages/styles";
 import { flowSettingsPage } from "./pages/flowsettings";
 import { voicePage } from "./pages/voice";
 import { mailBannedPage, mailOverviewPage, mailRulesPage, mailVIPPage } from "./pages/mail";
+import { labMailPage } from "./pages/labmail";
+import { labPage } from "./pages/lab";
+import { herdrPage } from "./pages/herdr";
 
 export const FLOW_PAGE_RENDERERS: Partial<Record<PageId, FlowPageRenderer>> = {
   dictation: dictationPage,
@@ -24,4 +27,7 @@ export const FLOW_PAGE_RENDERERS: Partial<Record<PageId, FlowPageRenderer>> = {
   mailRules: mailRulesPage,
   mailBanned: mailBannedPage,
   mailVIP: mailVIPPage,
+  lab: labPage,
+  herdr: herdrPage,
+  labMail: labMailPage,
 };

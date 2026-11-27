@@ -10,6 +10,8 @@ import type { RecapHistory, RecapPrefs } from "../recap/summary";
 import type { SpotifyState } from "./spotify";
 import type { UpdateStatus } from "./update";
 import type { WaIslandView, WaSettingsView, WaTestResult } from "./whatsapp";
+import type { KdeTheme } from "../theme/kde";
+import type { Registry } from "./lab";
 
 export const IS_TAURI =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -207,6 +209,11 @@ export interface PhoneAnswersStatus {
 
 export const Bridge = {
   boot: () => call<BootInfo>("boot"),
+  /** The desktop's own theme (Linux/KDE), or null on another platform. */
+  kdeTheme: () => call<KdeTheme | null>("kde_theme"),
+  /** The lab project register (folder and note per project). */
+  labProjects: () => call<Registry>("lab_projects"),
+  labProjectsSet: (registry: Registry) => call<Registry>("lab_projects_set", { registry }),
   /** The system's languages as the webview sees them, for Rust's own texts (i18n.rs). */
   setSystemLanguages: (languages: string[]) => call<void>("set_system_languages", { languages }),
 

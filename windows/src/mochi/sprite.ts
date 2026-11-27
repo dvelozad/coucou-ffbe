@@ -2,7 +2,7 @@
 // dashboard on 127.0.0.1:8811) drawn in Mochi's place. No art ships with
 // Coucou: sheets are fetched at run time, and when the server is not there
 // loadSprites gives null and Mochi stays.
-// Each sheet is a single horizontal strip, frames left to right.
+// A sheet is one row of frames, or a grid of `cols` per row.
 
 import type { BotStateName } from "../core/layout";
 
@@ -27,6 +27,9 @@ export const DEFAULT_BASE_URL =
     .env?.VITE_SPRITE_BASE || "http://127.0.0.1:8811";
 const TIMEOUT_MS = 2000;
 
+/** Why the last load failed, or "" when it worked. Diagnostics only. */
+export let lastSpriteError = "";
+
 /** The animations Coucou uses, in the order they are looked for. */
 export const SPRITE_ANIMS = ["idle", "atk", "win", "dead", "magic_atk", "limit_atk"] as const;
 export type SpriteAnimName = (typeof SPRITE_ANIMS)[number];
@@ -39,6 +42,8 @@ export interface SpriteAnim {
   frameH: number;
   count: number;
   fps: number;
+  /** Frames per row: a sheet may be a grid. */
+  cols: number;
   /** Null until loaded (and in tests). */
   image: CanvasImageSource | null;
 }
@@ -78,32 +83,47 @@ function parseAnim(raw: unknown, base: string, dir: string): SpriteAnim | null {
     frameH,
     count: Math.floor(count),
     fps: posNum(raw.fps) ?? 1,
+    cols: Math.max(1, Math.floor(posNum(raw.cols) ?? count)),
     image: null,
   };
 }
 
 /**
- * The leader's sprite set from `/api/party` and `party.json`, without images.
- * The leader is the member Mission Control marks `active` — the one its Camp
- * shows — falling back to `party[0]`. Its `character` names the entry in
- * party.json (the member id when it has none). Null when anything is missing,
- * including an idle animation.
+ * The party leader's id: the member Mission Control marks `active` — the one
+ * its Camp shows — falling back to `party[0]`. Null when the payload has no
+ * usable party.
  */
-export function parseSpriteSet(partyApi: unknown, partyJson: unknown, baseUrl = DEFAULT_BASE_URL): SpriteSet | null {
+export function leaderId(partyApi: unknown): string | null {
   if (!isObj(partyApi) || !Array.isArray(partyApi.party)) return null;
   const members = Array.isArray(partyApi.members) ? partyApi.members : [];
-  const findMember = (id: unknown) =>
-    members.find((m): m is Record<string, unknown> => isObj(m) && m.id === id);
+  const has = (id: unknown) => members.some((m) => isObj(m) && m.id === id);
   const activeId = typeof partyApi.active === "string" && partyApi.active ? partyApi.active : null;
-  const leader = findMember(activeId) ? activeId : partyApi.party[0];
-  if (typeof leader !== "string" || !leader) return null;
-  const member = findMember(leader);
-  const charId = typeof member?.character === "string" && member.character ? member.character : leader;
+  const leader = has(activeId) ? activeId : partyApi.party[0];
+  return typeof leader === "string" && leader ? leader : null;
+}
 
-  if (!isObj(partyJson) || !Array.isArray(partyJson.characters)) return null;
-  const ch = partyJson.characters.find((c): c is Record<string, unknown> => isObj(c) && c.id === charId);
-  if (!ch || !isObj(ch.animations)) return null;
-  const dir = typeof ch.dir === "string" && ch.dir ? ch.dir : charId;
+/**
+ * The name the leader's manifest entry goes by: its `character` when the
+ * member sets one, else its id. It is also the directory the unit's sheets and
+ * its own manifest.json live in.
+ */
+export function leaderCharId(partyApi: unknown): string | null {
+  const leader = leaderId(partyApi);
+  if (!leader) return null;
+  const raw = isObj(partyApi) ? partyApi.members : undefined;
+  const members: unknown[] = Array.isArray(raw) ? raw : [];
+  const member = members.find((m): m is Record<string, unknown> => isObj(m) && m.id === leader);
+  return typeof member?.character === "string" && member.character ? member.character : leader;
+}
+
+/**
+ * One manifest entry — a curated party.json character or the `manifest.json`
+ * that sits inside a unit's sprite directory — as a sprite set without images.
+ * Null when it has no usable idle animation.
+ */
+export function spriteFromChar(ch: unknown, id: string, baseUrl = DEFAULT_BASE_URL): SpriteSet | null {
+  if (!isObj(ch) || !isObj(ch.animations)) return null;
+  const dir = typeof ch.dir === "string" && ch.dir ? ch.dir : id;
   const base = baseUrl.replace(/\/+$/, "");
 
   const anims: Partial<Record<SpriteAnimName, SpriteAnim>> = {};
@@ -117,11 +137,26 @@ export function parseSpriteSet(partyApi: unknown, partyJson: unknown, baseUrl = 
   // when magic_atk is there.
   if (anims.magic_atk) delete anims.limit_atk;
   return {
-    id: charId,
-    name: typeof ch.name === "string" ? ch.name : charId,
+    id,
+    name: typeof ch.name === "string" ? ch.name : id,
     displayHeight: posNum(ch.displayHeight) ?? 120,
     anims: anims as SpriteSet["anims"],
   };
+}
+
+/**
+ * The leader's sprite set from `/api/party` and `party.json`, without images.
+ * Null when anything is missing, including an idle animation. The curated
+ * party.json only holds the characters it was built for, so a leader missing
+ * from it is not an error here: `loadSprites` falls back to the unit's own
+ * manifest.json, which every sprite directory carries.
+ */
+export function parseSpriteSet(partyApi: unknown, partyJson: unknown, baseUrl = DEFAULT_BASE_URL): SpriteSet | null {
+  const charId = leaderCharId(partyApi);
+  if (!charId) return null;
+  if (!isObj(partyJson) || !Array.isArray(partyJson.characters)) return null;
+  const ch = partyJson.characters.find((c): c is Record<string, unknown> => isObj(c) && c.id === charId);
+  return spriteFromChar(ch, charId, baseUrl);
 }
 
 const WORK: readonly SpriteAnimName[] = ["atk", "magic_atk"];
@@ -196,7 +231,9 @@ export function drawSprite(
   const r = spriteRect(sprites, anim, W, H);
   const smooth = ctx.imageSmoothingEnabled;
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(anim.image, i * anim.frameW, 0, anim.frameW, anim.frameH, r.x, r.y, r.w, r.h);
+  const sx = (i % anim.cols) * anim.frameW;
+  const sy = Math.floor(i / anim.cols) * anim.frameH;
+  ctx.drawImage(anim.image, sx, sy, anim.frameW, anim.frameH, r.x, r.y, r.w, r.h);
   ctx.imageSmoothingEnabled = smooth;
 }
 
@@ -224,6 +261,14 @@ async function getJson(url: string, signal: AbortSignal): Promise<unknown> {
   return r.json();
 }
 
+async function getJsonOrNull(url: string, signal: AbortSignal): Promise<unknown | null> {
+  try {
+    return await getJson(url, signal);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The party leader's sprites, images preloaded, or null on any failure (server
  * down, timeout, bad data, idle sheet that will not load). Never throws.
@@ -234,11 +279,24 @@ export async function loadSprites(baseUrl = DEFAULT_BASE_URL): Promise<SpriteSet
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   try {
     const base = baseUrl.replace(/\/+$/, "");
+    // /api/party is the one thing that must answer; the curated manifest may be
+    // missing or may not list the leader, and the fallback below covers both.
     const [api, json] = await Promise.all([
       getJson(`${base}/api/party`, ctrl.signal),
-      getJson(`${base}/static/companion/party.json`, ctrl.signal),
+      getJsonOrNull(`${base}/static/companion/party.json`, ctrl.signal),
     ]);
-    const set = parseSpriteSet(api, json, base);
+    let set = parseSpriteSet(api, json, base);
+    if (!set) {
+      // The curated manifest only lists the characters it was built from. A
+      // live party is usually not in it, so the leader's own manifest — which
+      // every sprite directory carries beside its sheets — is the fallback.
+      const dir = leaderCharId(api);
+      if (dir) {
+        const unit = await getJsonOrNull(
+          `${base}/static/companion/${encodeURIComponent(dir)}/manifest.json`, ctrl.signal);
+        set = spriteFromChar(unit, dir, base);
+      }
+    }
     if (!set) return null;
     if (typeof Image === "undefined") return set;
     const names = Object.keys(set.anims) as SpriteAnimName[];
@@ -249,7 +307,8 @@ export async function loadSprites(baseUrl = DEFAULT_BASE_URL): Promise<SpriteSet
       else if (n !== "idle") delete set.anims[n];
     });
     return set.anims.idle.image ? set : null;
-  } catch {
+  } catch (err) {
+    lastSpriteError = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
     return null;
   } finally {
     clearTimeout(timer);

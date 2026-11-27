@@ -6,6 +6,7 @@ import { Sound } from "./core/sound";
 import { State, type Settings } from "./core/state";
 import { Island } from "./island/island";
 import { registerHookHandlers } from "./island/hooks";
+import { initKdeTheme } from "./theme/kde";
 import { startHerdrSync } from "./island/herdr-sync";
 import { registerPhoneLink } from "./island/phone-link";
 import { registerIntegrationHandlers, refreshConfigured } from "./island/integrations";
@@ -58,6 +59,9 @@ async function main() {
   // Rust shows the tray and its errors in the same language as the webview.
   void Bridge.setSystemLanguages(systemLanguages());
   island.applySettings();
+  // The desktop's colours and fonts, when the user has opted in (theme/kde.ts).
+  // Awaited so the first paint is already in the desktop's palette.
+  await initKdeTheme();
   State.loadIntegrationTasks();
   startHerdrSync();
   if (boot && !boot.cursorPoll) island.followPageCursor();

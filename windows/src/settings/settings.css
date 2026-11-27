@@ -10,15 +10,16 @@
     "Microsoft YaHei", "Noto Sans", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Arabic",
     "Noto Sans CJK SC", "Noto Sans SC", "Droid Sans Fallback", sans-serif;
   --mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
-  --ink: #f5f6f8;
-  --dim: #9398a1;
-  --dim-2: #6b7079;
-  --bg: #0b0c0e;
-  --card: #141518;
-  --hairline: rgba(255, 255, 255, 0.07);
-  --green: #22c55e;
-  --red: #f4505e;
-  --amber: #f5a524;
+  /* The desktop's colours when Coucou wears them, the Coucou palette otherwise. */
+  --ink: var(--kde-text, #f5f6f8);
+  --dim: var(--kde-text-inactive, #9398a1);
+  --dim-2: var(--kde-text-dim-2, #6b7079);
+  --bg: var(--kde-surface, #0b0c0e);
+  --card: var(--kde-surface-raised, #141518);
+  --hairline: var(--kde-hairline, rgba(255, 255, 255, 0.07));
+  --green: var(--kde-green, #22c55e);
+  --red: var(--kde-red, #f4505e);
+  --amber: var(--kde-amber, #f5a524);
 }
 
 * {

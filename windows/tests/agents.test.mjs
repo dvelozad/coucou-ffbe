@@ -8,6 +8,8 @@ import {
 } from "../src/island/agents.ts";
 
 test("known agents carry the Mac's names and colours", () => {
+  assert.equal(agentName("fcc-claude"), "Claude (fcc)");
+  assert.equal(agentColor("fcc-claude"), "#D97757");
   assert.equal(agentName("gemini"), "Gemini CLI");
   assert.equal(agentColor("gemini"), "#8AB4F8");
   assert.equal(agentName("copilot"), "Copilot CLI");
@@ -35,6 +37,9 @@ test("the agent tag is checked the Mac's way, and claude is reserved", () => {
 test("approval cards are for the agents the relay answers, no one else", () => {
   // Must match takes_decisions() in hook/src/reply.rs.
   assert.deepEqual([...APPROVAL_AGENTS].sort(), ["claude-desktop", "codex", "copilot", "muse", "opencode"]);
+  // Claude (fcc) uses Claude Code's hook response contract, under a distinct pill.
+  assert.equal(takesCard("fcc-claude", undefined), true);
+  for (const agent of ["codex", "opencode"]) assert.equal(takesCard(agent, undefined), true);
 });
 
 test("Antigravity gets a card only for the commands Coucou itself puts on one", () => {

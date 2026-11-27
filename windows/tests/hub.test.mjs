@@ -38,8 +38,9 @@ window.addEventListener = () => {};
 
 const { h } = await import("../src/views/dom.ts");
 const { onLanguageChange, setLanguage, t } = await import("../src/i18n/i18n.ts");
-const { FLOW_PAGES, NOTCH_PAGES, startHub } = await import("../src/hub/shell.ts");
-const pages = [...FLOW_PAGES, ...NOTCH_PAGES];
+const { FLOW_PAGES, LAB_PAGES, NOTCH_PAGES, startHub } = await import("../src/hub/shell.ts");
+// The fake host is not Windows, so the sidebar carries the lab Mail group.
+const pages = [...FLOW_PAGES, ...NOTCH_PAGES, ...LAB_PAGES];
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 beforeEach(() => {

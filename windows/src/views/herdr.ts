@@ -325,9 +325,10 @@ export function buildHerdrCard(host: HerdrCardHost) {
       clear(head);
       head.append(dot(next.color, 7), name, meta);
       name.textContent = next.name;
-      meta.textContent = `${STATE_LABEL[next.state] ?? next.state} · ${next.id}`;
+      const kind = (next as AgentTask & { herdrKind?: string }).herdrKind ?? "agent";
+      meta.textContent = `${kind} · ${STATE_LABEL[next.state] ?? next.state} · ${next.workspaceLabel ?? next.workspace ?? ""} · ${next.id}`;
       // The poll syncs every 5 s: only a change in the pane redraws the buttons.
-      const key = `${next.id}~${next.state}~${next.name}`;
+      const key = `${next.id}~${next.state}~${next.name}~${kind}~${next.workspaceLabel ?? next.workspace ?? ""}`;
       if (key === shownKey) return;
       shownKey = key;
       render();

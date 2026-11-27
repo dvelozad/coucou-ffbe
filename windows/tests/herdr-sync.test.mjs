@@ -37,14 +37,23 @@ test("a pane with an agent is adopted as a herdr pill", () => {
   assert.equal(t.isIntegration, false);
 });
 
-test("the name is the agent's name, else the pane label, else its title, else the agent", () => {
+test("the herdr pane label is preferred, then the agent name, terminal title and kind", () => {
   const panes = panesOf(
     pane("w1:p1", { agent: "claude", label: "CHIEF", terminal_title_stripped: "title" }),
     pane("w1:p2", { agent: "codex", label: "CHIEF2" }),
     pane("w1:p3", { agent: "agy" }),
   );
   const agents = agentsOf({ pane_id: "w1:p2", agent: "codex", name: "reviewer", agent_status: "idle" });
-  assert.deepEqual(reconcile([], panes, agents).map((t) => t.name), ["CHIEF", "reviewer", "agy"]);
+  assert.deepEqual(reconcile([], panes, agents).map((t) => t.name), ["CHIEF", "CHIEF2", "agy"]);
+});
+
+test("herdr pane labels identify sessions and agent kind is retained on each task", () => {
+  const panes = panesOf(pane("w2:p4", { agent: "claude", label: "MANAGER", terminal_title_stripped: "shell title" }));
+  const agents = agentsOf({ pane_id: "w2:p4", agent: "claude", name: "claude-process", agent_status: "idle" });
+  const [task] = reconcile([], panes, agents);
+  assert.equal(task.name, "MANAGER");
+  assert.equal(task.agentKind, "claude");
+  assert.equal(reconcile([task], panes, agents)[0], task);
 });
 
 test("every agent_status maps to its state", () => {
