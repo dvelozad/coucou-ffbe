@@ -4,6 +4,7 @@ mod agent_hooks;
 mod agents;
 mod agy_approvals;
 mod agy_rules;
+mod bridge;
 mod chat;
 mod claude;
 mod claude_code;
@@ -1162,6 +1163,12 @@ pub fn run() {
             tray::build(&handle)?;
             // The desktop's colours and fonts, re-read when they change.
             kde::watch(handle.clone());
+            // `--bridge`: serve the island to a web view elsewhere on this machine.
+            if bridge::requested(&std::env::args().collect::<Vec<_>>()) {
+                if let Err(err) = bridge::start(handle.clone()) {
+                    log::line(format!("bridge: not started: {err}"));
+                }
+            }
             // Before the island: see create_settings_window.
             create_settings_window(&handle);
             // `--open <page>` on the launch that starts Coucou. The page listens

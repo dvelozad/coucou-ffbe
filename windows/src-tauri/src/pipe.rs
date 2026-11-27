@@ -323,7 +323,7 @@ async fn agy_pre_tool(app: AppHandle, mut pipe: impl Relay, payload: Value) {
         Some(Reply::Ack) => {
             reply_line(&mut pipe, "pending").await;
             tokio::select! {
-                r = tokio::time::timeout(gate.wait, rx.recv()) => match r {
+                r = tokio::time::timeout(gate.wait, after_ack(&mut rx)) => match r {
                     Ok(Some(Reply::Decision(d))) => Some(d),
                     Ok(Some(_)) | Ok(None) => None,
                     Err(_) => {
@@ -427,7 +427,7 @@ async fn wait_for_decision(id: &str, rx: &mut mpsc::Receiver<Reply>) -> Option<S
         }
     }
 
-    match tokio::time::timeout(DECISION_TIMEOUT, rx.recv()).await {
+    match tokio::time::timeout(DECISION_TIMEOUT, after_ack(rx)).await {
         Ok(Some(Reply::Decision(d))) => {
             log::line(format!("hook id={id} answered {}", loggable(&d)));
             Some(d)
@@ -439,6 +439,18 @@ async fn wait_for_decision(id: &str, rx: &mut mpsc::Receiver<Reply>) -> Option<S
         _ => {
             log::line(format!("hook id={id} timed out — terminal takes over"));
             None
+        }
+    }
+}
+
+/// What follows the first ack. A card can be on screen in more than one place
+/// (the island and the island in a widget), or be acked again when its event
+/// repeats; another "it is up" is not an answer, and must not end the wait.
+async fn after_ack(rx: &mut mpsc::Receiver<Reply>) -> Option<Reply> {
+    loop {
+        match rx.recv().await {
+            Some(Reply::Ack) => continue,
+            other => return other,
         }
     }
 }
@@ -507,6 +519,27 @@ mod tests {
     /// The card's fast exit: the relay hanging up (Claude Code ended it because
     /// the prompt was answered in the terminal) is seen at once, and a relay
     /// that is still waiting is not mistaken for one that left.
+    #[test]
+    fn a_second_ack_does_not_end_the_wait() {
+        block_on(async {
+            let (tx, mut rx) = mpsc::channel(4);
+            for reply in [Reply::Ack, Reply::Ack, Reply::Decision("deny".into())] {
+                tx.try_send(reply).ok().unwrap();
+            }
+            assert_eq!(wait_for_decision("t", &mut rx).await.as_deref(), Some("deny"));
+            // Declined, or every sender gone, still ends it without a decision.
+            let (tx, mut rx) = mpsc::channel(4);
+            for reply in [Reply::Ack, Reply::Ack, Reply::Decline] {
+                tx.try_send(reply).ok().unwrap();
+            }
+            assert_eq!(wait_for_decision("t", &mut rx).await, None);
+            let (tx, mut rx) = mpsc::channel(4);
+            tx.try_send(Reply::Ack).ok().unwrap();
+            drop(tx);
+            assert_eq!(wait_for_decision("t", &mut rx).await, None);
+        });
+    }
+
     #[test]
     fn a_relay_that_hangs_up_is_seen_at_once() {
         block_on(async {
