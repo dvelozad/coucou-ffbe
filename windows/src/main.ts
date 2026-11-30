@@ -7,6 +7,7 @@ import { State, type Settings } from "./core/state";
 import { Island } from "./island/island";
 import { registerHookHandlers } from "./island/hooks";
 import { initKdeTheme } from "./theme/kde";
+import { widgetApi } from "./island/widget";
 import { startHerdrSync } from "./island/herdr-sync";
 import { registerPhoneLink } from "./island/phone-link";
 import { registerIntegrationHandlers, refreshConfigured } from "./island/integrations";
@@ -51,17 +52,7 @@ async function main() {
   // island is on screen.
   if ((window as { __COUCOU_BRIDGE__?: boolean }).__COUCOU_BRIDGE__) {
     document.documentElement.classList.add("bridge");
-    Object.assign(window, {
-      __coucouWidget: {
-        /** The popup opened: the island opens in it and stays. */
-        open() {
-          island.alert(State.defaultView());
-          island.setPinned(true);
-        },
-        /** A card is waiting for an answer. */
-        waiting: () => State.pendingApproval !== null,
-      },
-    });
+    Object.assign(window, { __coucouWidget: widgetApi(island) });
   }
 
   const boot = await Bridge.boot();

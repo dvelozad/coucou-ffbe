@@ -2,9 +2,6 @@
 <kcfg xmlns="http://www.kde.org/standards/kcfg/1.0">
   <kcfgfile name=""/>
   <group name="General">
-    <entry name="sounds" type="Bool">
-      <default>true</default>
-    </entry>
     <entry name="companion" type="String">
       <default></default>
     </entry>

@@ -1,9 +1,11 @@
-// Coucou Lab: the island's dashboard as a KDE panel widget.
+// Coucou as a KDE panel widget: the one place for it.
 //
-// In the panel: the FFBE party leader, acting out the most urgent state, and the
-// number of agent sessions (or of those waiting on you).
-// In the popup: herdr's workspaces as projects; pick a session to see its
-// screen, jump to it, reply, or answer a blocked prompt; and the mailbox.
+// In the panel: the companion, acting out the most urgent state, and the number
+// of agent sessions (or of those waiting on you).
+// In the popup: the original Coucou island with its own header (Home, Chat,
+// Drop, New session, Settings, sound, close), and under it what this build
+// adds: herdr's sessions, the mail that matters and today. The companion and
+// "keep open" are in the panel icon's right-click menu.
 //
 // Plasma draws the surface: theme colours, fonts and KWin blur all come from
 // the desktop. Nothing acts without a click.
@@ -23,8 +25,35 @@ import "../code/lab.js" as Lab
 PlasmoidItem {
     id: root
 
-    Plasmoid.status: root.blockedCount > 0 ? PlasmaCore.Types.NeedsAttentionStatus
-                                           : PlasmaCore.Types.ActiveStatus
+    Plasmoid.status: root.blockedCount > 0 || root.cardWaiting ? PlasmaCore.Types.NeedsAttentionStatus
+                                                               : PlasmaCore.Types.ActiveStatus
+
+    Plasmoid.contextualActions: [
+        PlasmaCore.Action { text: i18n("Mog"); checkable: true; checked: Plasmoid.configuration.companion === ""; onTriggered: root.pickCompanion("") },
+        PlasmaCore.Action { text: i18n("Moogle"); checkable: true; checked: Plasmoid.configuration.companion === Lab.MOOGLES[1].id; onTriggered: root.pickCompanion(Lab.MOOGLES[1].id) },
+        PlasmaCore.Action { text: i18n("Companion: Mission Control's leader"); checkable: true; checked: Plasmoid.configuration.companion === "leader"; onTriggered: root.pickCompanion("leader") },
+        PartyAction { slot_: 0 }, PartyAction { slot_: 1 }, PartyAction { slot_: 2 }, PartyAction { slot_: 3 }, PartyAction { slot_: 4 },
+        PlasmaCore.Action { text: i18n("Keep the popup open"); icon.name: "window-pin"; checkable: true; checked: root.pinned; onTriggered: root.pinned = !root.pinned },
+        PlasmaCore.Action { text: i18n("Coucou settings…"); icon.name: "configure"; onTriggered: root.runTool("page", "general") }
+    ]
+
+    component PartyAction: PlasmaCore.Action {
+        property int slot_: 0
+        readonly property var member: root.party.length > slot_ ? root.party[slot_] : null
+        visible: member !== null
+        text: member ? i18n("Companion: %1", member.name) : ""
+        checkable: true
+        checked: member !== null && Plasmoid.configuration.companion === member.id
+        onTriggered: root.pickCompanion(member.id)
+    }
+
+    // The island must be loaded before it can say whether a card waits.
+    preloadFullRepresentation: true
+    property bool cardWaiting: false
+    property bool pinned: false
+    hideOnWindowDeactivate: !pinned
+    // A card waiting for an answer opens the popup on its own.
+    onCardWaitingChanged: if (cardWaiting) root.expanded = true
 
     // ── Model ────────────────────────────────────────────────────────────────
 
@@ -35,6 +64,7 @@ PlasmoidItem {
     property var mailHighlights: []
     property bool appRunning: false
     property string toolError: ""
+    onToolErrorChanged: if (toolError !== "") console.warn("coucou:", toolError)
     property var labStateData: null
     property var github: []
     property string githubError: ""
@@ -75,10 +105,6 @@ PlasmoidItem {
     /** One reaction, shown by the panel's companion and the popup's. */
     signal reaction(string mood)
 
-    Sounds { id: sfx; enabled_: Plasmoid.configuration.sounds }
-    function playSound(event) { sfx.play(event); }
-    onReaction: (mood) => root.playSound(mood)
-
     function wake() {
         root.asleep = false;
         dozeOff.restart();
@@ -108,6 +134,11 @@ PlasmoidItem {
     // Mission Control: this machine first, then BigMSI over the tailnet.
     readonly property var dashboards: ["http://127.0.0.1:8811", "https://bigmsi.tail500ddf.ts.net:8811"]
     property string mailBase: dashboards[0]
+
+    function pickCompanion(dir) {
+        Plasmoid.configuration.companion = dir;
+        root.fetchLeader();
+    }
 
     function paneState(id) {
         const a = root.agents.find(x => x.pane_id === id);
@@ -209,7 +240,6 @@ PlasmoidItem {
         const command = Lab.actionCommand(kind, root.selectedPane, value);
         if (!command || root.pending[command]) return false;
         root.actionError = "";
-        if (kind === "reply") root.playSound("send");
         root.pending[command] = (ok, out, err) => {
             if (!ok) root.actionError = (err || out).trim().slice(0, 200);
             afterAction.restart();
@@ -356,7 +386,7 @@ PlasmoidItem {
 
     // ── Panel ────────────────────────────────────────────────────────────────
 
-    toolTipMainText: root.leaderName !== "" ? "Coucou Lab · " + root.leaderName : "Coucou Lab"
+    toolTipMainText: root.leaderName !== "" ? "Coucou · " + root.leaderName : "Coucou"
     toolTipTextFormat: Text.PlainText
     toolTipSubText: i18n("%1 sessions · %2 waiting", root.sessionCount, root.blockedCount)
                     + (root.unreadMail >= 0 ? " · " + i18n("%1 unread", root.unreadMail >= 100 ? "100+" : root.unreadMail) : "")
@@ -408,297 +438,303 @@ PlasmoidItem {
     // ── Popup ────────────────────────────────────────────────────────────────
 
     fullRepresentation: PlasmaExtras.Representation {
-        Layout.preferredWidth: Kirigami.Units.gridUnit * 28
-        Layout.preferredHeight: Kirigami.Units.gridUnit * 32
-        Layout.minimumWidth: Kirigami.Units.gridUnit * 20
-        Layout.minimumHeight: Kirigami.Units.gridUnit * 20
+        id: popup
+        Layout.preferredWidth: Kirigami.Units.gridUnit * 42
+        Layout.preferredHeight: Kirigami.Units.gridUnit * 44
+        Layout.minimumWidth: Kirigami.Units.gridUnit * 40
+        Layout.minimumHeight: Kirigami.Units.gridUnit * 38
+
+        // What shows under the island: 0 Home's cards, 1 all mail, 2 today.
+        property int page: 0
+        readonly property bool chatting: ["prompt", "searching", "result"].indexOf(island.view_) >= 0
+
+        Connections {
+            target: root
+            function onExpandedChanged() {
+                if (!root.expanded) return;
+                popup.page = 0;
+                if (island.mode_ !== "expanded") island.call("open");
+            }
+        }
 
         contentItem: ColumnLayout {
+            id: content
             spacing: Kirigami.Units.smallSpacing
+
+            // ── The original island, with its own header ────────────────────
+            IslandView {
+                id: island
+                Layout.fillWidth: true
+                Layout.fillHeight: popup.chatting
+                Layout.preferredHeight: implicitHeight
+                Layout.maximumHeight: popup.chatting ? room : implicitHeight
+                chatFills: popup.chatting
+                room: Math.max(Kirigami.Units.gridUnit * 16, popup.height - Kirigami.Units.gridUnit)
+                companion: Plasmoid.configuration.companion
+                onWaitingChanged: {
+                    root.cardWaiting = waiting;
+                    if (waiting) popup.page = 0;
+                }
+                onAppRunningChanged: root.appRunning = appRunning
+                // A tab of the island's header was used: back to its own page.
+                onView_Changed: popup.page = 0
+                onCloseRequested: root.expanded = false
+            }
 
             RowLayout {
                 Layout.fillWidth: true
-                Layout.margins: Kirigami.Units.smallSpacing
-                spacing: Kirigami.Units.largeSpacing
-
-                Companion {
-                    id: stage
-                    visible: ready
-                    Layout.preferredWidth: Kirigami.Units.gridUnit * 6
-                    Layout.preferredHeight: Kirigami.Units.gridUnit * 6
-                    animations: root.leaderAnimations
-                    sheetBase: root.leaderBase
-                    labState: root.labState
-                    asleep: root.asleep
-                    playing: root.expanded
-                    onPoked: (mood) => root.playSound(mood)
-                    Connections {
-                        target: root
-                        function onReaction(mood) { stage.react(mood); }
-                    }
+                visible: !popup.chatting && popup.page !== 0
+                PlasmaComponents.ToolButton {
+                    icon.name: "go-previous"
+                    text: i18n("Back")
+                    onClicked: popup.page = 0
                 }
-                ColumnLayout {
+                PlasmaExtras.Heading {
                     Layout.fillWidth: true
-                    spacing: 0
-                    PlasmaExtras.Heading {
-                        level: 3
-                        Layout.fillWidth: true
-                        text: root.leaderName !== "" ? root.leaderName : "Coucou Lab"
-                        textFormat: Text.PlainText
-                        elide: Text.ElideRight
-                    }
-                    PlasmaComponents.Label {
-                        text: i18n("%1 sessions · %2 waiting", root.sessionCount, root.blockedCount)
-                        color: root.blockedCount > 0 ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.textColor
-                        opacity: 0.75
-                    }
+                    level: 4
+                    text: popup.page === 1 ? i18n("Mail") : i18n("Today")
                 }
-                // The companion's "wardrobe": which party member it is.
-                PlasmaComponents.ToolButton {
-                    Layout.alignment: Qt.AlignTop
-                    icon.name: "system-users"
-                    onClicked: partyMenu.open()
-                    PlasmaComponents.ToolTip { text: i18n("Choose the companion") }
-                    PlasmaComponents.Menu {
-                        id: partyMenu
-                        Repeater {
-                            model: Lab.MOOGLES
-                            delegate: PlasmaComponents.MenuItem {
-                                required property var modelData
-                                required property int index
-                                text: modelData.name
-                                checkable: true
-                                checked: Plasmoid.configuration.companion === modelData.id || (index === 0 && Plasmoid.configuration.companion === "")
-                                onClicked: { Plasmoid.configuration.companion = index === 0 ? "" : modelData.id; root.fetchLeader(); }
-                            }
-                        }
-                        PlasmaComponents.MenuItem {
-                            text: i18n("Follow Mission Control's leader")
-                            checkable: true
-                            checked: Plasmoid.configuration.companion === "leader"
-                            onClicked: { Plasmoid.configuration.companion = "leader"; root.fetchLeader(); }
-                        }
-                        Repeater {
-                            model: root.party
-                            delegate: PlasmaComponents.MenuItem {
-                                required property var modelData
-                                text: modelData.name
-                                checkable: true
-                                checked: Plasmoid.configuration.companion === modelData.id
-                                onClicked: { Plasmoid.configuration.companion = modelData.id; root.fetchLeader(); }
-                            }
-                        }
-                    }
-                }
-                PlasmaComponents.ToolButton {
-                    Layout.alignment: Qt.AlignTop
-                    icon.name: Plasmoid.configuration.sounds ? "audio-volume-high" : "audio-volume-muted"
-                    onClicked: Plasmoid.configuration.sounds = !Plasmoid.configuration.sounds
-                    PlasmaComponents.ToolTip { text: Plasmoid.configuration.sounds ? i18n("Mute the companion") : i18n("Unmute the companion") }
-                }
-            }
-
-            PlasmaComponents.TabBar {
-                id: tabs
-                Layout.fillWidth: true
-                PlasmaComponents.TabButton { text: i18n("Projects") }
-                PlasmaComponents.TabButton {
-                    text: root.unreadMail > 0 ? i18n("Mail (%1)", root.unreadMail >= 100 ? "100+" : root.unreadMail) : i18n("Mail")
-                }
-                PlasmaComponents.TabButton { text: i18n("Today") }
-                PlasmaComponents.TabButton { text: i18n("Coucou") }
             }
 
             StackLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                currentIndex: tabs.currentIndex
+                visible: !popup.chatting
+                currentIndex: popup.page
 
-                // ── Projects and sessions ────────────────────────────────────
-                ColumnLayout {
+                // ── Home, under the island ──────────────────────────────────
+                RowLayout {
                     spacing: Kirigami.Units.smallSpacing
 
-                    PlasmaComponents.ScrollView {
-                        id: projectScroll
+                    Card {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        contentWidth: availableWidth
+                        Layout.preferredWidth: 11
+                        title: i18n("Sessions · %1", root.sessionCount) + (root.blockedCount > 0 ? "  ·  " + i18n("%1 waiting", root.blockedCount) : "")
+                        actionText: i18n("herdr")
+                        onAction: root.runTool("page", "herdr")
 
                         ColumnLayout {
-                            width: projectScroll.availableWidth
-                            spacing: 0
+                            spacing: Kirigami.Units.smallSpacing
 
-                            Repeater {
-                                model: root.workspaces
-                                delegate: ColumnLayout {
-                                    id: project
-                                    required property var modelData
-                                    Layout.fillWidth: true
+                            PlasmaComponents.ScrollView {
+                                id: projectScroll
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                contentWidth: availableWidth
+
+                                ColumnLayout {
+                                    width: projectScroll.availableWidth
                                     spacing: 0
 
-                                    PlasmaExtras.ListSectionHeader {
-                                        Layout.fillWidth: true
-                                        text: project.modelData.label + (project.modelData.focused ? "  ·  " + i18n("current") : "")
-                                    }
-                                    PlasmaComponents.Label {
-                                        Layout.fillWidth: true
-                                        Layout.leftMargin: Kirigami.Units.largeSpacing
-                                        visible: text !== ""
-                                        text: Lab.projectNote(root.registry, project.modelData.label)
-                                        textFormat: Text.PlainText
-                                        elide: Text.ElideRight
-                                        font: Kirigami.Theme.smallFont
-                                        opacity: 0.6
-                                    }
                                     Repeater {
-                                        model: root.panes.filter(p => p.ws === project.modelData.id && p.agent !== "")
-                                        delegate: PlasmaComponents.ItemDelegate {
-                                            id: row
+                                        model: root.workspaces
+                                        delegate: ColumnLayout {
+                                            id: project
                                             required property var modelData
                                             Layout.fillWidth: true
-                                            highlighted: root.selectedPane === modelData.id
-                                            onClicked: root.select(modelData.id)
+                                            spacing: 0
 
-                                            readonly property var unit: root.unitArt[root.unitOf[modelData.id]] || null
-
-                                            contentItem: RowLayout {
-                                                spacing: Kirigami.Units.smallSpacing
-                                                // The session's Camp unit, with its state as a dot at its feet.
-                                                Item {
-                                                    Layout.preferredWidth: Kirigami.Units.gridUnit * 2
-                                                    Layout.preferredHeight: Kirigami.Units.gridUnit * 2
-                                                    LeaderSprite {
-                                                        anchors.fill: parent
-                                                        clip: true
-                                                        visible: row.unit !== null
-                                                        animations: row.unit ? row.unit.animations : null
-                                                        sheetBase: row.unit ? row.unit.base : ""
-                                                        state_: root.paneState(row.modelData.id)
-                                                        // Only work and waiting move.
-                                                        playing: root.expanded && ["working", "blocked", "done"].indexOf(state_) >= 0
-                                                    }
-                                                    Rectangle {
-                                                        anchors.right: parent.right
-                                                        anchors.bottom: parent.bottom
-                                                        width: Kirigami.Units.smallSpacing * 2
-                                                        height: width
-                                                        radius: width / 2
-                                                        color: root.stateColor(root.paneState(row.modelData.id))
-                                                    }
-                                                }
-                                                PlasmaComponents.Label {
+                                            PlasmaExtras.ListSectionHeader {
+                                                Layout.fillWidth: true
+                                                text: project.modelData.label + (project.modelData.focused ? "  ·  " + i18n("current") : "")
+                                            }
+                                            PlasmaComponents.Label {
+                                                Layout.fillWidth: true
+                                                Layout.leftMargin: Kirigami.Units.largeSpacing
+                                                visible: text !== ""
+                                                text: Lab.projectNote(root.registry, project.modelData.label)
+                                                textFormat: Text.PlainText
+                                                elide: Text.ElideRight
+                                                font: Kirigami.Theme.smallFont
+                                                opacity: 0.6
+                                            }
+                                            Repeater {
+                                                model: root.panes.filter(p => p.ws === project.modelData.id && p.agent !== "")
+                                                delegate: PlasmaComponents.ItemDelegate {
+                                                    id: row
+                                                    required property var modelData
                                                     Layout.fillWidth: true
-                                                    text: row.modelData.label
-                                                    textFormat: Text.PlainText
-                                                    elide: Text.ElideRight
-                                                }
-                                                PlasmaComponents.Label {
-                                                    text: (row.unit ? root.unitName(root.unitOf[row.modelData.id], row.unit.name) + " · " : "") + row.modelData.agent + " · " + root.paneState(row.modelData.id)
-                                                    textFormat: Text.PlainText
-                                                    font: Kirigami.Theme.smallFont
-                                                    opacity: 0.6
+                                                    highlighted: root.selectedPane === modelData.id
+                                                    onClicked: root.select(modelData.id)
+
+                                                    readonly property var unit: root.unitArt[root.unitOf[modelData.id]] || null
+
+                                                    contentItem: RowLayout {
+                                                        spacing: Kirigami.Units.smallSpacing
+                                                        // The session's Camp unit, with its state as a dot at its feet.
+                                                        Item {
+                                                            Layout.preferredWidth: Kirigami.Units.gridUnit * 2
+                                                            Layout.preferredHeight: Kirigami.Units.gridUnit * 2
+                                                            LeaderSprite {
+                                                                anchors.fill: parent
+                                                                clip: true
+                                                                visible: row.unit !== null
+                                                                animations: row.unit ? row.unit.animations : null
+                                                                sheetBase: row.unit ? row.unit.base : ""
+                                                                state_: root.paneState(row.modelData.id)
+                                                                // Only work and waiting move.
+                                                                playing: root.expanded && ["working", "blocked", "done"].indexOf(state_) >= 0
+                                                            }
+                                                            Rectangle {
+                                                                anchors.right: parent.right
+                                                                anchors.bottom: parent.bottom
+                                                                width: Kirigami.Units.smallSpacing * 2
+                                                                height: width
+                                                                radius: width / 2
+                                                                color: root.stateColor(root.paneState(row.modelData.id))
+                                                            }
+                                                        }
+                                                        PlasmaComponents.Label {
+                                                            Layout.fillWidth: true
+                                                            text: row.modelData.label
+                                                            textFormat: Text.PlainText
+                                                            elide: Text.ElideRight
+                                                        }
+                                                        PlasmaComponents.Label {
+                                                            text: (row.unit ? root.unitName(root.unitOf[row.modelData.id], row.unit.name) + " · " : "") + row.modelData.agent + " · " + root.paneState(row.modelData.id)
+                                                            textFormat: Text.PlainText
+                                                            font: Kirigami.Theme.smallFont
+                                                            opacity: 0.6
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
                                     }
+
+                                    PlasmaExtras.PlaceholderMessage {
+                                        Layout.fillWidth: true
+                                        Layout.margins: Kirigami.Units.largeSpacing
+                                        visible: root.workspaces.length === 0
+                                        text: root.lastError !== "" ? i18n("herdr is not running") : i18n("Loading…")
+                                    }
                                 }
                             }
 
-                            PlasmaExtras.PlaceholderMessage {
+                            // ── The selected session ────────────────────────────────
+                            ColumnLayout {
                                 Layout.fillWidth: true
-                                Layout.margins: Kirigami.Units.largeSpacing
-                                visible: root.workspaces.length === 0
-                                text: root.lastError !== "" ? i18n("herdr is not running") : i18n("Loading…")
+                                visible: root.selected !== null
+                                spacing: Kirigami.Units.smallSpacing
+
+                                Kirigami.Separator { Layout.fillWidth: true }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    PlasmaComponents.Label {
+                                        Layout.fillWidth: true
+                                        text: root.selected ? root.selected.label + "  " + root.selected.id : ""
+                                        textFormat: Text.PlainText
+                                        font.weight: Font.DemiBold
+                                        elide: Text.ElideRight
+                                    }
+                                    PlasmaComponents.ToolButton {
+                                        icon.name: "go-jump"
+                                        text: i18n("Open in herdr")
+                                        onClicked: root.act("focus", "")
+                                    }
+                                    PlasmaComponents.ToolButton {
+                                        icon.name: "window-close"
+                                        onClicked: root.select(root.selectedPane)
+                                    }
+                                }
+
+                                PlasmaComponents.Label {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: Kirigami.Units.gridUnit * 9
+                                    text: root.screenText !== "" ? root.screenText : "…"
+                                    textFormat: Text.PlainText
+                                    font.family: "monospace"
+                                    font.pointSize: Kirigami.Theme.smallFont.pointSize
+                                    wrapMode: Text.NoWrap
+                                    elide: Text.ElideRight
+                                    verticalAlignment: Text.AlignBottom
+                                    clip: true
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    visible: root.selected !== null && root.paneState(root.selectedPane) === "blocked"
+                                    PlasmaComponents.Label {
+                                        Layout.fillWidth: true
+                                        text: i18n("Waiting for an answer:")
+                                        color: Kirigami.Theme.negativeTextColor
+                                    }
+                                    Repeater {
+                                        model: Lab.ANSWER_KEYS
+                                        delegate: PlasmaComponents.Button {
+                                            required property string modelData
+                                            text: ({ up: "↑", down: "↓", enter: "Enter", esc: "Esc" })[modelData] || modelData
+                                            onClicked: root.act("key", modelData)
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    PlasmaComponents.TextField {
+                                        id: reply
+                                        Layout.fillWidth: true
+                                        placeholderText: i18n("Reply to this session…")
+                                        onAccepted: if (root.act("reply", text)) text = ""
+                                        // A draft belongs to one session only.
+                                        Connections {
+                                            target: root
+                                            function onSelectedPaneChanged() { reply.text = ""; }
+                                        }
+                                    }
+                                    PlasmaComponents.Button {
+                                        icon.name: "document-send"
+                                        enabled: reply.text.trim() !== ""
+                                        onClicked: if (root.act("reply", reply.text)) reply.text = ""
+                                    }
+                                }
+
+                                PlasmaComponents.Label {
+                                    Layout.fillWidth: true
+                                    visible: root.actionError !== ""
+                                    text: root.actionError
+                                    textFormat: Text.PlainText
+                                    color: Kirigami.Theme.negativeTextColor
+                                    wrapMode: Text.Wrap
+                                }
                             }
                         }
                     }
 
-                    // ── The selected session ────────────────────────────────
                     ColumnLayout {
                         Layout.fillWidth: true
-                        visible: root.selected !== null
+                        Layout.fillHeight: true
+                        Layout.preferredWidth: 9
                         spacing: Kirigami.Units.smallSpacing
 
-                        Kirigami.Separator { Layout.fillWidth: true }
-
-                        RowLayout {
+                        Card {
                             Layout.fillWidth: true
-                            PlasmaComponents.Label {
+                            title: root.unreadMail > 0 ? i18n("Mail · %1 unread", root.unreadMail >= 100 ? "100+" : root.unreadMail) : i18n("Mail")
+                            actionText: i18n("All mail")
+                            onAction: popup.page = 1
+                            MailGlance {
                                 Layout.fillWidth: true
-                                text: root.selected ? root.selected.label + "  " + root.selected.id : ""
-                                textFormat: Text.PlainText
-                                font.weight: Font.DemiBold
-                                elide: Text.ElideRight
-                            }
-                            PlasmaComponents.ToolButton {
-                                icon.name: "go-jump"
-                                text: i18n("Open in herdr")
-                                onClicked: root.act("focus", "")
-                            }
-                            PlasmaComponents.ToolButton {
-                                icon.name: "window-close"
-                                onClicked: root.select(root.selectedPane)
+                                messages: root.mail
+                                highlights: root.mailHighlights
+                                limit: 3
+                                onOpenAll: popup.page = 1
                             }
                         }
-
-                        PlasmaComponents.Label {
+                        Card {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: Kirigami.Units.gridUnit * 9
-                            text: root.screenText !== "" ? root.screenText : "…"
-                            textFormat: Text.PlainText
-                            font.family: "monospace"
-                            font.pointSize: Kirigami.Theme.smallFont.pointSize
-                            wrapMode: Text.NoWrap
-                            elide: Text.ElideRight
-                            verticalAlignment: Text.AlignBottom
-                            clip: true
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            visible: root.selected !== null && root.paneState(root.selectedPane) === "blocked"
-                            PlasmaComponents.Label {
+                            Layout.fillHeight: true
+                            title: i18n("Today")
+                            actionText: i18n("Open")
+                            onAction: popup.page = 2
+                            TodayTab {
                                 Layout.fillWidth: true
-                                text: i18n("Waiting for an answer:")
-                                color: Kirigami.Theme.negativeTextColor
+                                Layout.fillHeight: true
+                                state_: root.labStateData
+                                github: root.github
+                                githubError: root.githubError
                             }
-                            Repeater {
-                                model: Lab.ANSWER_KEYS
-                                delegate: PlasmaComponents.Button {
-                                    required property string modelData
-                                    text: ({ up: "↑", down: "↓", enter: "Enter", esc: "Esc" })[modelData] || modelData
-                                    onClicked: root.act("key", modelData)
-                                }
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            PlasmaComponents.TextField {
-                                id: reply
-                                Layout.fillWidth: true
-                                placeholderText: i18n("Reply to this session…")
-                                onAccepted: if (root.act("reply", text)) text = ""
-                                // A draft belongs to one session only.
-                                Connections {
-                                    target: root
-                                    function onSelectedPaneChanged() { reply.text = ""; }
-                                }
-                            }
-                            PlasmaComponents.Button {
-                                icon.name: "document-send"
-                                enabled: reply.text.trim() !== ""
-                                onClicked: if (root.act("reply", reply.text)) reply.text = ""
-                            }
-                        }
-
-                        PlasmaComponents.Label {
-                            Layout.fillWidth: true
-                            visible: root.actionError !== ""
-                            text: root.actionError
-                            textFormat: Text.PlainText
-                            color: Kirigami.Theme.negativeTextColor
-                            wrapMode: Text.Wrap
                         }
                     }
                 }
@@ -715,13 +751,6 @@ PlasmoidItem {
                     state_: root.labStateData
                     github: root.github
                     githubError: root.githubError
-                }
-
-                // ── The app's own features ──────────────────────────────────
-                ToolsTab {
-                    appRunning: root.appRunning
-                    error: root.toolError
-                    onRun: (kind, id) => root.runTool(kind, id)
                 }
             }
         }

@@ -113,8 +113,15 @@ export const VIEW_LAYOUTS: Record<IslandViewName, ViewLayout> = {
 /** The question view with options to pick from: room for two rows of them. */
 export const QUESTION_PICKER_H = 200;
 
+let chatRoom = 0;
+export function setChatRoom(height: number): void {
+  chatRoom = Number.isFinite(height) && height >= 240 ? Math.floor(height) : 0;
+}
+
 /** Chat view grows with the conversation — IslandContainer.chatPromptHeight. */
 export function chatPromptHeight(messageCount: number): number {
+  // In a host that gives the chat its own tab (the KDE widget), it fills it.
+  if (chatRoom > 0) return chatRoom;
   return Math.min(300, 240 + messageCount * 40);
 }
 

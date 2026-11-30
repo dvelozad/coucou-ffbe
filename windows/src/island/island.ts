@@ -208,13 +208,22 @@ export class Island {
     this.fsm.forcePetit();
   }
 
+  /** Set by a host that shows the island in its own popup. */
+  hostClose?: () => void;
+
+  /** A drag the host saw over the island (a web view hears no file paths). */
+  hostDrag(e: DragDropPayload) {
+    this.onDragDrop(e);
+  }
+
   // ── DOM ─────────────────────────────────────────────────────────────────────
 
   private build() {
     const actions: ViewActions = {
       setView: (v) => this.setView(v),
       cancelDrop: () => this.discardDrop(),
-      collapse: () => this.collapse(),
+      // In a host's popup (the KDE widget) the ✕ closes the popup itself.
+      collapse: () => (this.hostClose && !State.pendingApproval ? this.hostClose() : this.collapse()),
       foldApproval: () => this.foldApproval(),
       setFocus: (id) => {
         State.setFocus(id);
@@ -1632,7 +1641,7 @@ export class Island {
     this.reloadSprite();
   }
 
-  private reloadSprite = () => {
+  reloadSprite = () => {
     const load = ++this.spriteLoads;
     void loadCompanion().then((set) => {
       BotEngine.companion = set ?? BotEngine.companion;

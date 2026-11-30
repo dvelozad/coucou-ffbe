@@ -40,8 +40,14 @@ const ALLOWED: &[&str] = &[
     // starting up, looking and sounding like itself
     "boot", "kde_theme", "log_line", "set_system_languages", "list_monitors",
     "custom_sounds", "custom_sound", "shortcuts_status", "open_settings_window",
-    // narrowed to the sound switch and volume: see `only_sound`
+    // narrowed to what the island itself changes: see `island_settings`
     "save_settings",
+    // the island's own tabs: a new session, and a file dropped on it
+    "launch_session", "pick_folder", "ingest_file", "drop_into_session",
+    // its recap and update cards (installing an update is not among them: it
+    // would replace this build with the original's)
+    "recap_mark_shown", "recap_set_hide_projects", "recap_reveal_saved",
+    "update_shown", "update_later", "update_dismiss", "update_open_page",
     // agents and herdr
     "herdr_panes", "herdr_agents", "herdr_workspaces", "herdr_screen",
     "herdr_focus", "herdr_send", "herdr_keys",
@@ -63,6 +69,7 @@ const ALLOWED: &[&str] = &[
 const EVENTS: &[&str] = &[
     "hook", "approval-expired", "chat-delta", "integration", "github-alerts",
     "spotify", "spotify-artwork", "sounds-changed", "settings-changed", "kde-theme",
+    "update-status", "update-offer", "secrets-changed", "recap-check",
 ];
 
 /// Preferred, so that a service which allows pages by origin (Mission Control,
@@ -116,20 +123,30 @@ pub fn widget_attached() -> bool {
     PRESENCE.lock().unwrap().attached(Instant::now())
 }
 
-/// The only settings the page may change: its mute button and volume. The
-/// island saves its whole settings object, so everything else in it is dropped
-/// and the app's current values are kept.
-const PAGE_SETTINGS: [&str; 2] = ["soundEnabled", "soundVolume"];
+/// What the page may change: the settings the island itself writes (sound,
+/// auto-close, outfit, chat model, pills). It saves its whole settings object,
+/// so everything else in it is dropped and the app's current values are kept.
+fn island_setting(key: &str, value: &Value) -> bool {
+    let short = |v: &Value| v.as_str().is_some_and(|s| s.len() <= 120);
+    match key {
+        "soundEnabled" => value.is_boolean(),
+        "soundVolume" => value.as_f64().is_some_and(|v| (0.0..=1.0).contains(&v)),
+        "autoCloseInterval" => value.as_f64().is_some_and(|v| (5.0..=120.0).contains(&v)),
+        "mochiOutfit" | "chatProvider" | "model" | "mainPill" => short(value),
+        "chatModels" => value.as_object().is_some_and(|m| m.len() <= 40 && m.values().all(short)),
+        "activeIntegrations" => value.as_array().is_some_and(|a| a.len() <= 60 && a.iter().all(short)),
+        _ => false,
+    }
+}
 
-fn only_sound(current: Value, wanted: &Value) -> Value {
+fn island_settings(current: Value, wanted: &Value) -> Value {
     let mut merged = current;
     if let (Some(merged), Some(wanted)) = (merged.as_object_mut(), wanted.as_object()) {
-        if let Some(on) = wanted.get(PAGE_SETTINGS[0]).filter(|v| v.is_boolean()) {
-            merged.insert(PAGE_SETTINGS[0].into(), on.clone());
-        }
-        let volume = wanted.get(PAGE_SETTINGS[1]).and_then(Value::as_f64);
-        if let Some(volume) = volume.filter(|v| (0.0..=1.0).contains(v)) {
-            merged.insert(PAGE_SETTINGS[1].into(), json!(volume));
+        for (key, value) in wanted {
+            // Only settings the app already has: a page adds none.
+            if merged.contains_key(key) && island_setting(key, value) {
+                merged.insert(key.clone(), value.clone());
+            }
         }
     }
     merged
@@ -429,7 +446,7 @@ fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, Value>
     let args = if command == "save_settings" {
         let shared = app.state::<crate::Shared>();
         let current = serde_json::to_value(shared.settings.lock().unwrap().clone()).map_err(|e| json!(e.to_string()))?;
-        json!({ "settings": only_sound(current, args.get("settings").unwrap_or(&Value::Null)) })
+        json!({ "settings": island_settings(current, args.get("settings").unwrap_or(&Value::Null)) })
     } else {
         args
     };
@@ -451,7 +468,7 @@ fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, Value>
             let _ = send.try_send(response);
         }),
     );
-    let wait = if command == "chat_send" { CHAT_WAIT } else { CALL_WAIT };
+    let wait = if matches!(command, "chat_send" | "pick_folder") { CHAT_WAIT } else { CALL_WAIT };
     match receive.recv_timeout(wait) {
         Ok(InvokeResponse::Ok(body)) => body.deserialize::<Value>().map_err(|e| json!(e.to_string())),
         Ok(InvokeResponse::Err(error)) => Err(error.0),
@@ -496,8 +513,8 @@ mod tests {
         }
         for command in [
             "secret_set", "secret_clear", "hooks_apply", "agent_hooks_apply", "status_line_apply",
-            "quit_app", "update_install", "herdr_close", "herdr_start", "launch_session", "drop_into_session",
-            "ingest_file", "pick_folder", "lab_projects_set", "whatsapp_send", "phone_link_set_enabled",
+            "quit_app", "update_install", "herdr_close", "herdr_start",
+            "lab_projects_set", "whatsapp_send", "phone_link_set_enabled",
             "flow_paste_again", "set_island_rect", "focus_window", "plugin:shell|execute", "",
         ] {
             assert!(!allowed(command), "{command}");
@@ -505,13 +522,18 @@ mod tests {
     }
 
     #[test]
-    fn a_page_can_change_the_sound_and_nothing_else() {
-        let current = json!({ "soundEnabled": true, "soundVolume": 0.12, "autostart": false, "screen": "primary" });
-        let wanted = json!({ "soundEnabled": false, "soundVolume": 0.5, "autostart": true, "screen": "other", "extra": 1 });
-        assert_eq!(only_sound(current.clone(), &wanted),
-            json!({ "soundEnabled": false, "soundVolume": 0.5, "autostart": false, "screen": "primary" }));
-        for junk in [json!({ "soundEnabled": "no", "soundVolume": 9.0 }), Value::Null, json!([1])] {
-            assert_eq!(only_sound(current.clone(), &junk), current, "{junk}");
+    fn a_page_can_change_the_islands_settings_and_nothing_else() {
+        let current = json!({ "soundEnabled": true, "soundVolume": 0.12, "mochiOutfit": "auto",
+            "autoCloseInterval": 15.0, "autostart": false, "screen": "primary", "phoneRelayUrl": "" });
+        let wanted = json!({ "soundEnabled": false, "soundVolume": 0.5, "mochiOutfit": "witchHat",
+            "autoCloseInterval": 30, "autostart": true, "screen": "other", "phoneRelayUrl": "https://x.example",
+            "extra": 1 });
+        assert_eq!(island_settings(current.clone(), &wanted),
+            json!({ "soundEnabled": false, "soundVolume": 0.5, "mochiOutfit": "witchHat",
+                "autoCloseInterval": 30, "autostart": false, "screen": "primary", "phoneRelayUrl": "" }));
+        for junk in [json!({ "soundEnabled": "no", "soundVolume": 9.0, "autoCloseInterval": 0, "mochiOutfit": 5 }),
+            Value::Null, json!([1])] {
+            assert_eq!(island_settings(current.clone(), &junk), current, "{junk}");
         }
     }
 

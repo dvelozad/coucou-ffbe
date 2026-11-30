@@ -32,6 +32,19 @@ const TIMEOUT_MS = 2000;
 export const MOOGLES = { mog: "u206003007", moogle: "u100008806" } as const;
 const COMPANION_KEY = "coucou.companion";
 
+/** Remembers a companion picked elsewhere (the KDE widget's menu); "" is the
+ *  default. False when nothing changed or the name is not a sprite directory. */
+export function setCompanionDir(dir: string): boolean {
+  const next = dir || MOOGLES.mog;
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(next) || next === companionDir()) return false;
+  try {
+    globalThis.localStorage?.setItem(COMPANION_KEY, next);
+  } catch {
+    return false;
+  }
+  return true;
+}
+
 /** The companion's directory, or "leader" for Mission Control's party leader.
  *  `localStorage["coucou.companion"]` overrides the default. */
 export function companionDir(): string {

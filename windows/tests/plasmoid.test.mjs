@@ -10,8 +10,8 @@ const names = ["quote", "herdrCommand", "validPane", "actionCommand", "screenTai
   "projectNote", "leaderDir", "animFor", "frameOrigin", "overallState", "senderOf",
   "framePlace", "iconPlace", "agentEvents", "slap", "moodSheet", "MOODS",
   "senderLabel", "isBulk", "highlightTone", "mailSections", "mailAccounts", "accountLabel", "whenLabel",
-  "TOOL_GROUPS", "appCommand",
-  "partyChoices", "agendaDays", "MOOGLES", "frameMs", "sortDeadlines", "dueLabel", "githubUrl", "GITHUB_COMMAND", "MOOD_SOUNDS"];
+  "appCommand",
+  "partyChoices", "agendaDays", "MOOGLES", "frameMs", "mailGlance", "sortDeadlines", "dueLabel", "githubUrl", "GITHUB_COMMAND", "MOOD_SOUNDS"];
 const Lab = new Function(`${src}; return { ${names.join(",")} };`)();
 
 test("a quoted word reaches the program unchanged, whatever is in it", () => {
@@ -123,17 +123,8 @@ test("when a message came, said briefly", () => {
   assert.equal(Lab.whenLabel(new Date(2026, 10, 2).toISOString(), now), "2 Nov");
 });
 
-test("every tool the widget offers is one the app really has", () => {
-  const shell = readFileSync(new URL("../src/hub/shell.ts", import.meta.url), "utf8");
-  const rust = readFileSync(new URL("../src-tauri/src/shortcuts.rs", import.meta.url), "utf8");
-  const offered = Lab.TOOL_GROUPS.flatMap((g) => g.items);
-  for (const t of offered) {
-    if (t.kind === "page") assert.ok(shell.includes(`{ id: "${t.id}",`), `page ${t.id}`);
-    else assert.ok(rust.includes(`"${t.id}"`), `shortcut ${t.id}`);
-  }
-  // and every page of the Coucou window (bar the Windows-only Outlook ones) is offered
-  for (const [, id] of shell.matchAll(/\{ id: "([A-Za-z]+)", icon:/g))
-    if (!id.startsWith("mail")) assert.ok(offered.some((t) => t.id === id), `missing ${id}`);
+test("an app page is asked for by name only", () => {
+  assert.match(Lab.appCommand("page", "general"), /coucou --open 'general'/);
   assert.equal(Lab.appCommand("page", "x; id"), "");
 });
 
@@ -175,4 +166,15 @@ test("the panel icon is sized by the character, with its feet on the floor", () 
   assert.equal(at.zoom, 30 * 1.15 / 100);
   assert.equal(at.x + 200 * at.zoom, 15);
   assert.ok(Math.abs(at.y + 220 * at.zoom - 28.8) < 1e-9);
+});
+
+test("the Home tab shows priority mail first and never newsletters", () => {
+  const messages = [
+    { id: 1, from: "News <newsletter@example.org>", subject: "n", is_read: false, date: "2026-11-30T10:00:00Z" },
+    { id: 2, from: "Ada Lovelace <ada@example.org>", subject: "a", is_read: true, date: "2026-11-30T09:00:00Z" },
+    { id: 3, from: "Grace Hopper <grace@example.org>", subject: "g", is_read: false, date: "2026-11-30T08:00:00Z" },
+  ];
+  const got = Lab.mailGlance(messages, [{ match: "grace@example.org", tone: "red" }], 5);
+  assert.deepEqual(got.map((m) => m.id), [3, 2]);
+  assert.equal(Lab.mailGlance(messages, [], 1).length, 1);
 });

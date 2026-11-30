@@ -94,7 +94,7 @@ function card(wash: Wash, ...children: (Node | string)[]): HTMLElement {
 function btn(
   label: string | Msg,
   kind: "primary" | "secondary",
-  onClick: () => void,
+  onClick: (e?: Event) => void,
   kbd?: string,
 ): HTMLElement {
   return h(
@@ -623,6 +623,23 @@ function foldButton(actions: ViewActions): HTMLElement {
   );
 }
 
+const inWidget = () => (globalThis as { __COUCOU_BRIDGE__?: boolean }).__COUCOU_BRIDGE__ === true;
+
+/** A real press of a mouse button or finger. A key on a focused button also
+ *  raises `click`, with no click count; a script's click is not trusted. */
+export function pointerClick(e?: Event): boolean {
+  const m = e as MouseEvent | undefined;
+  return !!m && m.isTrusted === true && m.detail > 0;
+}
+
+function describeClick(e?: Event): string {
+  const m = e as (MouseEvent & { pointerType?: string }) | undefined;
+  if (!m) return "no event";
+  const agent = globalThis.navigator?.userAgent ?? "";
+  const host = agent.includes("Headless") ? "test browser" : agent.includes("QtWebEngine") ? "panel widget" : "app window";
+  return `trusted=${m.isTrusted} count=${m.detail} pointer=${m.pointerType || "-"} at=${m.clientX},${m.clientY} in ${host}`;
+}
+
 function buildApproval(actions: ViewActions): ViewHost {
   const who = h("div");
   const code = h("div", { class: "code" });
@@ -635,8 +652,16 @@ function buildApproval(actions: ViewActions): ViewHost {
   // moments after a new request appears are ignored.
   let shownFor: string | null = null;
   let shownAt = 0;
-  const guarded = (d: "allow" | "deny") => () => {
-    if (performance.now() - shownAt < CLICK_GUARD_MS) return;
+  const guarded = (d: "allow" | "deny") => (e?: Event) => {
+    const since = performance.now() - shownAt;
+    // Who answered, for the log: a pointer, a key or a script, and where.
+    const how = describeClick(e);
+    void Bridge.log(`card ${d} after ${Math.round(since)} ms: ${how}`);
+    if (since < CLICK_GUARD_MS) return;
+    if (d === "allow" && inWidget() && !pointerClick(e)) {
+      void Bridge.log("card allow ignored: not a mouse or touch click");
+      return;
+    }
     actions.decide(d);
   };
   const inTerminal = () => {

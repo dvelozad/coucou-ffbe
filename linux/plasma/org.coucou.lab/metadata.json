@@ -2,12 +2,12 @@
   "KPackageStructure": "Plasma/Applet",
   "KPlugin": {
     "Id": "org.coucou.lab",
-    "Name": "Coucou Lab",
-    "Description": "Your coding sessions and mailbox, in the panel: workspaces and their agents from herdr, unread mail from the lab dashboard.",
+    "Name": "Coucou",
+    "Description": "Coucou in the panel: the island with its cards and chat, your herdr sessions, the mail that matters and today.",
     "Icon": "utilities-terminal",
     "Category": "System Information",
     "License": "MIT",
-    "Version": "0.1.0",
+    "Version": "0.2.0",
     "Authors": [
       { "Name": "Coucou" }
     ]

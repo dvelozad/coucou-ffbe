@@ -292,39 +292,6 @@ function whenLabel(iso, now) {
 
 // ── The app's own features ───────────────────────────────────────────────────
 
-/** The Coucou window's pages (windows/src/hub/shell.ts) and island actions. */
-var TOOL_GROUPS = [
-    { title: "Island", items: [
-        { kind: "shortcut", id: "toggleIsland", label: "Open island", icon: "view-visible" },
-        { kind: "shortcut", id: "openChat", label: "Chat", icon: "dialog-messages" },
-        { kind: "shortcut", id: "goToAlert", label: "Go to alert", icon: "dialog-warning" },
-        { kind: "shortcut", id: "jumpToTerminal", label: "Terminal", icon: "utilities-terminal" },
-        { kind: "shortcut", id: "wardrobeToggle", label: "Wardrobe", icon: "preferences-desktop-theme" },
-        { kind: "shortcut", id: "desktopToggle", label: "To desktop", icon: "user-desktop" },
-        { kind: "shortcut", id: "muteToggle", label: "Mute", icon: "audio-volume-muted" } ] },
-    { title: "Flow", items: [
-        { kind: "page", id: "dictation", label: "Dictation", icon: "audio-input-microphone" },
-        { kind: "page", id: "notes", label: "Notetaker", icon: "media-record" },
-        { kind: "page", id: "insights", label: "Statistics", icon: "office-chart-bar" },
-        { kind: "page", id: "dictionary", label: "Dictionary", icon: "accessories-dictionary" },
-        { kind: "page", id: "snippets", label: "Snippets", icon: "insert-text" },
-        { kind: "page", id: "styles", label: "Styles", icon: "format-text-color" },
-        { kind: "page", id: "flowsettings", label: "Flow settings", icon: "configure" },
-        { kind: "page", id: "voice", label: "OK Coucou", icon: "audio-headset" } ] },
-    { title: "Lab", items: [
-        { kind: "page", id: "lab", label: "Projects", icon: "folder-development" },
-        { kind: "page", id: "herdr", label: "herdr", icon: "utilities-terminal" },
-        { kind: "page", id: "labMail", label: "Mail", icon: "internet-mail" } ] },
-    { title: "Settings", items: [
-        { kind: "page", id: "general", label: "General", icon: "settings-configure" },
-        { kind: "page", id: "pills", label: "Pills", icon: "view-grid" },
-        { kind: "page", id: "agents", label: "Agents", icon: "system-run" },
-        { kind: "page", id: "chat", label: "Chat models", icon: "preferences-system" },
-        { kind: "page", id: "integrations", label: "Integrations", icon: "preferences-plugin" },
-        { kind: "page", id: "phone", label: "Phone", icon: "smartphone" },
-        { kind: "page", id: "shortcuts", label: "Shortcuts", icon: "preferences-desktop-keyboard" } ] }
-];
-
 /**
  * Asks the app for one of its features. A running Coucou gets it as a second
  * launch and exits at once; if none runs, a page also starts it, under the
@@ -443,4 +410,14 @@ function iconPlace(anim, idle, boxW, boxH) {
     if (!idle.charH || !anim.anchor || !idle.anchor) return framePlace(anim, idle, boxW, boxH);
     var zoom = boxH * 1.15 / idle.charH;
     return { x: boxW / 2 - anim.anchor[0] * zoom, y: boxH * 0.96 - anim.anchor[1] * zoom, zoom: zoom };
+}
+
+/** The few messages for the Home tab: priority first, then the others. */
+function mailGlance(messages, highlights, limit) {
+    var sections = mailSections(messages, highlights, { account: "", unreadOnly: false });
+    var out = [];
+    ["priority", "others"].forEach(function (key) {
+        sections.forEach(function (s) { if (s.key === key) out = out.concat(s.items); });
+    });
+    return out.slice(0, limit);
 }

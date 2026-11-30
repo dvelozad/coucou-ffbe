@@ -4111,6 +4111,32 @@ html.bridge #island::after {
   display: none;
 }
 
+/* Inside the KDE widget the island wears the desktop's shapes: cards like the
+   Plasma cards around them, buttons like Plasma's, the highlight colour on the
+   main action. */
+html.bridge .card {
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  border-color: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+html.bridge .btn,
+html.bridge .pill,
+html.bridge #header .tab,
+html.bridge #header .header-actions button {
+  border-radius: 6px;
+}
+
+html.bridge .btn.primary {
+  background: var(--kde-accent, var(--ink));
+  color: var(--kde-selection-fg, #0b0c0e);
+}
+
+html.bridge .btn.secondary {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent);
+}
+
 /* A herdr session's Camp unit, where its chip would be (mochi/units.ts). It may
    overflow the slot's height without moving its neighbours. */
 .unit-marker {
