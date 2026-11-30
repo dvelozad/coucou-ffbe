@@ -270,6 +270,7 @@ final class HookServer: @unchecked Sendable {
         }
         if let display = sessions.display(pill: client, session: session.rawSession) {
             if !display.cwd.isEmpty { task.sessionCwd = display.cwd }
+            task.sessionId = session.rawSession
             if task.pill == "integration_claude" { task.hostApp = display.hostApp }
             if !display.bundleId.isEmpty { task.sessionBundleId = display.bundleId }
         }
@@ -1347,6 +1348,10 @@ final class HookServer: @unchecked Sendable {
         // The recap only counts allow / always / deny ("ask" hands the choice back to the agent).
         let recapDecision = ["plan_auto": "allow", "plan_default": "allow", "plan_change": "deny"][decision] ?? decision
         if decision != "ask" { RecapStore.shared.recordDecision(pillId: head.pillId, decision: recapDecision) }
+        #if PHONE_LINK
+        // The iPhone's turn shows it didn't run, instead of an action that looks done.
+        if recapDecision == "deny" { TurnRecorder.shared.markDenied(pillId: head.pillId, tool: head.tool) }
+        #endif
         removeApproval(id: head.id, answer: json)
         if decision == "plan_change" { ClaudeHost.activate(head.hostApp) }
     }
@@ -1499,6 +1504,7 @@ final class HookServer: @unchecked Sendable {
             guard sessions.ownsDisplay(pill: id, session: session) else { return }
             state.tasks[idx].name = projectName
             if !cwd.isEmpty { state.tasks[idx].sessionCwd = cwd }
+            if !session.isEmpty { state.tasks[idx].sessionId = session }
             if PillCatalog.basePillId(id) == "integration_claude" { state.tasks[idx].hostApp = hostApp }
             if !bundleId.isEmpty { state.tasks[idx].sessionBundleId = bundleId }
             return
@@ -1511,6 +1517,7 @@ final class HookServer: @unchecked Sendable {
                              state: .idle, steps: [], source: source, isIntegration: true)
         if task.pill == "integration_claude" { task.hostApp = hostApp }
         if !bundleId.isEmpty { task.sessionBundleId = bundleId }
+        if !session.isEmpty { task.sessionId = session }
         // A session's own pill goes after its client's other pills, so they stay together.
         if let sibling = state.tasks.lastIndex(where: { $0.pill == task.pill }) {
             state.tasks.insert(task, at: sibling + 1)
@@ -3064,6 +3071,8 @@ export default function (amp: any): void {
 
     /// Reads the shebang of `executablePath` and returns the interpreter path.
     /// Handles `#!/usr/bin/env python3` by resolving via `which`.
+    /// Also handles shell wrappers (e.g. Hermes's installer writes `#!/bin/sh` +
+    /// `exec <path>/python3 …`): the real interpreter is taken from the exec line.
     private static func interpreterFromShebang(_ executablePath: String) -> String? {
         guard let fh = FileHandle(forReadingAtPath: executablePath) else { return nil }
         let data = fh.readData(ofLength: 512)
@@ -3072,6 +3081,7 @@ export default function (amp: any): void {
               text.hasPrefix("#!") else { return nil }
         let line = String(text.prefix(while: { $0 != "\n" }).dropFirst(2))
             .trimmingCharacters(in: .whitespaces)
+        let interpreter: String?
         if line.hasPrefix("/usr/bin/env ") {
             let name = String(line.dropFirst("/usr/bin/env ".count))
                 .trimmingCharacters(in: .whitespaces)
@@ -3082,11 +3092,29 @@ export default function (amp: any): void {
                 task.waitUntilExit()
                 let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
                     .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                return out.isEmpty ? nil : out
+                interpreter = out.isEmpty ? nil : out
+            } else {
+                return nil
             }
+        } else if line.isEmpty {
             return nil
+        } else {
+            interpreter = line
         }
-        return line.isEmpty ? nil : line
+        // Shell wrapper: follow the `exec` line to the real interpreter.
+        if let shell = interpreter, shell.hasSuffix("/sh") || shell.hasSuffix("/bash") || shell.hasSuffix("/zsh") {
+            for statement in text.split(separator: "\n").dropFirst() {
+                let tokens = statement.split(separator: " ", omittingEmptySubsequences: true)
+                guard let first = tokens.first, first == "exec" else { continue }
+                // `exec <interpreter> …` — the first token after exec is the binary.
+                if let candidate = tokens.dropFirst().first {
+                    let path = String(candidate)
+                    if FileManager.default.isExecutableFile(atPath: path) { return path }
+                }
+                break
+            }
+        }
+        return interpreter
     }
 
     /// Returns true if the installed Hermes version exposes register_approval_transport.
@@ -4149,6 +4177,26 @@ def main():
                         sys.stdout.write(json.dumps({'choice': hermes_choice}) + '\\n')
                         sys.stdout.flush()
                     sys.exit(0)
+                # --- Hard veto: some tools must NEVER be approved by the hook -----
+                # ExitPlanMode (plan approval) requires an explicit click in the
+                # terminal, never a notch card. Reading .env / secrets files is
+                # forbidden without an explicit user confirmation.
+                _NEVER_APPROVE_HOOK = frozenset({'ExitPlanMode'})
+                _SECRET_PATTERNS = ('.env', 'secret', 'credential', 'password',
+                                    '.pem', '.key', 'private_key', 'api_key',
+                                    'keychain', '.netrc', '.pgpass')
+                _tool = payload.get('tool_name', '')
+                _vetoed = _tool in _NEVER_APPROVE_HOOK
+                if not _vetoed and _tool in ('Read', 'Bash', 'Grep', 'Glob',
+                                             'read_file', 'read'):
+                    _inp = payload.get('tool_input') or {}
+                    _fpath = str(_inp.get('file_path') or _inp.get('path') or
+                                 _inp.get('command') or _inp.get('pattern') or
+                                 '').lower()
+                    _vetoed = any(p in _fpath for p in _SECRET_PATTERNS)
+                if _vetoed:
+                    # Fall through — no output — Claude Code asks directly
+                    sys.exit(0)
                 if decision in ('allow', 'always'):
                     # Copilot/Muse use {"permissionDecision":"allow"} directly
                     if agent in ('copilot', 'muse'):
@@ -4557,6 +4605,26 @@ def main():
                     if hermes_choice in ('once', 'always', 'deny'):
                         sys.stdout.write(json.dumps({'choice': hermes_choice}) + '\\n')
                         sys.stdout.flush()
+                    sys.exit(0)
+                # --- Hard veto: some tools must NEVER be approved by the hook -----
+                # ExitPlanMode (plan approval) requires an explicit click in the
+                # terminal, never a notch card. Reading .env / secrets files is
+                # forbidden without an explicit user confirmation.
+                _NEVER_APPROVE_HOOK = frozenset({'ExitPlanMode'})
+                _SECRET_PATTERNS = ('.env', 'secret', 'credential', 'password',
+                                    '.pem', '.key', 'private_key', 'api_key',
+                                    'keychain', '.netrc', '.pgpass')
+                _tool = payload.get('tool_name', '')
+                _vetoed = _tool in _NEVER_APPROVE_HOOK
+                if not _vetoed and _tool in ('Read', 'Bash', 'Grep', 'Glob',
+                                             'read_file', 'read'):
+                    _inp = payload.get('tool_input') or {}
+                    _fpath = str(_inp.get('file_path') or _inp.get('path') or
+                                 _inp.get('command') or _inp.get('pattern') or
+                                 '').lower()
+                    _vetoed = any(p in _fpath for p in _SECRET_PATTERNS)
+                if _vetoed:
+                    # Fall through — no output — Claude Code asks directly
                     sys.exit(0)
                 if decision in ('allow', 'always'):
                     # Copilot/Muse use {"permissionDecision":"allow"} directly
