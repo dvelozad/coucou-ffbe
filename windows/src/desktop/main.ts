@@ -9,6 +9,7 @@
 
 import { Bridge, emitToWindow, onEvent, type DesktopMode } from "../core/bridge";
 import { initKdeTheme } from "../theme/kde";
+import { wearCompanion } from "../mochi/companion";
 import type { BotEmoteName } from "../core/layout";
 import { Sound } from "../core/sound";
 import { BotEngine } from "../mochi/engine";
@@ -20,6 +21,7 @@ import {
 
 // The desktop's colours, when Coucou wears them (theme/kde.ts).
 void initKdeTheme();
+void wearCompanion();
 
 const ISLAND = "island";
 

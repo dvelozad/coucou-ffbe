@@ -19,8 +19,9 @@ import { SPOTIFY_ID, Spotify, islandDances } from "../core/spotify";
 import { BotEngine, hexToRGB } from "../mochi/engine";
 import { Greeting } from "../mochi/greeting";
 import { createSessionChip, pruneMiniBots, syncMiniBotStates, tickMiniBots } from "../mochi/minibots";
+import { createUnitMarker, onUnitsChanged, unitsVersion } from "../mochi/units";
 import { SeasonCache, parseOutfit } from "../mochi/wardrobe";
-import { characterSetting, loadSprites, lastSpriteError } from "../mochi/sprite";
+import { characterSetting, loadCompanion, lastSpriteError } from "../mochi/sprite";
 import { herdrWorkspaceList } from "./herdr-sync";
 import { groupByWorkspace, pillTag, stripTasks } from "./workspace-groups";
 import { UploadCanvas } from "../upload/canvas";
@@ -178,6 +179,8 @@ export class Island {
       this.dirty = true;
       this.ensureRunning();
     });
+    // A session's unit arrived: draw the markers again.
+    onUnitsChanged(() => State.notify());
   }
 
   /** The request has its answer: the card goes and the session carries on. */
@@ -1535,7 +1538,7 @@ export class Island {
         prevWs = ws;
         return Boolean(tag) && first;
       });
-      const key = others.map((t, i) => `${t.id}:${labelled[i] ? tags[i]?.label ?? "" : ""}:${tags[i]?.blocked ?? ""}`).join("|") + `|${tagged}`;
+      const key = others.map((t, i) => `${t.id}:${labelled[i] ? tags[i]?.label ?? "" : ""}:${tags[i]?.blocked ?? ""}:${t.source === "herdr" ? t.state : ""}`).join("|") + `|${tagged}|${unitsVersion()}`;
       if (this.miniGrid.dataset.key !== key) {
         this.miniGrid.dataset.key = key;
         this.miniGrid.classList.toggle("tagged", tagged);
@@ -1543,7 +1546,9 @@ export class Island {
         others.forEach((t, i) => {
           // One calm marker per session on the strip: the character belongs to
           // the island itself, not to every pill beside it.
-          const mini = createSessionChip(t, 13);
+          // A herdr session stands as its Camp unit; anything else, or without
+          // Mission Control, as the chip.
+          const mini = createUnitMarker(t, 20, State.tasks.filter((x) => x.source === "herdr").map((x) => x.id)) ?? createSessionChip(t, 13);
           if (!tagged) return void this.miniGrid.append(mini);
           const tag = tags[i];
           // A service keeps an empty tag line, so every mini sits on one baseline.
@@ -1629,7 +1634,8 @@ export class Island {
 
   private reloadSprite = () => {
     const load = ++this.spriteLoads;
-    void loadSprites().then((set) => {
+    void loadCompanion().then((set) => {
+      BotEngine.companion = set ?? BotEngine.companion;
       if (load !== this.spriteLoads) return;
       this.engine.sprite = set;
       document.documentElement.dataset.spriteStatus = set ? "ok" : (lastSpriteError || "null");

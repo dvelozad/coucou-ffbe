@@ -18,6 +18,7 @@ Item {
     property bool playing: true
     property bool asleep: false
     property bool interactive: true
+    property bool iconFit: false
     readonly property bool ready: sprite.ready
 
     // The current reaction, "" when none.
@@ -75,6 +76,7 @@ Item {
             id: sprite
             anchors.fill: parent
             animations: companion.animations
+            iconFit: companion.iconFit
             sheetBase: companion.sheetBase
             state_: companion.labState
             forcedAnim: Lab.moodSheet(companion.shownMood, companion.animations)

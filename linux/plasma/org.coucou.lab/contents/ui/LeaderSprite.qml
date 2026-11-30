@@ -16,13 +16,15 @@ Item {
     property bool playing: true
     // A reaction's sheet, played over the state's own animation.
     property string forcedAnim: ""
+    // For tiny boxes: fit the character itself rather than its whole frame.
+    property bool iconFit: false
     readonly property bool ready: animations !== null && sheet.status === Image.Ready
 
     readonly property string animName: (forcedAnim !== "" && animations && animations[forcedAnim])
         ? forcedAnim : Lab.animFor(state_, animations)
     readonly property var anim: animations ? animations[animName] : null
     readonly property var idle: animations ? animations["idle"] : null
-    readonly property var place: (anim && idle) ? Lab.framePlace(anim, idle, width, height) : ({ x: 0, y: 0, zoom: 0 })
+    readonly property var place: (anim && idle) ? (iconFit ? Lab.iconPlace : Lab.framePlace)(anim, idle, width, height) : ({ x: 0, y: 0, zoom: 0 })
     readonly property real zoom: place.zoom
     property int frame: 0
 
@@ -31,7 +33,7 @@ Item {
     onAnimNameChanged: frame = 0
 
     Timer {
-        interval: sprite.anim ? Math.round(1000 / Math.max(1, sprite.anim.fps || 4)) : 250
+        interval: Lab.frameMs(sprite.anim, sprite.frame)
         running: sprite.playing && sprite.visible && sprite.anim !== null && sprite.anim.count > 1
         repeat: true
         onTriggered: sprite.frame = (sprite.frame + 1) % sprite.anim.count

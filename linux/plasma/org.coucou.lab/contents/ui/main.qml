@@ -50,6 +50,14 @@ PlasmoidItem {
 
     property var leaderAnimations: null
     property var party: []
+    // A Camp unit for each herdr session (lab.js assignUnits).
+    property var unitTiers: ({ party: [], others: [] })
+    property var unitOf: ({})
+    property var unitArt: ({})
+    property var campNames: ({})
+    /** The Camp's own name for a unit; a sheet's name may be the Japanese one. */
+    function unitName(dir, fallback) { return root.campNames[dir] || fallback; }
+    property string unitBase: ""
     property string leaderName: ""
     property string leaderBase: ""
 
@@ -263,11 +271,56 @@ PlasmoidItem {
         shell.connectSource(Lab.GITHUB_COMMAND);
     }
 
+    /** Gives every session its unit, and loads the art of any new one. */
+    function dressSessions() {
+        const panes = root.panes.filter(p => p.agent !== "").map(p => p.id);
+        const next = Lab.assignUnits(root.unitOf, panes, root.unitTiers);
+        if (JSON.stringify(next) !== JSON.stringify(root.unitOf)) root.unitOf = next;
+        for (const pane in next) root.loadUnit(next[pane]);
+    }
+
+    property var unitsAsked: ({})
+    function loadUnit(dir) {
+        if (root.unitBase === "" || root.unitsAsked[dir]) return;
+        root.unitsAsked[dir] = true;
+        const sheets = root.unitBase + "/static/companion/" + encodeURIComponent(dir);
+        const keep = (unit) => {
+            const art = Object.assign({}, root.unitArt);
+            art[dir] = { animations: unit.animations, base: sheets, name: String(unit.name || dir) };
+            root.unitArt = art;
+        };
+        const xhr = new XMLHttpRequest();
+        xhr.onreadystatechange = function () {
+            if (xhr.readyState !== XMLHttpRequest.DONE) return;
+            if (xhr.status === 200) {
+                try { const unit = JSON.parse(xhr.responseText); if (unit.animations && unit.animations.idle) keep(unit); } catch (e) {}
+                return;
+            }
+            // The curated Camp characters are described in party.json instead.
+            root.fetchJson("/static/companion/party.json", (curated) => {
+                const unit = ((curated && curated.characters) || []).find(c => (c.dir || c.id) === dir);
+                if (unit && unit.animations && unit.animations.idle) keep(unit);
+                else delete root.unitsAsked[dir];
+            });
+        };
+        xhr.open("GET", sheets + "/manifest.json");
+        xhr.send();
+    }
+    onPanesChanged: root.dressSessions()
+
     function fetchLeader() {
         root.fetchJson("/api/party", (party, base) => {
+            const named = {};
+            for (const m of (party.members || [])) if (m.name) named[m.character || m.id] = m.name;
+            root.campNames = named;
             const choices = Lab.partyChoices(party);
             if (JSON.stringify(choices) !== JSON.stringify(root.party)) root.party = choices;
             const dir = Lab.leaderDir(party, Plasmoid.configuration.companion);
+            root.fetchJson("/static/companion/party.json", (curated) => {
+                const tiers = Lab.unitTiers(party, curated, dir);
+                root.unitBase = base;
+                if (JSON.stringify(tiers) !== JSON.stringify(root.unitTiers)) { root.unitTiers = tiers; root.dressSessions(); }
+            });
             if (!dir) return;
             const sheets = base + "/static/companion/" + encodeURIComponent(dir);
             const xhr = new XMLHttpRequest();
@@ -329,6 +382,8 @@ PlasmoidItem {
                 asleep: root.asleep
                 // Wide effects must not paint over the panel's other widgets.
                 clip: true
+                iconFit: true
+                Layout.minimumWidth: height * 1.1
                 // In the panel a click opens the popup, so it is not poked here.
                 interactive: false
                 Connections {
@@ -401,17 +456,27 @@ PlasmoidItem {
                 // The companion's "wardrobe": which party member it is.
                 PlasmaComponents.ToolButton {
                     Layout.alignment: Qt.AlignTop
-                    visible: root.party.length > 1
                     icon.name: "system-users"
                     onClicked: partyMenu.open()
                     PlasmaComponents.ToolTip { text: i18n("Choose the companion") }
                     PlasmaComponents.Menu {
                         id: partyMenu
+                        Repeater {
+                            model: Lab.MOOGLES
+                            delegate: PlasmaComponents.MenuItem {
+                                required property var modelData
+                                required property int index
+                                text: modelData.name
+                                checkable: true
+                                checked: Plasmoid.configuration.companion === modelData.id || (index === 0 && Plasmoid.configuration.companion === "")
+                                onClicked: { Plasmoid.configuration.companion = index === 0 ? "" : modelData.id; root.fetchLeader(); }
+                            }
+                        }
                         PlasmaComponents.MenuItem {
                             text: i18n("Follow Mission Control's leader")
                             checkable: true
-                            checked: Plasmoid.configuration.companion === ""
-                            onClicked: { Plasmoid.configuration.companion = ""; root.fetchLeader(); }
+                            checked: Plasmoid.configuration.companion === "leader"
+                            onClicked: { Plasmoid.configuration.companion = "leader"; root.fetchLeader(); }
                         }
                         Repeater {
                             model: root.party
@@ -494,13 +559,32 @@ PlasmoidItem {
                                             highlighted: root.selectedPane === modelData.id
                                             onClicked: root.select(modelData.id)
 
+                                            readonly property var unit: root.unitArt[root.unitOf[modelData.id]] || null
+
                                             contentItem: RowLayout {
                                                 spacing: Kirigami.Units.smallSpacing
-                                                Rectangle {
-                                                    Layout.preferredWidth: Kirigami.Units.smallSpacing * 2
-                                                    Layout.preferredHeight: Layout.preferredWidth
-                                                    radius: width / 2
-                                                    color: root.stateColor(root.paneState(row.modelData.id))
+                                                // The session's Camp unit, with its state as a dot at its feet.
+                                                Item {
+                                                    Layout.preferredWidth: Kirigami.Units.gridUnit * 2
+                                                    Layout.preferredHeight: Kirigami.Units.gridUnit * 2
+                                                    LeaderSprite {
+                                                        anchors.fill: parent
+                                                        clip: true
+                                                        visible: row.unit !== null
+                                                        animations: row.unit ? row.unit.animations : null
+                                                        sheetBase: row.unit ? row.unit.base : ""
+                                                        state_: root.paneState(row.modelData.id)
+                                                        // Only work and waiting move.
+                                                        playing: root.expanded && ["working", "blocked", "done"].indexOf(state_) >= 0
+                                                    }
+                                                    Rectangle {
+                                                        anchors.right: parent.right
+                                                        anchors.bottom: parent.bottom
+                                                        width: Kirigami.Units.smallSpacing * 2
+                                                        height: width
+                                                        radius: width / 2
+                                                        color: root.stateColor(root.paneState(row.modelData.id))
+                                                    }
                                                 }
                                                 PlasmaComponents.Label {
                                                     Layout.fillWidth: true
@@ -509,7 +593,7 @@ PlasmoidItem {
                                                     elide: Text.ElideRight
                                                 }
                                                 PlasmaComponents.Label {
-                                                    text: row.modelData.agent + " · " + root.paneState(row.modelData.id)
+                                                    text: (row.unit ? root.unitName(root.unitOf[row.modelData.id], row.unit.name) + " · " : "") + row.modelData.agent + " · " + root.paneState(row.modelData.id)
                                                     textFormat: Text.PlainText
                                                     font: Kirigami.Theme.smallFont
                                                     opacity: 0.6

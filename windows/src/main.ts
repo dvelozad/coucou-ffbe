@@ -46,6 +46,23 @@ async function main() {
   const island = new Island(root);
   // The dev previews (dev/*.html) drive the island from the console.
   if (import.meta.env.DEV) Object.assign(window, { __island: island, __state: State });
+  // Shown through the bridge (src-tauri/src/bridge.rs), the island lives inside
+  // someone else's popup: that popup draws the surface, and decides when the
+  // island is on screen.
+  if ((window as { __COUCOU_BRIDGE__?: boolean }).__COUCOU_BRIDGE__) {
+    document.documentElement.classList.add("bridge");
+    Object.assign(window, {
+      __coucouWidget: {
+        /** The popup opened: the island opens in it and stays. */
+        open() {
+          island.alert(State.defaultView());
+          island.setPinned(true);
+        },
+        /** A card is waiting for an answer. */
+        waiting: () => State.pendingApproval !== null,
+      },
+    });
+  }
 
   const boot = await Bridge.boot();
   if (boot) {

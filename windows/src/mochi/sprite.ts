@@ -27,11 +27,32 @@ export const DEFAULT_BASE_URL =
     .env?.VITE_SPRITE_BASE || "http://127.0.0.1:8811";
 const TIMEOUT_MS = 2000;
 
+/** Coucou's character: a Final Fantasy Moogle, by its sprite directory. Mog,
+ *  of Narshe (FFVI), is the default; the classic FFBE Moogle is the other. */
+export const MOOGLES = { mog: "u206003007", moogle: "u100008806" } as const;
+const COMPANION_KEY = "coucou.companion";
+
+/** The companion's directory, or "leader" for Mission Control's party leader.
+ *  `localStorage["coucou.companion"]` overrides the default. */
+export function companionDir(): string {
+  let picked: string | null = null;
+  try {
+    picked = globalThis.localStorage?.getItem(COMPANION_KEY) ?? null;
+  } catch {
+    /* no storage: the default */
+  }
+  return picked && /^[A-Za-z0-9_-]{1,40}$/.test(picked) ? picked : MOOGLES.mog;
+}
+
 /** Why the last load failed, or "" when it worked. Diagnostics only. */
 export let lastSpriteError = "";
 
 /** The animations Coucou uses, in the order they are looked for. */
-export const SPRITE_ANIMS = ["idle", "atk", "win", "dead", "magic_atk", "limit_atk"] as const;
+export const SPRITE_ANIMS = [
+  "idle", "atk", "win", "dead", "magic_atk", "limit_atk",
+  // For the reactions: a ready stance, a charge, a jump and a fall.
+  "standby", "magic_standby", "jump", "dying",
+] as const;
 export type SpriteAnimName = (typeof SPRITE_ANIMS)[number];
 
 export interface SpriteAnim {
@@ -44,6 +65,12 @@ export interface SpriteAnim {
   fps: number;
   /** Frames per row: a sheet may be a grid. */
   cols: number;
+  /** Each frame's length in game ticks (60 a second), when the sheet says. */
+  delays?: number[];
+  /** The character's own height in a frame, without effects, when the sheet says. */
+  charH?: number;
+  /** Where the feet are in a frame, when the sheet says. */
+  anchor?: [number, number];
   /** Null until loaded (and in tests). */
   image: CanvasImageSource | null;
 }
@@ -84,6 +111,13 @@ function parseAnim(raw: unknown, base: string, dir: string): SpriteAnim | null {
     count: Math.floor(count),
     fps: posNum(raw.fps) ?? 1,
     cols: Math.max(1, Math.floor(posNum(raw.cols) ?? count)),
+    ...(Array.isArray(raw.delays) && raw.delays.length === Math.floor(count) && raw.delays.every((n) => posNum(n) != null)
+      ? { delays: raw.delays.map(Number) }
+      : {}),
+    ...(posNum(raw.charH) ? { charH: posNum(raw.charH)! } : {}),
+    ...(Array.isArray(raw.anchor) && raw.anchor.length === 2 && raw.anchor.every((n) => Number.isFinite(n))
+      ? { anchor: [Number(raw.anchor[0]), Number(raw.anchor[1])] as [number, number] }
+      : {}),
     image: null,
   };
 }
@@ -159,14 +193,16 @@ export function parseSpriteSet(partyApi: unknown, partyJson: unknown, baseUrl = 
   return spriteFromChar(ch, charId, baseUrl);
 }
 
-const WORK: readonly SpriteAnimName[] = ["atk", "magic_atk"];
-/** Blocked looks unlike working: a spell (or a limit break) rather than the plain attack. */
-const BLOCKED: readonly SpriteAnimName[] = ["magic_atk", "limit_atk", "atk"];
+// `atk` and `win_before` carry a unit across the battle screen, so poses that
+// stay where they are come first; the dash is only the last resort.
+const WORK: readonly SpriteAnimName[] = ["magic_standby", "magic_atk", "standby", "atk"];
+/** Blocked looks unlike working: weapon raised, waiting. */
+const BLOCKED: readonly SpriteAnimName[] = ["standby", "magic_standby", "limit_atk", "atk"];
 
 /** For each state, the animations it plays, in order of preference. */
 const STATE_ANIMS: Record<string, readonly SpriteAnimName[]> = {
   idle: ["idle"],
-  dizzy: ["idle"],
+  dizzy: ["dying", "dead", "idle"],
   working: WORK,
   thinking: WORK,
   searching: WORK,
@@ -177,9 +213,21 @@ const STATE_ANIMS: Record<string, readonly SpriteAnimName[]> = {
   finished: ["win"],
   done: ["win"],
   celebrate: ["win"],
-  error: ["dead"],
+  error: ["dying", "dead"],
   sleeping: ["dead"],
   asleep: ["dead"],
+};
+
+/** The sheet each of the original's reactions plays, over the state's own. */
+export const MOOD_ANIMS: Record<string, readonly SpriteAnimName[]> = {
+  greet: ["win"],
+  happy: ["win"],
+  proud: ["win"],
+  love: ["win"],
+  wink: ["win"],
+  surprised: ["jump", "magic_standby"],
+  annoyed: ["standby", "jump"],
+  yawn: ["standby", "idle"],
 };
 
 /**
@@ -200,8 +248,15 @@ export function spriteAnimates(sprites: SpriteSet, state: BotStateName | string)
 }
 
 /** The frame shown `tMs` into the animation, looping. */
-export function frameIndex(anim: Pick<SpriteAnim, "count" | "fps">, tMs: number): number {
+export function frameIndex(anim: Pick<SpriteAnim, "count" | "fps" | "delays">, tMs: number): number {
   const count = Math.max(1, Math.floor(anim.count));
+  if (anim.delays && count > 1 && tMs > 0) {
+    let ticks = (tMs * 0.06) % anim.delays.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < count; i++) {
+      ticks -= anim.delays[i];
+      if (ticks < 0) return i;
+    }
+  }
   if (count === 1 || !(anim.fps > 0) || !(tMs > 0)) return 0;
   return Math.floor(tMs / (1000 / anim.fps)) % count;
 }
@@ -212,6 +267,20 @@ export function frameIndex(anim: Pick<SpriteAnim, "count" | "fps">, tMs: number)
  * only when the frame would not fit. Centred, bottom-aligned.
  */
 export function spriteRect(set: SpriteSet, anim: SpriteAnim, W: number, H: number) {
+  const idle = set.anims.idle;
+  if (anim.anchor && idle.anchor) {
+    // One scale for every sheet, with the feet where the idle frame has them,
+    // so a wide effect spills past the box instead of shrinking the character.
+    const k = Math.min((H * 0.9) / idle.frameH, W / idle.frameW);
+    const left = (W - idle.frameW * k) / 2;
+    const top = H - idle.frameH * k;
+    return {
+      x: left + (idle.anchor[0] - anim.anchor[0]) * k,
+      y: top + (idle.anchor[1] - anim.anchor[1]) * k,
+      w: anim.frameW * k,
+      h: anim.frameH * k,
+    };
+  }
   const s = Math.min((H * 0.9) / set.anims.idle.frameH, H / anim.frameH, W / anim.frameW);
   const w = anim.frameW * s;
   const h = anim.frameH * s;
@@ -223,9 +292,10 @@ export function spriteRect(set: SpriteSet, anim: SpriteAnim, W: number, H: numbe
 /** Draws the frame for `state` at `tMs`. Clears nothing: the caller owns the canvas. */
 export function drawSprite(
   ctx: CanvasRenderingContext2D, W: number, H: number,
-  sprites: SpriteSet, state: BotStateName | string, tMs: number,
+  sprites: SpriteSet, state: BotStateName | string, tMs: number, mood?: string | null,
 ) {
-  const anim = sprites.anims[animForState(state, sprites.anims)] ?? sprites.anims.idle;
+  const reaction = mood ? MOOD_ANIMS[mood]?.find((name) => sprites.anims[name]) : undefined;
+  const anim = sprites.anims[reaction ?? animForState(state, sprites.anims)] ?? sprites.anims.idle;
   if (!anim.image) return;
   const i = frameIndex(anim, tMs);
   const r = spriteRect(sprites, anim, W, H);
@@ -269,6 +339,39 @@ async function getJsonOrNull(url: string, signal: AbortSignal): Promise<unknown 
   }
 }
 
+/** One unit's sprites from its own directory, images preloaded, or null. */
+export async function loadSprite(dir: string, baseUrl = DEFAULT_BASE_URL): Promise<SpriteSet | null> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS * 3);
+  try {
+    const base = baseUrl.replace(/\/+$/, "");
+    const unit = await getJson(`${base}/static/companion/${encodeURIComponent(dir)}/manifest.json`, ctrl.signal)
+      .catch(async () => {
+        const curated = (await getJson(`${base}/static/companion/party.json`, ctrl.signal)) as { characters?: { id?: string; dir?: string }[] };
+        return curated.characters?.find((c) => (c.dir || c.id) === dir);
+      });
+    const set = spriteFromChar(unit, dir, base);
+    return set && (await withImages(set, ctrl.signal));
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The set with its sheets loaded; null without a loadable idle sheet. */
+async function withImages(set: SpriteSet, signal: AbortSignal): Promise<SpriteSet | null> {
+  if (typeof Image === "undefined") return set;
+  const names = Object.keys(set.anims) as SpriteAnimName[];
+  const images = await Promise.all(names.map((n) => loadImage(set.anims[n]!.url, signal)));
+  if (signal.aborted) return null;
+  names.forEach((n, k) => {
+    if (images[k]) set.anims[n]!.image = images[k];
+    else if (n !== "idle") delete set.anims[n];
+  });
+  return set.anims.idle.image ? set : null;
+}
+
 /**
  * The party leader's sprites, images preloaded, or null on any failure (server
  * down, timeout, bad data, idle sheet that will not load). Never throws.
@@ -298,19 +401,19 @@ export async function loadSprites(baseUrl = DEFAULT_BASE_URL): Promise<SpriteSet
       }
     }
     if (!set) return null;
-    if (typeof Image === "undefined") return set;
-    const names = Object.keys(set.anims) as SpriteAnimName[];
-    const images = await Promise.all(names.map((n) => loadImage(set.anims[n]!.url, ctrl.signal)));
-    if (ctrl.signal.aborted) return null;
-    names.forEach((n, k) => {
-      if (images[k]) set.anims[n]!.image = images[k];
-      else if (n !== "idle") delete set.anims[n];
-    });
-    return set.anims.idle.image ? set : null;
+    return await withImages(set, ctrl.signal);
   } catch (err) {
     lastSpriteError = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
     return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** The companion's sprites: the Moogle, else the party leader, else null (and
+ *  Mochi is drawn, as when Mission Control is away). */
+export async function loadCompanion(baseUrl = DEFAULT_BASE_URL): Promise<SpriteSet | null> {
+  const dir = companionDir();
+  const picked = dir === "leader" ? null : await loadSprite(dir, baseUrl);
+  return picked ?? loadSprites(baseUrl);
 }

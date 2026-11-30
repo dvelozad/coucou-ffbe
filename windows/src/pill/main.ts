@@ -7,6 +7,7 @@
 
 import "./pill.css";
 import { initKdeTheme } from "../theme/kde";
+import { wearCompanion } from "../mochi/companion";
 import { Bridge, onEvent } from "../core/bridge";
 import { FlowBridge, clock, type PillState } from "../core/flow";
 import type { Settings } from "../core/state";
@@ -16,6 +17,7 @@ import { HUB_ICONS, keyLabel } from "../hub/ui";
 
 // The desktop's colours, when Coucou wears them (theme/kde.ts).
 void initKdeTheme();
+void wearCompanion();
 
 const RESTING_LENGTH = 44;
 const RESTING_THICKNESS = 8;

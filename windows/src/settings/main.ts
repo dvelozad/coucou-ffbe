@@ -5,6 +5,7 @@
 
 import "./settings.css";
 import { initKdeTheme } from "../theme/kde";
+import { wearCompanion } from "../mochi/companion";
 import { Bridge, onEvent, type HookPreview, type HookStatus, type ShortcutsReport, type SubscriptionStatus } from "../core/bridge";
 import { CUSTOM_SERVER_KEY, providerDef, urlExposure } from "../core/providers";
 import {
@@ -36,6 +37,7 @@ import {
 
 /** Where secrets.rs keeps the keys on this OS. */
 void initKdeTheme();
+void wearCompanion();
 const KEY_STORE = navigator.userAgent.includes("Windows")
   ? "Windows Credential Manager"
   : "Secret Service (GNOME Keyring, KWallet)";

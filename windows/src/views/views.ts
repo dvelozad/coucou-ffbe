@@ -8,6 +8,7 @@ import { Ticker } from "./ticker";
 import { State, type AgentTask } from "../core/state";
 import { washRGBA, type IslandViewName, type Wash } from "../core/layout";
 import { createSessionChip, pruneMiniBots } from "../mochi/minibots";
+import { createUnitMarker, unitsVersion } from "../mochi/units";
 import { buildPrompt } from "./chat";
 import { buildChoose, buildUpload, buildUploading } from "./upload";
 import { renderIntegrationCard, type IntegrationCardHooks } from "./integrations";
@@ -465,7 +466,7 @@ function buildOverview(actions: ViewActions): ViewHost {
       // herdr pills group under their workspace, services last (island/workspace-groups.ts).
       // One workspace and no services, or no herdr: the flat row, as before.
       const grouping = groupByWorkspace(State.tasks, herdrWorkspaceList(), State.focusTask?.id ?? null);
-      const pillOf = (t: AgentTask) => `${t.id}:${t.color}:${t.pillBadge ?? ""}`;
+      const pillOf = (t: AgentTask) => `${t.id}:${t.color}:${t.pillBadge ?? ""}:${t.source === "herdr" ? `${t.state}:${unitsVersion()}` : ""}`;
       const others = grouping.headers ? [] : State.otherTasks.slice(0, 4);
       const pillKey = grouping.headers
         ? grouping.groups.map((g) => [
@@ -545,7 +546,8 @@ function buildGroupHeader(g: PillGroup, collapsed: boolean, toggle: () => void):
 function buildPill(task: AgentTask, actions: ViewActions): HTMLElement {
   const label = task.id === "integration_claude" ? pillDefinition(task.id)!.name : task.name;
   // A chip, not a character: a list of sessions is information, not a nursery.
-  const canvas = createSessionChip(task, 10);
+  const panes = State.tasks.filter((t) => t.source === "herdr").map((t) => t.id);
+  const canvas = createUnitMarker(task, 28, panes) ?? createSessionChip(task, 10);
   const pill = h(
     "div",
     { class: "pill", onclick: () => actions.setFocus(task.id) },

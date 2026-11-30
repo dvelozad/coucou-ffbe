@@ -246,7 +246,11 @@ export class BotEngine {
   cfg: BotStateCfg = BOT_STATES.idle;
 
   /** The FFBE party leader drawn in Mochi's place (sprite.ts); null draws Mochi. */
+  /** The character every engine draws in Mochi's place (`wearCompanion`). */
+  static companion: SpriteSet | null = null;
   sprite: SpriteSet | null = null;
+  private spriteMood: string | null = null;
+  private spriteMoodUntil = 0;
 
   eyeOverride: EyeShape | null = null;
   eyeOverrideUntil = 0;
@@ -391,6 +395,7 @@ export class BotEngine {
     } else {
       this.eyeOverride = "line";
       this.eyeOverrideUntil = t + 0.8;
+      this.setSpriteMood("annoyed", 0.8);
       setTimeout(() => Sound.play("annoyed"), 60);
     }
   }
@@ -404,6 +409,7 @@ export class BotEngine {
   greet() {
     const t = now();
     const tok = ++this.greetToken;
+    this.setSpriteMood("greet", 1.9);
     this.waveStart = t + 0.45;
     this.waveUntil = t + 1.55;
     this.physVx += 0.2;
@@ -461,6 +467,7 @@ export class BotEngine {
 
   triggerEmote(emote: BotEmoteName, duration = 1.8) {
     const t = now();
+    this.setSpriteMood(emote, duration);
     this.eyeOverride = EMOTE_EYE[emote];
     this.eyeOverrideUntil = t + duration;
 
@@ -568,7 +575,8 @@ export class BotEngine {
   /** True while anything is still moving — lets the island stop its RAF loop. */
   get busy(): boolean {
     // A sprite strip plays on its own clock: the frames must keep coming.
-    if (this.sprite && spriteAnimates(this.sprite, this.state)) return true;
+    const sprite = this.sprite ?? BotEngine.companion;
+    if (sprite && spriteAnimates(sprite, this.state)) return true;
     return (
       this.tweens.size > 0 ||
       this.particles.length > 0 ||
@@ -801,8 +809,9 @@ export class BotEngine {
    * `w`×`h` CSS pixels (the caller has already applied the DPR transform).
    */
   draw(x: CanvasRenderingContext2D, W: number, H: number) {
-    if (this.sprite) {
-      drawSprite(x, W, H, this.sprite, this.state, performance.now());
+    const sprite = this.sprite ?? BotEngine.companion;
+    if (sprite) {
+      this.drawSpriteBody(x, W, H, sprite);
       return;
     }
     const R = W * 0.3;
@@ -861,6 +870,41 @@ export class BotEngine {
       this.drawBadge(x, this.badge, R, cx, cy);
     }
     this.drawParticles(x, R, cx, cy);
+  }
+
+  /**
+   * A sprite in Mochi's place keeps everything Mochi does with its body (the
+   * bounce, the squash, the tilt, the roll), its badge and its particles. Only
+   * the face cannot be carried over: each emote plays one of the unit's sheets.
+   */
+  private drawSpriteBody(x: CanvasRenderingContext2D, W: number, H: number, sprite: SpriteSet) {
+    const R = W * 0.3;
+    const cx = W / 2 + this.ox * R;
+    const cy = H / 2 + this.particleOverhang / 2 + this.oy * R + R * 0.06;
+    const floor = H + this.oy * R;
+    const mood = now() < this.spriteMoodUntil ? this.spriteMood : null;
+
+    x.save();
+    if (this.roll !== 0) {
+      x.translate(cx, cy);
+      x.rotate(this.roll);
+      x.translate(-cx, -cy);
+    }
+    x.translate(cx, floor);
+    if (this.tilt !== 0) x.rotate(this.tilt);
+    x.scale(this.sx, this.sy);
+    x.translate(-W / 2, -H);
+    drawSprite(x, W, H, sprite, this.state, performance.now(), mood);
+    x.restore();
+
+    if (this.badge && this.badgeS > 0.01) this.drawBadge(x, this.badge, R, cx, cy);
+    this.drawParticles(x, R, cx, cy);
+  }
+
+  /** Plays the unit's sheet for an emote, for as long as the emote lasts. */
+  private setSpriteMood(mood: string, seconds: number) {
+    this.spriteMood = mood;
+    this.spriteMoodUntil = now() + seconds;
   }
 
   private bodyPath(rx: number, ry: number, R: number): Path2D {

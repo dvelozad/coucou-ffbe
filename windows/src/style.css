@@ -4100,3 +4100,28 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   border-radius: inherit;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), transparent 42%);
 }
+
+/* Inside a bridge client's popup (a KDE widget), the popup is the surface: the
+   island adds none of its own, so the desktop's blur reaches through. */
+html.bridge #island {
+  background: transparent;
+}
+
+html.bridge #island::after {
+  display: none;
+}
+
+/* A herdr session's Camp unit, where its chip would be (mochi/units.ts). It may
+   overflow the slot's height without moving its neighbours. */
+.unit-marker {
+  flex: 0 0 auto;
+  image-rendering: pixelated;
+}
+
+.unit-marker[data-state="approval"] {
+  filter: drop-shadow(0 0 3px var(--kde-red, #f4505e));
+}
+
+#mini-grid .unit-marker {
+  margin-block: -3px;
+}

@@ -8,10 +8,10 @@ const src = readFileSync(new URL("../../linux/plasma/org.coucou.lab/contents/cod
   .replace(".pragma library", "");
 const names = ["quote", "herdrCommand", "validPane", "actionCommand", "screenTail", "listOf", "idFor",
   "projectNote", "leaderDir", "animFor", "frameOrigin", "overallState", "senderOf",
-  "framePlace", "agentEvents", "slap", "moodSheet", "MOODS",
+  "framePlace", "iconPlace", "agentEvents", "slap", "moodSheet", "MOODS",
   "senderLabel", "isBulk", "highlightTone", "mailSections", "mailAccounts", "accountLabel", "whenLabel",
   "TOOL_GROUPS", "appCommand",
-  "partyChoices", "agendaDays", "sortDeadlines", "dueLabel", "githubUrl", "GITHUB_COMMAND", "MOOD_SOUNDS"];
+  "partyChoices", "agendaDays", "MOOGLES", "frameMs", "sortDeadlines", "dueLabel", "githubUrl", "GITHUB_COMMAND", "MOOD_SOUNDS"];
 const Lab = new Function(`${src}; return { ${names.join(",")} };`)();
 
 test("a quoted word reaches the program unchanged, whatever is in it", () => {
@@ -39,9 +39,9 @@ test("a grid sheet is walked row by row, a strip along its one row", () => {
 });
 
 test("the leader, its animation and the lab's state", () => {
-  assert.equal(Lab.leaderDir({ active: "b", party: ["a"], members: [{ id: "a" }, { id: "b", character: "bee" }] }), "bee");
-  assert.equal(Lab.leaderDir({ party: [] }), "");
-  assert.equal(Lab.animFor("working", { idle: {}, atk: {}, magic_atk: {} }), "magic_atk", "casting stays in place");
+  assert.equal(Lab.leaderDir({ active: "b", party: ["a"], members: [{ id: "a" }, { id: "b", character: "bee" }] }, "leader"), "bee");
+  assert.equal(Lab.leaderDir({ party: [] }, "leader"), "");
+  assert.equal(Lab.animFor("working", { idle: {}, atk: {}, magic_standby: {}, magic_atk: {} }), "magic_standby", "casting stays in place");
   assert.equal(Lab.animFor("blocked", { idle: {}, standby: {} }), "standby");
   assert.equal(Lab.animFor("working", { idle: {}, atk: {} }), "idle", "never the dash across the screen");
   assert.equal(Lab.animFor("done", { idle: {} }), "idle");
@@ -161,6 +161,18 @@ test("a picked companion holds only while it is in the party", () => {
   const api = { active: "a", party: ["a", "b"], members: [{ id: "a", name: "A" }, { id: "b", name: "B" }] };
   assert.equal(Lab.leaderDir(api, "b"), "b");
   assert.equal(Lab.leaderDir(api, "gone"), "a");
-  assert.equal(Lab.leaderDir(api, ""), "a");
+  assert.equal(Lab.leaderDir(api, "leader"), "a");
+  assert.equal(Lab.leaderDir(api, ""), Lab.MOOGLES[0].id, "a Moogle unless another is picked");
+  assert.equal(Lab.leaderDir(null, Lab.MOOGLES[1].id), Lab.MOOGLES[1].id);
+  assert.equal(Lab.frameMs({ count: 2, delays: [30, 6] }, 1), 100);
+  assert.equal(Lab.frameMs({ count: 4, fps: 4 }, 0), 250);
   assert.deepEqual(Lab.partyChoices(api), [{ id: "a", name: "A" }, { id: "b", name: "B" }]);
+});
+
+test("the panel icon is sized by the character, with its feet on the floor", () => {
+  const idle = { frameW: 300, frameH: 260, charH: 100, anchor: [200, 220] };
+  const at = Lab.iconPlace(idle, idle, 30, 30);
+  assert.equal(at.zoom, 30 * 1.15 / 100);
+  assert.equal(at.x + 200 * at.zoom, 15);
+  assert.ok(Math.abs(at.y + 220 * at.zoom - 28.8) < 1e-9);
 });

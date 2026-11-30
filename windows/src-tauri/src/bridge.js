@@ -65,6 +65,7 @@
     }
   }
 
+  window.__COUCOU_BRIDGE__ = true;
   window.__TAURI_INTERNALS__ = {
     invoke,
     transformCallback(callback, once = false) {

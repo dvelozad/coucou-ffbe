@@ -31,23 +31,109 @@ use crate::island::WINDOW_LABEL;
 const BRIDGE_ARG: &str = "--bridge";
 const TOKEN_HEADER: &str = "x-coucou-token";
 
-/// Stage 1: what the island needs to start, to show herdr, and to answer a
-/// permission card. Everything else is refused.
+/// What the island may do through the bridge: start up and look like itself,
+/// show and act on agent sessions, chat, refresh and open its integrations.
+/// Left out on purpose: anything that writes a secret or an agent's
+/// configuration, quits or updates the app, starts or closes things, moves the
+/// app's own windows, or reaches the phone, WhatsApp, dictation or files.
 const ALLOWED: &[&str] = &[
-    "boot", "kde_theme", "log_line",
+    // starting up, looking and sounding like itself
+    "boot", "kde_theme", "log_line", "set_system_languages", "list_monitors",
+    "custom_sounds", "custom_sound", "shortcuts_status", "open_settings_window",
+    // narrowed to the sound switch and volume: see `only_sound`
+    "save_settings",
+    // agents and herdr
     "herdr_panes", "herdr_agents", "herdr_workspaces", "herdr_screen",
     "herdr_focus", "herdr_send", "herdr_keys",
     "approval_ack", "approval_decline", "approval_decision", "approval_answer",
+    "hooks_status", "agent_hooks_status", "agy_approvals_status",
+    "open_session", "open_in_vscode", "open_file_in_vscode", "open_claude_desktop",
+    // chat, with the keys the app already holds (the page never sees them)
+    "chat_send", "chat_models", "chat_reset", "claude_ready", "claude_api_models",
+    "secret_present", "subscription_status", "codex_plan_usage",
+    // integrations
+    "refresh_integration", "github_refresh", "open_url", "open_gitlab_url",
+    "open_gitea", "open_gitea_url", "open_n8n",
+    "spotify_installed", "spotify_refresh", "spotify_control", "spotify_open",
+    // read-only views
+    "recap_history", "recap_prefs", "update_status", "phone_link_status", "lab_projects",
 ];
 
 /// The app events passed on to the page.
-const EVENTS: &[&str] = &["hook", "approval-expired"];
+const EVENTS: &[&str] = &[
+    "hook", "approval-expired", "chat-delta", "integration", "github-alerts",
+    "spotify", "spotify-artwork", "sounds-changed", "settings-changed", "kde-theme",
+];
+
+/// Preferred, so that a service which allows pages by origin (Mission Control,
+/// for the party sprites) can name it. If it is taken, any free port serves:
+/// the token, not the port, is what protects the bridge.
+const PORT: u16 = 47811;
 
 const MAX_BODY: usize = 256 * 1024;
 const MAX_QUEUE: usize = 200;
 const MAX_CLIENTS: usize = 24;
 const POLL_WAIT: Duration = Duration::from_secs(25);
 const CALL_WAIT: Duration = Duration::from_secs(30);
+/// A chat answer is as long as the model takes.
+const CHAT_WAIT: Duration = Duration::from_secs(600);
+
+/// How long after its last request a page still counts as connected: it polls
+/// again at once, so this only covers the gap between two polls.
+const GRACE: Duration = Duration::from_secs(5);
+
+/// Whether a bridge page is connected, from its event polls.
+#[derive(Default)]
+pub struct Presence {
+    open: usize,
+    last: Option<Instant>,
+}
+
+impl Presence {
+    pub fn began(&mut self, now: Instant) {
+        self.open += 1;
+        self.last = Some(now);
+    }
+
+    pub fn ended(&mut self, now: Instant) {
+        self.open = self.open.saturating_sub(1);
+        self.last = Some(now);
+    }
+
+    pub fn attached(&self, now: Instant) -> bool {
+        self.open > 0 || self.last.is_some_and(|t| now.duration_since(t) < GRACE)
+    }
+}
+
+static PRESENCE: Mutex<Presence> = Mutex::new(Presence { open: 0, last: None });
+
+/// While a bridge page is connected, it is the island on screen: the app's own
+/// island is hidden, and what the hidden one says about a card (it is up, or
+/// cannot be shown) must not count. Only a page that really shows the card may
+/// start the long wait, so if that page is broken the request goes back to the
+/// terminal at once, as with Coucou closed.
+pub fn widget_attached() -> bool {
+    PRESENCE.lock().unwrap().attached(Instant::now())
+}
+
+/// The only settings the page may change: its mute button and volume. The
+/// island saves its whole settings object, so everything else in it is dropped
+/// and the app's current values are kept.
+const PAGE_SETTINGS: [&str; 2] = ["soundEnabled", "soundVolume"];
+
+fn only_sound(current: Value, wanted: &Value) -> Value {
+    let mut merged = current;
+    if let (Some(merged), Some(wanted)) = (merged.as_object_mut(), wanted.as_object()) {
+        if let Some(on) = wanted.get(PAGE_SETTINGS[0]).filter(|v| v.is_boolean()) {
+            merged.insert(PAGE_SETTINGS[0].into(), on.clone());
+        }
+        let volume = wanted.get(PAGE_SETTINGS[1]).and_then(Value::as_f64);
+        if let Some(volume) = volume.filter(|v| (0.0..=1.0).contains(v)) {
+            merged.insert(PAGE_SETTINGS[1].into(), json!(volume));
+        }
+    }
+    merged
+}
 
 /// Whether `command` may be run over the bridge.
 pub fn allowed(command: &str) -> bool {
@@ -180,7 +266,9 @@ fn write_private(_path: &PathBuf, _text: &str) -> std::io::Result<()> {
 
 pub fn start(app: AppHandle) -> Result<(), String> {
     let path = info_path().ok_or("no XDG_RUNTIME_DIR")?;
-    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
+    let listener = TcpListener::bind(("127.0.0.1", PORT))
+        .or_else(|_| TcpListener::bind(("127.0.0.1", 0)))
+        .map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let token = new_token().ok_or("no random numbers")?;
     write_private(&path, &json!({ "port": port, "token": token }).to_string()).map_err(|e| e.to_string())?;
@@ -193,6 +281,26 @@ pub fn start(app: AppHandle) -> Result<(), String> {
             state.queue.push(name, payload);
         });
     }
+    // The app's own island steps aside while a page is connected, and comes
+    // back when it goes.
+    let island = app.clone();
+    std::thread::spawn(move || {
+        let mut hidden = false;
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let attached = widget_attached();
+            if attached != hidden {
+                hidden = attached;
+                let handle = island.clone();
+                let _ = island.run_on_main_thread(move || {
+                    if let Some(window) = handle.get_webview_window(WINDOW_LABEL) {
+                        let _ = if attached { window.hide() } else { window.show() };
+                    }
+                });
+                crate::log::line(format!("bridge: page {}", if attached { "connected, own island hidden" } else { "gone, own island back" }));
+            }
+        }
+    });
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let state = state.clone();
@@ -282,7 +390,9 @@ fn serve(state: &State, mut stream: TcpStream) -> std::io::Result<()> {
         }
         ("GET", "/events") if has_token(&request, &state.token) => {
             let since = request.query.strip_prefix("since=").and_then(|s| s.parse().ok());
+            PRESENCE.lock().unwrap().began(Instant::now());
             let (seq, events) = state.queue.after(since, POLL_WAIT);
+            PRESENCE.lock().unwrap().ended(Instant::now());
             respond_json(&mut stream, "200 OK", json!({ "seq": seq, "events": events }))
         }
         ("POST", "/invoke") | ("GET", "/events") => respond(&mut stream, "401 Unauthorized", "text/plain", b"no token"),
@@ -304,6 +414,25 @@ fn serve(state: &State, mut stream: TcpStream) -> std::io::Result<()> {
 
 /// Runs one command through Tauri's own dispatcher, as the island window.
 fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, Value> {
+    // These two are ignored from the app's own island while a page is
+    // connected (lib.rs), so the page's go straight to the waiting request.
+    if let "approval_ack" | "approval_decline" = command {
+        let id = args.get("requestId").and_then(Value::as_str).ok_or_else(|| json!("no requestId"))?;
+        if command == "approval_ack" {
+            crate::pipe::acknowledge(app, id);
+        } else {
+            crate::recap::forget_request(app, id);
+            crate::pipe::decline(app, id);
+        }
+        return Ok(Value::Null);
+    }
+    let args = if command == "save_settings" {
+        let shared = app.state::<crate::Shared>();
+        let current = serde_json::to_value(shared.settings.lock().unwrap().clone()).map_err(|e| json!(e.to_string()))?;
+        json!({ "settings": only_sound(current, args.get("settings").unwrap_or(&Value::Null)) })
+    } else {
+        args
+    };
     let window = app.get_webview_window(WINDOW_LABEL).ok_or_else(|| json!("no island window"))?;
     let local = if cfg!(windows) { "http://tauri.localhost/" } else { "tauri://localhost/" };
     let request = InvokeRequest {
@@ -322,7 +451,8 @@ fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, Value>
             let _ = send.try_send(response);
         }),
     );
-    match receive.recv_timeout(CALL_WAIT) {
+    let wait = if command == "chat_send" { CHAT_WAIT } else { CALL_WAIT };
+    match receive.recv_timeout(wait) {
         Ok(InvokeResponse::Ok(body)) => body.deserialize::<Value>().map_err(|e| json!(e.to_string())),
         Ok(InvokeResponse::Err(error)) => Err(error.0),
         Err(_) => Err(json!("the command did not answer")),
@@ -361,9 +491,27 @@ mod tests {
 
     #[test]
     fn only_listed_commands_run() {
-        assert!(allowed("approval_decision") && allowed("herdr_panes"));
-        for command in ["herdr_close", "herdr_start", "chat_send", "save_settings", "install_hooks", "open_url", "plugin:shell|execute", ""] {
+        for command in ["approval_decision", "herdr_panes", "chat_send", "open_settings_window"] {
+            assert!(allowed(command), "{command}");
+        }
+        for command in [
+            "secret_set", "secret_clear", "hooks_apply", "agent_hooks_apply", "status_line_apply",
+            "quit_app", "update_install", "herdr_close", "herdr_start", "launch_session", "drop_into_session",
+            "ingest_file", "pick_folder", "lab_projects_set", "whatsapp_send", "phone_link_set_enabled",
+            "flow_paste_again", "set_island_rect", "focus_window", "plugin:shell|execute", "",
+        ] {
             assert!(!allowed(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_page_can_change_the_sound_and_nothing_else() {
+        let current = json!({ "soundEnabled": true, "soundVolume": 0.12, "autostart": false, "screen": "primary" });
+        let wanted = json!({ "soundEnabled": false, "soundVolume": 0.5, "autostart": true, "screen": "other", "extra": 1 });
+        assert_eq!(only_sound(current.clone(), &wanted),
+            json!({ "soundEnabled": false, "soundVolume": 0.5, "autostart": false, "screen": "primary" }));
+        for junk in [json!({ "soundEnabled": "no", "soundVolume": 9.0 }), Value::Null, json!([1])] {
+            assert_eq!(only_sound(current.clone(), &junk), current, "{junk}");
         }
     }
 
@@ -386,6 +534,19 @@ mod tests {
         let (next, new) = queue.after(Some(seq), Duration::ZERO);
         assert_eq!(new, vec![json!({ "event": "approval-expired", "payload": "a" })]);
         assert!(queue.after(Some(next), Duration::from_millis(5)).1.is_empty());
+    }
+
+    #[test]
+    fn a_page_counts_as_connected_only_while_it_polls() {
+        let start = Instant::now();
+        let mut presence = Presence::default();
+        assert!(!presence.attached(start), "nothing has connected");
+        presence.began(start);
+        assert!(presence.attached(start + Duration::from_secs(24)), "a long poll is open");
+        presence.ended(start + Duration::from_secs(25));
+        assert!(presence.attached(start + Duration::from_secs(27)), "between two polls");
+        assert!(!presence.attached(start + Duration::from_secs(31)), "it stopped polling");
+        presence.ended(start + Duration::from_secs(40));
     }
 
     #[test]

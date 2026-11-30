@@ -79,11 +79,17 @@ function findMember(api, id) {
     return null;
 }
 
+/** Coucou's Moogles (same directories as windows/src/mochi/sprite.ts). */
+var MOOGLES = [{ id: "u206003007", name: "Mog" }, { id: "u100008806", name: "Moogle" }];
+
 /**
- * The sheet directory of the companion: the party member you picked while it is
- * still in the party, else the one Mission Control marks active, else the first.
+ * The sheet directory of the companion: a Moogle (Mog unless another is picked),
+ * a party member you picked while it is still in the party, or "leader": the
+ * one Mission Control marks active, else the first.
  */
 function leaderDir(api, picked) {
+    if (!picked) return MOOGLES[0].id;
+    if (MOOGLES.some(function (m) { return m.id === picked; })) return picked;
     if (!api || !api.party || !api.party.length) return "";
     var leader = api.party.indexOf(picked) >= 0 ? picked
                : findMember(api, api.active) ? api.active : api.party[0];
@@ -106,7 +112,7 @@ function partyChoices(api) {
  */
 function animFor(state, animations) {
     var wanted = state === "blocked" ? ["standby", "magic_standby", "magic_atk"]
-               : state === "working" ? ["magic_atk", "magic_standby", "standby"]
+               : state === "working" ? ["magic_standby", "magic_atk", "standby"]
                : state === "done" ? ["win"] : [];
     for (var i = 0; i < wanted.length; i++)
         if (animations && animations[wanted[i]]) return wanted[i];
@@ -377,3 +383,64 @@ var GITHUB_COMMAND = "gh api 'notifications?per_page=20' --jq "
 /** The original Coucou's sound for each reaction. */
 var MOOD_SOUNDS = { greet: "greet", happy: "finish", alert: "approval", gulp: "gulp",
     annoyed: "slap", dizzy: "dizzy", love: "love", send: "send", open: "peek" };
+
+// ── A Camp unit per herdr session (same rule as windows/src/mochi/units.ts) ──
+
+/** The party without its leader (the companion), then the other Camp units. */
+function unitTiers(api, curated, leader) {
+    function unique(list) {
+        return list.filter(function (d, i) { return d !== "" && list.indexOf(d) === i; });
+    }
+    var party = unique(((api && api.party) || []).map(function (id) {
+        var m = findMember(api, id);
+        return String((m && m.character) || id);
+    })).filter(function (d) { return d !== leader; });
+    var others = unique(((curated && curated.characters) || []).map(function (c) { return String(c.dir || c.id || ""); }))
+        .filter(function (d) { return d !== leader && party.indexOf(d) < 0; });
+    return { party: party, others: others };
+}
+
+function unitHash(text) {
+    var h = 0;
+    for (var i = 0; i < text.length; i++) h = (Math.imul(h, 31) + text.charCodeAt(i)) >>> 0;
+    return h;
+}
+
+/** Pane id → unit. Assigned panes keep theirs; new ones take a free one, party first. */
+function assignUnits(before, panes, tiers) {
+    var all = tiers.party.concat(tiers.others), out = {}, taken = {};
+    panes.forEach(function (pane) {
+        var kept = before[pane];
+        if (kept && all.indexOf(kept) >= 0) { out[pane] = kept; taken[kept] = true; }
+    });
+    panes.slice().sort().forEach(function (pane) {
+        if (out[pane] || all.length === 0) return;
+        var pick = "";
+        [tiers.party, tiers.others].forEach(function (tier) {
+            for (var i = 0; i < tier.length && pick === ""; i++) {
+                var candidate = tier[(unitHash(pane) + i) % tier.length];
+                if (!taken[candidate]) pick = candidate;
+            }
+        });
+        out[pane] = pick !== "" ? pick : all[unitHash(pane) % all.length];
+        taken[out[pane]] = true;
+    });
+    return out;
+}
+
+/** How long frame `i` stays up, from the sheet's own game ticks (60 a second). */
+function frameMs(anim, i) {
+    if (!anim) return 250;
+    if (anim.delays && anim.delays.length === anim.count) return Math.max(16, Math.round(anim.delays[i % anim.count] * 1000 / 60));
+    return Math.round(1000 / Math.max(1, anim.fps || 4));
+}
+
+/**
+ * framePlace for a tiny box (the panel): sized by the character's own height,
+ * not the frame's, which is mostly room for effects; feet near the bottom.
+ */
+function iconPlace(anim, idle, boxW, boxH) {
+    if (!idle.charH || !anim.anchor || !idle.anchor) return framePlace(anim, idle, boxW, boxH);
+    var zoom = boxH * 1.15 / idle.charH;
+    return { x: boxW / 2 - anim.anchor[0] * zoom, y: boxH * 0.96 - anim.anchor[1] * zoom, zoom: zoom };
+}

@@ -592,6 +592,10 @@ fn approval_answer(
 /// what stops a paused or unresponsive island from freezing Claude Code.
 #[tauri::command]
 fn approval_ack(app: AppHandle, request_id: String) {
+    // From the app's own island, hidden while a bridge page is the one on screen.
+    if bridge::widget_attached() {
+        return;
+    }
     pipe::acknowledge(&app, &request_id);
 }
 
@@ -599,6 +603,9 @@ fn approval_ack(app: AppHandle, request_id: String) {
 /// already up. Claude Code falls back to asking in the terminal immediately.
 #[tauri::command]
 fn approval_decline(app: AppHandle, request_id: String) {
+    if bridge::widget_attached() {
+        return;
+    }
     recap::forget_request(&app, &request_id);
     pipe::decline(&app, &request_id);
 }

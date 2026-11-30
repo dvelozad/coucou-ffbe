@@ -1,0 +1,14 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "KPlugin": {
+    "Id": "org.coucou.island",
+    "Name": "Coucou Island (test)",
+    "Description": "The real Coucou island in a panel popup, served by the running app (coucou --bridge).",
+    "Icon": "face-smile",
+    "Category": "Development Tools",
+    "License": "MIT",
+    "Version": "0.1.0",
+    "Authors": [{ "Name": "Coucou" }]
+  },
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

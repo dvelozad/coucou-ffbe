@@ -44,11 +44,11 @@ const JSON_ = {
 
 test("every state maps to its animation", () => {
   const want = {
-    idle: "idle", dizzy: "idle",
-    working: "atk", thinking: "atk", searching: "atk", ratelimit: "atk", waiting: "atk",
-    approval: "magic_atk", question: "magic_atk",
+    idle: "idle", dizzy: "dying",
+    working: "magic_standby", thinking: "magic_standby", searching: "magic_standby", ratelimit: "magic_standby", waiting: "magic_standby",
+    approval: "standby", question: "standby",
     finished: "win", done: "win", celebrate: "win",
-    error: "dead", sleeping: "dead", asleep: "dead",
+    error: "dying", sleeping: "dead", asleep: "dead",
   };
   for (const [state, a] of Object.entries(want)) assert.equal(animForState(state), a, state);
 });
@@ -58,20 +58,21 @@ test("an unknown state plays idle", () => {
   assert.equal(animForState(""), "idle");
 });
 
-test("working falls back to magic_atk when the character has no atk", () => {
+test("a unit without the first pose takes the next that stays in place", () => {
   const anims = { idle: {}, magic_atk: {}, win: {} };
   assert.equal(animForState("working", anims), "magic_atk");
-  assert.equal(animForState("approval", anims), "magic_atk");
+  assert.equal(animForState("working", { idle: {}, standby: {}, atk: {} }), "standby");
   assert.equal(animForState("finished", anims), "win");
 });
 
-test("with atk present, atk wins over magic_atk", () => {
-  assert.equal(animForState("working", { idle: {}, atk: {}, magic_atk: {} }), "atk");
+test("the dash across the screen is only the last resort", () => {
+  assert.equal(animForState("working", { idle: {}, atk: {}, magic_atk: {} }), "magic_atk");
+  assert.equal(animForState("working", { idle: {}, atk: {} }), "atk");
 });
 
 test("a missing animation falls back to idle", () => {
   const anims = { idle: {} };
-  for (const s of ["working", "finished", "error", "sleeping"]) assert.equal(animForState(s, anims), "idle", s);
+  for (const s of ["working", "finished", "error", "sleeping", "dizzy"]) assert.equal(animForState(s, anims), "idle", s);
 });
 
 // ── frameIndex ────────────────────────────────────────────────────────────────
@@ -198,9 +199,9 @@ test("the character setting reads unknown values as mochi", () => {
 // ── Blocked looks unlike working; idle keeps moving ──────────────────────────
 
 test("blocked plays a different strip from working when the character has one", () => {
-  const full = { idle: {}, atk: {}, magic_atk: {}, limit_atk: {}, win: {}, dead: {} };
-  assert.equal(animForState("working", full), "atk");
-  assert.equal(animForState("approval", full), "magic_atk");
+  const full = { idle: {}, atk: {}, magic_atk: {}, standby: {}, limit_atk: {}, win: {}, dead: {} };
+  assert.equal(animForState("working", full), "magic_atk");
+  assert.equal(animForState("approval", full), "standby");
   assert.notEqual(animForState("approval", full), animForState("working", full));
   assert.equal(animForState("approval", { idle: {}, atk: {}, limit_atk: {} }), "limit_atk");
   assert.equal(animForState("approval", { idle: {}, atk: {} }), "atk");
@@ -228,10 +229,13 @@ test("the engine draws the strip of its state, and stays busy while it plays", a
   const set = parseSpriteSet(CLOUD, JSON_);
   for (const [name, a] of Object.entries(set.anims)) a.image = { name };
   const drawn = [];
-  const ctx = { imageSmoothingEnabled: true, drawImage: (img) => drawn.push(img.name) };
+  // The sprite now goes through Mochi's transforms, badge and particles, so
+  // every other canvas call is accepted and ignored.
+  const ctx = new Proxy({ imageSmoothingEnabled: true, drawImage: (img) => drawn.push(img.name) },
+    { get: (o, k) => (k in o ? o[k] : () => ({ addColorStop() {} })), set: (o, k, v) => ((o[k] = v), true) });
   const engine = new BotEngine();
   engine.sprite = set;
-  const want = { idle: "idle", working: "atk", approval: "magic_atk", finished: "win", error: "dead" };
+  const want = { idle: "idle", working: "magic_atk", approval: "atk", finished: "win", error: "dead" };
   for (const [state, strip] of Object.entries(want)) {
     engine.setState(state);
     engine.draw(ctx, 100, 100);
@@ -364,4 +368,44 @@ test("a grid sheet draws from the right row, not off the end of the first", asyn
   const ctx = { imageSmoothingEnabled: true, drawImage: (...a) => calls.push(a) };
   drawSprite(ctx, 100, 100, set, "idle", 900); // frame 9: second row, second column
   assert.deepEqual(calls[0].slice(1, 3), [10, 20]);
+});
+
+test("the engine's reactions reach the sprite: emotes play sheets, slaps and badges still act", async () => {
+  const { BotEngine } = await import("../src/mochi/engine.ts");
+  const sheet = (name) => ({ sheet: name + ".png", frameW: 10, frameH: 20, count: 1, fps: 1 });
+  const set = spriteFromChar({ animations: Object.fromEntries(["idle", "win", "jump", "standby"].map((n) => [n, sheet(n)])) }, "x");
+  for (const [name, a] of Object.entries(set.anims)) a.image = { name };
+  const drawn = [], scales = [];
+  const ctx = new Proxy({ imageSmoothingEnabled: true, drawImage: (img) => drawn.push(img.name), scale: (x, y) => scales.push([x, y]) },
+    { get: (o, k) => (k in o ? o[k] : () => ({ addColorStop() {} })), set: (o, k, v) => ((o[k] = v), true) });
+  const engine = new BotEngine();
+  engine.sprite = set;
+  for (const [emote, want] of [["happy", "win"], ["surprised", "jump"], ["annoyed", "standby"]]) {
+    engine.triggerEmote(emote, 5);
+    engine.draw(ctx, 100, 100);
+    assert.equal(drawn.at(-1), want, emote);
+  }
+  engine.triggerEmote("happy", -1); // over: the state's own sheet again
+  engine.draw(ctx, 100, 100);
+  assert.equal(drawn.at(-1), "idle");
+  engine.sx = 1.16; engine.sy = 0.78; // mid-squash
+  engine.draw(ctx, 100, 100);
+  assert.deepEqual(scales.at(-1), [1.16, 0.78], "the squash acts on the sprite");
+  engine.sprite = null;
+});
+
+test("a sheet with anchors keeps the character's size and feet", () => {
+  const set = spriteFromChar({ animations: {
+    idle: { sheet: "i.png", frameW: 200, frameH: 200, count: 1, fps: 1, anchor: [100, 180] },
+    win: { sheet: "w.png", frameW: 600, frameH: 400, count: 1, fps: 1, anchor: [300, 380] },
+  } }, "x");
+  const a = spriteRect(set, set.anims.idle, 100, 100), b = spriteRect(set, set.anims.win, 100, 100);
+  assert.equal(a.w / 200, b.w / 600, "same scale");
+  assert.ok(Math.abs((a.x + 100 * (a.w / 200)) - (b.x + 300 * (b.w / 600))) < 1e-9, "feet x");
+  assert.ok(Math.abs((a.y + 180 * (a.h / 200)) - (b.y + 380 * (b.h / 400))) < 1e-9, "feet y");
+});
+
+test("a sheet's own frame times beat its rounded fps", () => {
+  const a = { count: 3, fps: 20, delays: [30, 6, 6] }; // 500 ms, 100 ms, 100 ms
+  assert.deepEqual([0, 400, 520, 620, 700, 1100].map((t) => frameIndex(a, t)), [0, 0, 1, 2, 0, 0 + (1100 % 700 >= 500 ? 1 : 0)]);
 });
