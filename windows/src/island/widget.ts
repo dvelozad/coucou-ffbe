@@ -9,10 +9,19 @@ import { loadCompanion, setCompanionDir } from "../mochi/sprite";
 import { setChatRoom } from "../core/layout";
 import type { Island } from "./island";
 import { runGlobalShortcut } from "./shortcuts";
+import { onEvent } from "../core/bridge";
+
+/** Shortcuts that show the island: the widget opens its popup for them. */
+const SHOWING = new Set(["toggleIsland", "openChat", "goToAlert", "nextPill", "prevPill"]);
 
 export function widgetApi(island: Island) {
   const stay = () => island.setPinned(true);
   let closes = 0;
+  let summons = 0;
+  void onEvent<string>("shortcut", (action) => {
+    if (SHOWING.has(action)) summons++;
+  });
+  void onEvent<null>("open-wardrobe", () => void summons++);
   island.hostClose = () => void closes++;
   return {
     /** The popup opened: the island opens in it and stays. */
@@ -40,6 +49,7 @@ export function widgetApi(island: Island) {
         view: State.view,
         mode: State.mode,
         closes,
+        summons,
         height: Math.ceil(document.getElementById("island")?.getBoundingClientRect().height ?? 0),
         sound: State.settings.soundEnabled,
       });

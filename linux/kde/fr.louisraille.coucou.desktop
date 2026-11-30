@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Coucou
+Comment=Your AI coding agents, in the panel
+Exec=coucou --open general
+Icon=fr.louisraille.coucou
+Categories=Utility;Development;
+StartupWMClass=coucou
+# Started at login by coucou.service, not by the session's autostart.
+X-KDE-StartupNotify=false

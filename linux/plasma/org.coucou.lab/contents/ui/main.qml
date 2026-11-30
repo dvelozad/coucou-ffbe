@@ -479,6 +479,7 @@ PlasmoidItem {
                 // A tab of the island's header was used: back to its own page.
                 onView_Changed: popup.page = 0
                 onCloseRequested: root.expanded = false
+                onSummoned: root.expanded = true
             }
 
             RowLayout {

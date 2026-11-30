@@ -331,6 +331,12 @@ pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
 /// Hands an action to the island.
 pub fn dispatch<R: Runtime>(app: &AppHandle<R>, action: &str) {
     crate::log::line(format!("shortcut {action}"));
+    // The KDE widget's island is the one on screen while it is connected: the
+    // press goes to it (bridge.rs), not to the hidden window.
+    if crate::bridge::widget_attached() {
+        let _ = app.emit(crate::bridge::SHORTCUT_EVENT, action.to_string());
+        return;
+    }
     if action == "wardrobeToggle" {
         let _ = app.emit_to(WINDOW_LABEL, "open-wardrobe", ());
     } else {

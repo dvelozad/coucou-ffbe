@@ -303,7 +303,8 @@ function appCommand(kind, id) {
     if (kind === "shortcut") return path + "pgrep -x coucou >/dev/null && coucou --shortcut " + quote(id);
     if (kind === "page")
         return path + "if pgrep -x coucou >/dev/null; then coucou --open " + quote(id)
-            + '; else systemd-run --user --collect --quiet "$(command -v coucou)" --open ' + quote(id) + "; fi";
+            + "; elif systemctl --user start coucou.service 2>/dev/null; then sleep 2; coucou --open " + quote(id)
+            + '; else systemd-run --user --collect --quiet "$(command -v coucou)" --bridge --open ' + quote(id) + "; fi";
     return "";
 }
 

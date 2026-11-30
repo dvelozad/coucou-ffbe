@@ -26,6 +26,9 @@ Item {
     property int pageHeight: 160     // the island's height, in its own pixels
     property string mode_: ""
     property int closes: -1
+    property int summons: -1
+    /** A global shortcut wants the island on screen. */
+    signal summoned()
     /** The island's ✕ was pressed. */
     signal closeRequested()
 
@@ -44,8 +47,9 @@ Item {
     clip: true
 
     readonly property string cmdInfo: "cat \"$XDG_RUNTIME_DIR/coucou-bridge.json\" 2>/dev/null; echo; pgrep -x coucou >/dev/null && echo running"
-    // Under the user's systemd, so a panel restart does not take the app with it.
-    readonly property string cmdStart: "PATH=\"$HOME/.local/bin:$PATH\"; systemd-run --user --collect --quiet \"$(command -v coucou)\" --bridge --autostart"
+    // Its user service (linux/kde/coucou.service); without one, a one-off unit,
+    // so a panel restart does not take the app with it either way.
+    readonly property string cmdStart: "systemctl --user start coucou.service 2>/dev/null || { PATH=\"$HOME/.local/bin:$PATH\"; systemd-run --user --collect --quiet \"$(command -v coucou)\" --bridge --autostart; }"
 
     function start() { shell.connectSource(island.cmdStart); }
 
@@ -104,6 +108,8 @@ Item {
             island.mode_ = String(s.mode || "");
             if (island.closes >= 0 && s.closes > island.closes) island.closeRequested();
             island.closes = s.closes || 0;
+            if (island.summons >= 0 && s.summons > island.summons) island.summoned();
+            island.summons = s.summons || 0;
         })
     }
 

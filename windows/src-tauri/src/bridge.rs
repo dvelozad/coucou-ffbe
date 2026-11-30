@@ -65,6 +65,10 @@ const ALLOWED: &[&str] = &[
     "recap_history", "recap_prefs", "update_status", "phone_link_status", "lab_projects",
 ];
 
+/// A global shortcut pressed while a page is connected (shortcuts.rs). The page
+/// hears it as the island's own `shortcut` event, or `open-wardrobe`.
+pub const SHORTCUT_EVENT: &str = "bridge-shortcut";
+
 /// The app events passed on to the page.
 const EVENTS: &[&str] = &[
     "hook", "approval-expired", "chat-delta", "integration", "github-alerts",
@@ -296,6 +300,17 @@ pub fn start(app: AppHandle) -> Result<(), String> {
         app.listen_any(name, move |event| {
             let payload = serde_json::from_str(event.payload()).unwrap_or(Value::Null);
             state.queue.push(name, payload);
+        });
+    }
+    {
+        let state = state.clone();
+        app.listen_any(SHORTCUT_EVENT, move |event| {
+            let action: String = serde_json::from_str(event.payload()).unwrap_or_default();
+            if action == "wardrobeToggle" {
+                state.queue.push("open-wardrobe", Value::Null);
+            } else if !action.is_empty() {
+                state.queue.push("shortcut", json!(action));
+            }
         });
     }
     // The app's own island steps aside while a page is connected, and comes

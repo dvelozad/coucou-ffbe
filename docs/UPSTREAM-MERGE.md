@@ -42,7 +42,7 @@ the original as of 0.6.0, not because of this fork.
 ## Install
 
 ```sh
-npx tauri build --no-bundle
+../linux/kde/build.sh   # system compiler only, see the script
 cp ~/.local/bin/coucou ~/.local/bin/coucou-hook ~/.local/share/coucou-backup/   # keep the old one
 pkill -x coucou; install -m755 target/release/coucou target/release/coucou-hook ~/.local/bin/
 ../linux/plasma/install-widget.sh && systemctl --user restart plasma-plasmashell.service
