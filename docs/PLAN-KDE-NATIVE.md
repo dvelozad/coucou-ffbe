@@ -1,6 +1,6 @@
 # Coucou for KDE, herdr and Mission Control: the full plan
 
-Status: approved 2026-11-30; Phase 0 under way. Follows `PLAN-KDE-THEME.md`,
+Status: **superseded 2026-12-03 by `docs/kde/DESIGN.md`** (native rebuild). Phases 0 and half of 1 below were carried out and stay in the `kde` branch. Follows `PLAN-KDE-THEME.md`,
 `PLAN-LAB-ASSISTANT.md` and `PLAN-FFBE-HERDR.md`, and replaces their open ends.
 
 ## The goal
