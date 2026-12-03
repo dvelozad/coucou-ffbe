@@ -1,0 +1,530 @@
+//! `org.coucou.Sessions1` (kde/dbus/org.coucou.Sessions1.xml): reads come from
+//! the registry, actions go to herdr — the socket API locally, the command line
+//! for a remote machine (spike 2 §4). Signals are the registry's changes.
+
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+use zbus::object_server::SignalEmitter;
+
+use super::cli::Cli;
+use super::client::{Client, Error as HerdrError};
+use super::link::LOCAL;
+use super::variant;
+use crate::registry::{Registry, Update};
+
+/// The contract's errors (kde/dbus/CONTRACT.md). The message is for the caller,
+/// never for the daemon's log.
+#[derive(Debug, zbus::DBusError)]
+#[zbus(prefix = "org.coucou.Error")]
+pub enum Failure {
+    #[zbus(error)]
+    ZBus(zbus::Error),
+    NotFound(String),
+    Refused(String),
+    Invalid(String),
+    Unavailable(String),
+    Stale(String),
+}
+
+impl From<HerdrError> for Failure {
+    fn from(error: HerdrError) -> Self {
+        match error {
+            HerdrError::Herdr {
+                ref code,
+                ref message,
+            } => match code.as_str() {
+                "pane_not_found" | "agent_not_found" | "not_found" => {
+                    Failure::NotFound(message.clone())
+                }
+                "invalid_request" | "invalid_key" | "unknown_key" => {
+                    Failure::Invalid(message.clone())
+                }
+                _ => Failure::Unavailable(error.to_string()),
+            },
+            other => Failure::Unavailable(other.to_string()),
+        }
+    }
+}
+
+pub struct Sessions {
+    registry: Arc<Registry>,
+    client: Client,
+    cli: Cli,
+}
+
+impl Sessions {
+    pub fn new(registry: Arc<Registry>, client: Client, cli: Cli) -> Self {
+        Sessions {
+            registry,
+            client,
+            cli,
+        }
+    }
+
+    async fn call(&self, method: &str, params: Value) -> Result<Value, Failure> {
+        Ok(self.client.call(method, params).await?)
+    }
+
+    fn target(&self, session: &str) -> Result<(String, String), Failure> {
+        let session = self
+            .registry
+            .get(session)
+            .ok_or_else(|| Failure::NotFound("no such session".into()))?;
+        let pane = session
+            .pane
+            .ok_or_else(|| Failure::Invalid("the session has no herdr pane".into()))?;
+        Ok((session.machine, pane.id))
+    }
+
+    async fn local_send_text(&self, pane: &str, text: &str) -> Result<(), Failure> {
+        self.call("pane.send_text", json!({"pane_id": pane, "text": text}))
+            .await?;
+        Ok(())
+    }
+
+    /// `pane.send_keys` validates every key before writing any byte; the daemon
+    /// only ever sends the contract's short list.
+    async fn local_send_keys(&self, pane: &str, keys: &[String]) -> Result<(), Failure> {
+        self.call("pane.send_keys", json!({"pane_id": pane, "keys": keys}))
+            .await?;
+        Ok(())
+    }
+
+    async fn remote(&self, machine: &str, args: &[String]) -> Result<String, Failure> {
+        Ok(self.cli.machine_action(machine, args).await?)
+    }
+}
+
+#[zbus::interface(name = "org.coucou.Sessions1")]
+impl Sessions {
+    async fn snapshot(&self) -> String {
+        self.registry.snapshot().to_string()
+    }
+
+    async fn get(&self, session: String) -> Result<String, Failure> {
+        let session = self
+            .registry
+            .get(&session)
+            .ok_or_else(|| Failure::NotFound("no such session".into()))?;
+        serde_json::to_string(&session)
+            .map_err(|_| Failure::Unavailable("cannot serialise the session".into()))
+    }
+
+    async fn read_screen(&self, session: String, lines: u32) -> Result<String, Failure> {
+        let (machine, pane) = self.target(&session)?;
+        let lines = lines.clamp(1, 2000);
+        if machine == LOCAL {
+            let result = self
+                .call(
+                    "pane.read",
+                    json!({"pane_id": pane, "source": "recent", "lines": lines,
+                           "strip_ansi": true}),
+                )
+                .await?;
+            Ok(result
+                .get("read")
+                .and_then(|read| read.get("text"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string())
+        } else {
+            self.remote(
+                &machine,
+                &[
+                    "pane".into(),
+                    "read".into(),
+                    pane,
+                    "--source".into(),
+                    "recent".into(),
+                    "--lines".into(),
+                    lines.to_string(),
+                ],
+            )
+            .await
+        }
+    }
+
+    async fn focus(&self, session: String) -> Result<(), Failure> {
+        let (machine, pane) = self.target(&session)?;
+        if machine == LOCAL {
+            self.call("pane.focus", json!({"pane_id": pane})).await?;
+        } else {
+            // `pane focus` on the command line is directional only; the agent
+            // surface takes the pane id and focuses it (every herdr session
+            // has an agent).
+            self.remote(&machine, &["agent".into(), "focus".into(), pane])
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn reply(
+        &self,
+        session: String,
+        text: String,
+        submit: bool,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> Result<(), Failure> {
+        if !caller_allowed(&header) {
+            return Err(Failure::Refused("caller is not a Coucou UI".into()));
+        }
+        let (machine, pane) = self.target(&session)?;
+        if machine == LOCAL {
+            self.local_send_text(&pane, &text).await?;
+            if submit {
+                self.local_send_keys(&pane, &["enter".to_string()]).await?;
+            }
+        } else {
+            self.remote(
+                &machine,
+                &["pane".into(), "send-text".into(), pane.clone(), text],
+            )
+            .await?;
+            if submit {
+                self.remote(
+                    &machine,
+                    &["pane".into(), "send-keys".into(), pane, "enter".into()],
+                )
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn send_keys(
+        &self,
+        session: String,
+        keys: Vec<String>,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> Result<(), Failure> {
+        if !caller_allowed(&header) {
+            return Err(Failure::Refused("caller is not a Coucou UI".into()));
+        }
+        let keys = allowed_keys(&keys)?;
+        let (machine, pane) = self.target(&session)?;
+        if machine == LOCAL {
+            self.local_send_keys(&pane, &keys).await?;
+        } else {
+            let mut args = vec!["pane".to_string(), "send-keys".to_string(), pane];
+            args.extend(keys);
+            self.remote(&machine, &args).await?;
+        }
+        Ok(())
+    }
+
+    async fn drop_files(
+        &self,
+        session: String,
+        paths: Vec<String>,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> Result<(), Failure> {
+        if !caller_allowed(&header) {
+            return Err(Failure::Refused("caller is not a Coucou UI".into()));
+        }
+        if paths.is_empty() {
+            return Err(Failure::Invalid("no files".into()));
+        }
+        // Pasted into the prompt, not submitted: the user still presses Enter.
+        let text = format!("{} ", paths.join(" "));
+        let (machine, pane) = self.target(&session)?;
+        if machine == LOCAL {
+            self.local_send_text(&pane, &text).await?;
+        } else {
+            self.remote(&machine, &["pane".into(), "send-text".into(), pane, text])
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn launch(
+        &self,
+        request: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> Result<String, Failure> {
+        if !caller_allowed(&header) {
+            return Err(Failure::Refused("caller is not a Coucou UI".into()));
+        }
+        let request: LaunchRequest = serde_json::from_str(&request)
+            .map_err(|_| Failure::Invalid("launch request is not JSON".into()))?;
+        if request
+            .machine
+            .as_deref()
+            .is_some_and(|machine| machine != LOCAL)
+        {
+            return Err(Failure::Unavailable(
+                "remote launch is not available yet".into(),
+            ));
+        }
+        let workspace = request
+            .workspace
+            .as_deref()
+            .filter(|workspace| !workspace.is_empty())
+            .ok_or_else(|| Failure::Invalid("launch needs a workspace".into()))?;
+        let kind = variant::kind_of(&request.harness);
+        let name = agent_name(request.name.as_deref(), &request.harness);
+
+        let split = self
+            .call(
+                "pane.split",
+                json!({"direction": "right", "workspace_id": workspace,
+                       "cwd": request.cwd, "focus": false}),
+            )
+            .await?;
+        let pane = split
+            .get("pane")
+            .and_then(|pane| pane.get("pane_id"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| Failure::Unavailable("herdr did not return the new pane".into()))?
+            .to_string();
+
+        self.call(
+            "agent.start",
+            json!({"name": name, "kind": kind, "pane_id": pane}),
+        )
+        .await?;
+
+        // The agent exists and the pane is usable even if the first prompt is
+        // refused (for example because startup left it blocked); the launch
+        // itself succeeded, so this is not an error to the caller.
+        if let Some(prompt) = request.prompt.filter(|prompt| !prompt.is_empty()) {
+            let _ = self
+                .call("agent.prompt", json!({"target": name, "text": prompt}))
+                .await;
+        }
+        // The native session id is only known once herdr detects the session;
+        // the contract allows "" until then.
+        Ok(String::new())
+    }
+
+    async fn resume(
+        &self,
+        _history_id: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> Result<String, Failure> {
+        if !caller_allowed(&header) {
+            return Err(Failure::Refused("caller is not a Coucou UI".into()));
+        }
+        Err(Failure::Unavailable(
+            "history and resume arrive in a later phase".into(),
+        ))
+    }
+
+    async fn history(&self, _query: String, _limit: u32) -> Result<String, Failure> {
+        Err(Failure::Unavailable(
+            "history and resume arrive in a later phase".into(),
+        ))
+    }
+
+    async fn mark_seen(&self, session: String) -> Result<(), Failure> {
+        if self.registry.get(&session).is_none() {
+            return Err(Failure::NotFound("no such session".into()));
+        }
+        self.registry.apply(Update::Edit(
+            session,
+            Box::new(|session| session.seen = true),
+        ));
+        Ok(())
+    }
+
+    #[zbus(signal)]
+    async fn changed(emitter: &SignalEmitter<'_>, session: &str, json: &str) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn removed(emitter: &SignalEmitter<'_>, session: &str) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn topology_changed(emitter: &SignalEmitter<'_>, revision: u64) -> zbus::Result<()>;
+}
+
+/// Every caller is accepted until the coordinator wires the real check
+/// (CONTRACT.md, Caller check: /proc/<pid>/exe of the bus connection's pid must
+/// be plasmashell or Coucou's own binary).
+///
+/// TODO(coordinator): implement the allow-list here; all sensitive methods
+/// already route through this one function.
+fn caller_allowed(_header: &zbus::message::Header<'_>) -> bool {
+    true
+}
+
+/// The contract's key list: up down left right enter esc tab y n 1-9.
+fn allowed_keys(keys: &[String]) -> Result<Vec<String>, Failure> {
+    let mut out = Vec::with_capacity(keys.len());
+    for key in keys {
+        let key = key.trim().to_ascii_lowercase();
+        if is_allowed_key(&key) {
+            out.push(key);
+        } else {
+            return Err(Failure::Invalid("key is not in the allowed list".into()));
+        }
+    }
+    if out.is_empty() {
+        return Err(Failure::Invalid("no keys".into()));
+    }
+    Ok(out)
+}
+
+fn is_allowed_key(key: &str) -> bool {
+    matches!(
+        key,
+        "up" | "down" | "left" | "right" | "enter" | "esc" | "tab" | "y" | "n"
+    ) || (key.len() == 1 && matches!(key.as_bytes()[0], b'1'..=b'9'))
+}
+
+/// A herdr agent name: `[a-z][a-z0-9_-]{0,31}`, unique among live agents. The
+/// launch name is used when it fits; otherwise one is derived from the harness.
+fn agent_name(hint: Option<&str>, harness: &str) -> String {
+    if let Some(name) = hint.and_then(sanitize_name) {
+        return name;
+    }
+    let base = sanitize_name(harness).unwrap_or_else(|| "coucou".into());
+    let suffix = unique_suffix();
+    let room = 31usize.saturating_sub(suffix.len() + 1);
+    let mut base: String = base.chars().take(room).collect();
+    if base.is_empty() {
+        base.push('c');
+    }
+    format!("{base}-{suffix}")
+}
+
+fn sanitize_name(raw: &str) -> Option<String> {
+    let mut name = String::new();
+    for character in raw.chars() {
+        let character = character.to_ascii_lowercase();
+        if character.is_ascii_alphanumeric() || character == '_' || character == '-' {
+            name.push(character);
+        }
+    }
+    if name.is_empty() {
+        return None;
+    }
+    if !name.starts_with(|c: char| c.is_ascii_lowercase()) {
+        name.insert(0, 'a');
+    }
+    name.truncate(32);
+    Some(name)
+}
+
+fn unique_suffix() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.subsec_nanos())
+        .unwrap_or(0);
+    format!("{:06x}", (nanos ^ std::process::id()) & 0xff_ffff)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LaunchRequest {
+    harness: String,
+    #[serde(default)]
+    machine: Option<String>,
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    workspace: Option<String>,
+    #[serde(default)]
+    prompt: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// Forwards registry changes as the interface's signals. A lagged subscriber
+/// gets a topology change instead, which makes UIs take a fresh snapshot.
+pub fn forward_signals(registry: Arc<Registry>, connection: zbus::Connection) {
+    tokio::spawn(async move {
+        let Ok(emitter) = SignalEmitter::new(&connection, crate::OBJECT_PATH) else {
+            eprintln!("coucoud: sessions signals disabled: bad object path");
+            return;
+        };
+        let mut changes = registry.subscribe();
+        loop {
+            match changes.recv().await {
+                Ok(crate::registry::Change::Changed(id, value)) => {
+                    let json = value.to_string();
+                    let _ = Sessions::changed(&emitter, &id, &json).await;
+                }
+                Ok(crate::registry::Change::Removed(id)) => {
+                    let _ = Sessions::removed(&emitter, &id).await;
+                }
+                Ok(crate::registry::Change::Topology(revision)) => {
+                    let _ = Sessions::topology_changed(&emitter, revision).await;
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
+                    eprintln!("coucoud: session signals fell behind by {dropped}");
+                    let _ = Sessions::topology_changed(&emitter, 0).await;
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_contract_keys_are_accepted() {
+        for key in [
+            "up", "down", "left", "right", "enter", "esc", "tab", "y", "n", "1", "9",
+        ] {
+            assert!(is_allowed_key(key), "{key}");
+        }
+        for key in ["", "ctrl+c", "space", "0", "shift", "a", "escape"] {
+            assert!(!is_allowed_key(key), "{key}");
+        }
+        let keys = allowed_keys(&["ESC".into(), "Enter".into(), "2".into()]).expect("allowed");
+        assert_eq!(keys, vec!["esc".to_string(), "enter".into(), "2".into()]);
+        assert!(allowed_keys(&["ctrl+c".into()]).is_err());
+        assert!(allowed_keys(&[]).is_err());
+    }
+
+    #[test]
+    fn agent_names_fit_herdrs_rule() {
+        assert_eq!(agent_name(Some("reviewer"), "claude"), "reviewer");
+        assert_eq!(agent_name(Some("Reviewer 2"), "claude"), "reviewer2");
+        assert_eq!(agent_name(Some("2fast"), "claude"), "a2fast");
+        assert_eq!(agent_name(Some(""), "claude").len() <= 32, true);
+        let generated = agent_name(None, "fcc-claude");
+        assert!(generated.starts_with("fcc-claude-"));
+        assert!(generated.len() <= 32);
+        assert!(generated.starts_with(|c: char| c.is_ascii_lowercase()));
+        let long = agent_name(None, "a-very-long-harness-identifier-that-keeps-going");
+        assert!(long.len() <= 32);
+    }
+
+    #[test]
+    fn launch_requests_parse_into_the_contract_shape() {
+        let request: LaunchRequest = serde_json::from_str(
+            r#"{"harness":"fcc-claude","machine":"local","cwd":"/tmp/work",
+                "workspace":"w1","worktree":null,"prompt":"Run the tests","name":null}"#,
+        )
+        .expect("contract example");
+        assert_eq!(request.harness, "fcc-claude");
+        assert_eq!(request.machine.as_deref(), Some("local"));
+        assert_eq!(request.workspace.as_deref(), Some("w1"));
+        assert_eq!(variant::kind_of(&request.harness), "claude");
+        assert!(serde_json::from_str::<LaunchRequest>("not json").is_err());
+    }
+
+    #[test]
+    fn herdr_errors_map_to_the_contracts_error_names() {
+        let not_found: Failure = HerdrError::Herdr {
+            code: "pane_not_found".into(),
+            message: "x".into(),
+        }
+        .into();
+        assert!(matches!(not_found, Failure::NotFound(_)));
+        let invalid: Failure = HerdrError::Herdr {
+            code: "invalid_request".into(),
+            message: "x".into(),
+        }
+        .into();
+        assert!(matches!(invalid, Failure::Invalid(_)));
+        let down: Failure = HerdrError::Closed.into();
+        assert!(matches!(down, Failure::Unavailable(_)));
+    }
+}
