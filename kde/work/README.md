@@ -29,7 +29,7 @@ The coordinator merges the branches. `mock` works in the main checkout.
    ```sh
    T=$(mktemp -d); mkdir -p "$T/run" && chmod 700 "$T/run"
    HOME="$T" XDG_CONFIG_HOME="$T/.config" XDG_DATA_HOME="$T/.local/share" \
-     XDG_RUNTIME_DIR="$T/run" CARGO_HOME=/home/deo/.cargo RUSTUP_HOME=/home/deo/.rustup \
+     XDG_RUNTIME_DIR="$T/run" CARGO_HOME=$HOME/.cargo RUSTUP_HOME=$HOME/.rustup \
      linux/kde/build-daemon.sh test -p coucoud
    ```
    Anything that registers a bus name runs on a private bus:
