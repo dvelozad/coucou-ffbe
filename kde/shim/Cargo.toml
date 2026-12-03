@@ -1,0 +1,16 @@
+[package]
+name = "tauri"
+# The package is the shim; the name is what upstream's `use tauri::…` resolves.
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "tauri"
+path = "src/lib.rs"
+
+[dependencies]
+tauri-macros = { path = "../shim-macros" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }

@@ -1,0 +1,27 @@
+//! coucoud: Coucou's headless daemon for KDE. It owns the session registry,
+//! the approval queue, the links to herdr and the agents' relay, and serves
+//! them on the session bus (kde/dbus/CONTRACT.md).
+
+mod approvals;
+mod dbus;
+mod herdr;
+mod registry;
+
+use std::sync::Arc;
+
+pub const CONTRACT: &str = "1.0";
+/// Overridden by COUCOUD_BUS_NAME, so tests and a second build never collide.
+pub const BUS_NAME: &str = "org.coucou.Daemon";
+pub const OBJECT_PATH: &str = "/org/coucou/Daemon";
+
+#[tokio::main(flavor = "multi_thread", worker_threads = 2)]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let registry = Arc::new(registry::Registry::default());
+    let conn = dbus::connect().await?;
+    herdr::start(registry.clone(), &conn).await?;
+    approvals::start(registry.clone(), &conn).await?;
+    dbus::claim_name(&conn).await?;
+    eprintln!("coucoud {} (contract {CONTRACT}) on {BUS_NAME}", env!("CARGO_PKG_VERSION"));
+    tokio::signal::ctrl_c().await?;
+    Ok(())
+}

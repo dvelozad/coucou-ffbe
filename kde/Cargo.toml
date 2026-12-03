@@ -1,0 +1,33 @@
+# Coucou for KDE: the headless daemon and its helpers. Upstream's Rust is
+# reused by path from ../windows/src-tauri/src through the `tauri` stand-in in
+# shim/ (docs/kde/DESIGN.md 5.2; kde/spikes/1-shim/REPORT.md).
+#
+# Build with the system compiler: ../linux/kde/build-daemon.sh, or set the
+# variables it sets. A Conda toolchain first on PATH links the wrong libraries.
+[workspace]
+resolver = "2"
+members = ["shim", "shim-macros", "core", "daemon"]
+exclude = ["spikes"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+# Same versions and features as windows/src-tauri/Cargo.toml.
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["net", "io-util", "sync", "time", "rt", "rt-multi-thread", "macros", "process", "signal", "fs"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+libc = "0.2"
+
+[profile.release]
+# Unlike upstream (panic = "abort"), the daemon unwinds: one failing task must
+# not take every waiting approval down with it (DESIGN.md 5.3).
+panic = "unwind"
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
