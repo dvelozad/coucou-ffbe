@@ -185,8 +185,8 @@ impl Companion {
             .unwrap_or_default();
         json!({
             "herdr": { "connected": Value::Null, "protocol": Value::Null, "machines": machines },
-            "relay": { "listening": Value::Null },
-            "presenters": Value::Null,
+            "relay": { "listening": crate::approvals::current().map(|a| a.relay_listening()) },
+            "presenters": crate::approvals::current().map(|a| a.presenters()),
             "hex": { "running": false },
         })
     }

@@ -424,6 +424,16 @@ impl Queue {
         alive(&self.lock(), now.mono, self.timings.heartbeat)
     }
 
+    /// How many surfaces can show a card now, for `Daemon1.Status`.
+    pub fn live_presenters(&self, now: Now) -> usize {
+        let inner = self.lock();
+        inner
+            .presenters
+            .values()
+            .filter(|p| now.mono.saturating_duration_since(p.seen) <= self.timings.heartbeat)
+            .count()
+    }
+
     /// The contract's pending array, for `Pending` and for `Snapshot`.
     pub fn pending(&self) -> Vec<Value> {
         self.lock().requests.values().map(Request::json).collect()

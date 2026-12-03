@@ -65,9 +65,19 @@ pub fn bind(path: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
+/// Whether the relay socket is served now, for `Daemon1.Status`.
+static LISTENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn listening() -> bool {
+    LISTENING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub async fn run(app: Arc<Approvals>, path: PathBuf) {
     let listener = match bind(&path) {
-        Ok(listener) => listener,
+        Ok(listener) => {
+            LISTENING.store(true, std::sync::atomic::Ordering::Relaxed);
+            listener
+        }
         Err(err) => {
             // The path is the user's runtime directory: log the error's kind, not
             // the path itself.

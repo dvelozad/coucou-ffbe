@@ -55,6 +55,14 @@ const MAX_STEP: usize = 120;
 const MAX_COMMAND: usize = 2_000;
 const RECORDED: usize = 256;
 
+/// The running queue, so a bus adapter that needs a figure can ask for it
+/// (`Daemon1.Status` wants the presenter count). Set once by `start`.
+static CURRENT: std::sync::OnceLock<Arc<Approvals>> = std::sync::OnceLock::new();
+
+pub fn current() -> Option<Arc<Approvals>> {
+    CURRENT.get().cloned()
+}
+
 pub struct Approvals {
     queue: queue::Queue,
     registry: Arc<Registry>,
@@ -226,6 +234,16 @@ impl Approvals {
 
     pub(crate) async fn register(&self, surface: &str) -> String {
         self.queue.register(Now::now(), surface)
+    }
+
+    /// How many surfaces can show a card now (`Daemon1.Status`).
+    pub fn presenters(&self) -> usize {
+        self.queue.live_presenters(Now::now())
+    }
+
+    /// Whether the relay socket is being served (`Daemon1.Status`).
+    pub fn relay_listening(&self) -> bool {
+        relay::listening()
     }
 
     pub(crate) async fn heartbeat(&self, token: &str) {
@@ -405,6 +423,7 @@ pub(crate) fn spawn_sweeper(app: Arc<Approvals>) {
 pub async fn start(registry: Arc<Registry>, conn: &zbus::Connection) -> zbus::Result<()> {
     let emitter = SignalEmitter::new(conn, crate::OBJECT_PATH)?;
     let app = Arc::new(Approvals::with_emitter(registry, Timings::default(), emitter));
+    let _ = CURRENT.set(app.clone());
     conn.object_server()
         .at(crate::OBJECT_PATH, iface::Approvals1::new(app.clone()))
         .await?;

@@ -4,6 +4,7 @@
 
 mod approvals;
 mod caller;
+mod companion;
 mod dbus;
 mod harnesses;
 mod herdr;
@@ -24,6 +25,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     herdr::start(registry.clone(), &conn).await?;
     approvals::start(registry.clone(), &conn).await?;
     harnesses::start(&conn).await?;
+    // After approvals (it listens to Approvals1), before the name is claimed.
+    companion::start(registry.clone(), &conn).await?;
     dbus::claim_name(&conn).await?;
     let name = std::env::var("COUCOUD_BUS_NAME").unwrap_or_else(|_| BUS_NAME.to_string());
     eprintln!("coucoud {} (contract {CONTRACT}) on {name}", env!("CARGO_PKG_VERSION"));
