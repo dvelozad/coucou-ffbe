@@ -1,0 +1,30 @@
+# Coucou's KDE daemon (kde/daemon). Started with the session or on first use by
+# D-Bus activation (org.coucou.Daemon.service). It replaces coucou.service (the
+# Tauri app): both listen on $XDG_RUNTIME_DIR/coucou.sock, so only one runs.
+[Unit]
+Description=Coucou daemon
+PartOf=graphical-session.target
+After=graphical-session.target
+Conflicts=coucou.service
+
+[Service]
+Type=dbus
+BusName=org.coucou.Daemon
+ExecStart=%h/.local/bin/coucoud
+# Any exit, even a clean one, is a gap in approvals: always come back.
+Restart=always
+RestartSec=2
+# A Conda or other environment must not leak in (it once linked Coucou against
+# the wrong GTK).
+UnsetEnvironment=LD_LIBRARY_PATH LD_PRELOAD PYTHONPATH
+# Approvals must never wait on a stuck daemon: systemd restarts it if it stops
+# answering for long. (The relay itself gives up in milliseconds.)
+TimeoutStopSec=5
+NoNewPrivileges=yes
+# herdr --machine reaches other machines through the client's sockets in /tmp,
+# so /tmp stays shared.
+ProtectSystem=strict
+ReadWritePaths=%h %t /tmp
+
+[Install]
+WantedBy=graphical-session.target
