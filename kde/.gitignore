@@ -5,3 +5,4 @@ events.jsonl
 logs/
 *.jsonl
 *.out
+target-*/
