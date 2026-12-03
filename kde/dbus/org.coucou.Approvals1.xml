@@ -1,0 +1,63 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- Bus name org.coucou.Daemon, object /org/coucou/Daemon. -->
+<node>
+  <interface name="org.coucou.Approvals1">
+    <!-- Requests waiting now: a JSON array of Request. -->
+    <method name="Pending">
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- A surface that can show cards announces itself and keeps the returned
+         token alive by calling Heartbeat at least every 5 s. While no presenter
+         is alive, requests go back to the agent's terminal at once. -->
+    <method name="RegisterPresenter">
+      <arg name="surface" type="s" direction="in"/>
+      <arg name="token" type="s" direction="out"/>
+    </method>
+    <method name="Heartbeat">
+      <arg name="token" type="s" direction="in"/>
+    </method>
+    <method name="UnregisterPresenter">
+      <arg name="token" type="s" direction="in"/>
+    </method>
+    <!-- The card for this request is on screen. Without it within 800 ms the
+         request goes back to the terminal. -->
+    <method name="Shown">
+      <arg name="token" type="s" direction="in"/>
+      <arg name="request" type="s" direction="in"/>
+    </method>
+    <!-- A click: decision is "allow" or "deny". evidence is a ClickEvidence (JSON)
+         for the log. Caller-checked; returns false if already resolved. -->
+    <method name="Decide">
+      <arg name="token" type="s" direction="in"/>
+      <arg name="request" type="s" direction="in"/>
+      <arg name="decision" type="s" direction="in"/>
+      <arg name="evidence" type="s" direction="in"/>
+      <arg name="accepted" type="b" direction="out"/>
+    </method>
+    <!-- A click on a question's options: answers is a JSON object
+         {question text: chosen label}. Caller-checked. -->
+    <method name="Answer">
+      <arg name="token" type="s" direction="in"/>
+      <arg name="request" type="s" direction="in"/>
+      <arg name="answers" type="s" direction="in"/>
+      <arg name="evidence" type="s" direction="in"/>
+      <arg name="accepted" type="b" direction="out"/>
+    </method>
+    <!-- "Reply in terminal": hand the request back to the agent's own prompt. -->
+    <method name="HandBack">
+      <arg name="token" type="s" direction="in"/>
+      <arg name="request" type="s" direction="in"/>
+    </method>
+    <signal name="Requested">
+      <arg name="json" type="s"/>
+    </signal>
+    <!-- outcome: allow | deny | answered | terminal | expired | gone.
+         by: the surface name, "terminal", or "" -->
+    <signal name="Resolved">
+      <arg name="request" type="s"/>
+      <arg name="outcome" type="s"/>
+      <arg name="by" type="s"/>
+    </signal>
+  </interface>
+</node>

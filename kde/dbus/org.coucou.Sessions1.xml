@@ -1,0 +1,75 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- Bus name org.coucou.Daemon, object /org/coucou/Daemon. JSON shapes: CONTRACT.md. -->
+<node>
+  <interface name="org.coucou.Sessions1">
+    <!-- Every known session, grouped data included: a SessionsSnapshot (JSON). -->
+    <method name="Snapshot">
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- One session (JSON Session), or an error org.coucou.Error.NotFound. -->
+    <method name="Get">
+      <arg name="session" type="s" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- The last lines of the session's terminal (plain text, never logged). -->
+    <method name="ReadScreen">
+      <arg name="session" type="s" direction="in"/>
+      <arg name="lines" type="u" direction="in"/>
+      <arg name="text" type="s" direction="out"/>
+    </method>
+    <!-- Bring the session's pane forward in herdr (or its terminal window). -->
+    <method name="Focus">
+      <arg name="session" type="s" direction="in"/>
+    </method>
+    <!-- Type text into the session and press Enter when submit is true. Caller-checked. -->
+    <method name="Reply">
+      <arg name="session" type="s" direction="in"/>
+      <arg name="text" type="s" direction="in"/>
+      <arg name="submit" type="b" direction="in"/>
+    </method>
+    <!-- Named keys only: up down left right enter esc tab y n 1-9. Caller-checked. -->
+    <method name="SendKeys">
+      <arg name="session" type="s" direction="in"/>
+      <arg name="keys" type="as" direction="in"/>
+    </method>
+    <!-- Paste file paths into the session's prompt (not submitted). Caller-checked. -->
+    <method name="DropFiles">
+      <arg name="session" type="s" direction="in"/>
+      <arg name="paths" type="as" direction="in"/>
+    </method>
+    <!-- Start a harness in a new herdr pane: a LaunchRequest (JSON). Returns the new
+         session id when known, else "". Caller-checked. -->
+    <method name="Launch">
+      <arg name="request" type="s" direction="in"/>
+      <arg name="session" type="s" direction="out"/>
+    </method>
+    <!-- Resume a past session (from History) in a new pane. Caller-checked. -->
+    <method name="Resume">
+      <arg name="history_id" type="s" direction="in"/>
+      <arg name="session" type="s" direction="out"/>
+    </method>
+    <!-- Past sessions from the harnesses' transcripts: a HistoryPage (JSON). -->
+    <method name="History">
+      <arg name="query" type="s" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- Mark a done session as seen (clears its badge everywhere). -->
+    <method name="MarkSeen">
+      <arg name="session" type="s" direction="in"/>
+    </method>
+    <!-- A session appeared or changed: its full Session JSON. -->
+    <signal name="Changed">
+      <arg name="session" type="s"/>
+      <arg name="json" type="s"/>
+    </signal>
+    <signal name="Removed">
+      <arg name="session" type="s"/>
+    </signal>
+    <!-- Machines, workspaces or projects changed: take a new Snapshot. -->
+    <signal name="TopologyChanged">
+      <arg name="revision" type="t"/>
+    </signal>
+  </interface>
+</node>

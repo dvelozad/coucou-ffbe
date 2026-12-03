@@ -1,0 +1,33 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <interface name="org.coucou.Harnesses1">
+    <!-- The registry (harnesses.toml) with each entry's install state: JSON array of Harness. -->
+    <method name="List">
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- The change installing Coucou's hooks would make: a HookPlan (JSON) with a
+         unified diff per file. Writes nothing. -->
+    <method name="PreviewInstall">
+      <arg name="harness" type="s" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- Apply exactly the plan previewed (fingerprint must match). Dated backup
+         first; other tools' entries kept. Caller-checked. -->
+    <method name="ApplyInstall">
+      <arg name="harness" type="s" direction="in"/>
+      <arg name="fingerprint" type="s" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <method name="PreviewRemove">
+      <arg name="harness" type="s" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <method name="ApplyRemove">
+      <arg name="harness" type="s" direction="in"/>
+      <arg name="fingerprint" type="s" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <signal name="Changed"/>
+  </interface>
+</node>

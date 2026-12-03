@@ -1,0 +1,34 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <interface name="org.coucou.Daemon1">
+    <!-- {version, contract, started, herdr:{connected, protocol, machines[]},
+          relay:{listening}, presenters, hex:{running}} -->
+    <method name="Status">
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- The contract version this daemon serves; a UI refuses an unknown major. -->
+    <property name="ContractVersion" type="s" access="read"/>
+    <!-- Settings: Get returns the whole Settings JSON; Set merges a JSON object of
+         changed keys, refusing keys a UI may not set. Caller-checked. -->
+    <method name="GetSettings">
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <method name="SetSettings">
+      <arg name="changes" type="s" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <signal name="SettingsChanged">
+      <arg name="json" type="s"/>
+    </signal>
+    <!-- Companion: the overall state the character acts out, its unit, and each
+         session's unit. {state, mood, companion:{dir,name}, units:{session: dir}} -->
+    <method name="Companion">
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <signal name="Reaction">
+      <!-- greet | happy | alert | gulp | sleep | wake | dizzy | love | annoyed -->
+      <arg name="mood" type="s"/>
+    </signal>
+  </interface>
+</node>
