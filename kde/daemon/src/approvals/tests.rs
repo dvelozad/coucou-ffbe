@@ -408,6 +408,28 @@ async fn session_end_removes_unless_herdr_still_holds_the_pane() {
 }
 
 #[tokio::test]
+async fn a_hook_adopts_the_session_herdr_saw_first_in_its_pane() {
+    let h = harness().await;
+    // herdr saw the agent before any hook named it.
+    let mut provisional = Session::new("local", "claude", "claude", "pane:w9:p1");
+    provisional.pane = Some(crate::registry::PaneRef { id: "w9:p1".into(), workspace: "w9".into(), tab: "w9:t1".into() });
+    provisional.title = Some("Scratch".into());
+    provisional.add_source("herdr");
+    h.registry.apply(Update::Upsert(provisional));
+
+    let mut client = connect(&h).await;
+    send(&mut client, &json!({ "hook_event_name": "SessionStart", "session_id": "native-1", "herdr_pane": "w9:p1" })).await;
+    assert!(closed_within(&mut client, Duration::from_secs(2)).await.is_some());
+
+    assert!(h.registry.get("local/claude/pane:w9:p1").is_none(), "no second session for the same agent");
+    let one = h.registry.get("local/claude/native-1").expect("the adopted session");
+    assert_eq!(one.native_id.as_deref(), Some("native-1"));
+    assert_eq!(one.title.as_deref(), Some("Scratch"), "herdr's details survive");
+    assert_eq!(one.pane.as_ref().map(|p| p.tab.as_str()), Some("w9:t1"));
+    assert!(one.sources.iter().any(|s| s == "herdr") && one.sources.iter().any(|s| s == "hook"));
+}
+
+#[tokio::test]
 async fn antigravitys_pre_tool_use_is_answered_ask_at_once() {
     let h = harness().await;
     let mut client = connect(&h).await;

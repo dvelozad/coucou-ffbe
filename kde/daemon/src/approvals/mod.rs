@@ -160,6 +160,21 @@ impl Approvals {
         let cwd = text(payload, "cwd");
         let pane = pane_of(payload);
 
+        // herdr may have seen this agent first, under a provisional
+        // `pane:<id>` key: the relay knows both the pane and the native id, so
+        // the provisional session becomes this one (one session, both sources).
+        if self.registry.get(&id).is_none() {
+            if let Some(p) = pane.as_ref() {
+                if let Some(existing) = self.registry.by_pane("local", &p.id) {
+                    if existing.native_id.is_none() && existing.id.contains("/pane:") {
+                        self.registry.apply(Update::Rename { from: existing.id.clone(), to: id.clone() });
+                        let native_id = native.to_string();
+                        self.registry.apply(Update::Edit(id.clone(), Box::new(move |s| s.native_id = Some(native_id))));
+                    }
+                }
+            }
+        }
+
         if self.registry.get(&id).is_some() {
             let when = now;
             self.registry.apply(Update::Edit(

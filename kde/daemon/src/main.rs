@@ -3,6 +3,7 @@
 //! them on the session bus (kde/dbus/CONTRACT.md).
 
 mod approvals;
+mod caller;
 mod dbus;
 mod herdr;
 mod registry;
@@ -18,6 +19,7 @@ pub const OBJECT_PATH: &str = "/org/coucou/Daemon";
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let registry = Arc::new(registry::Registry::default());
     let conn = dbus::connect().await?;
+    caller::init(&conn);
     herdr::start(registry.clone(), &conn).await?;
     approvals::start(registry.clone(), &conn).await?;
     dbus::claim_name(&conn).await?;

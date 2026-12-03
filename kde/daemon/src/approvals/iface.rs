@@ -34,7 +34,13 @@ impl Approvals1 {
     }
 
     #[zbus(name = "RegisterPresenter")]
-    async fn register_presenter(&self, surface: String) -> String {
+    async fn register_presenter(&self, surface: String, #[zbus(header)] header: Header<'_>) -> String {
+        // Only a UI may hold a presenter token: without one nothing can be
+        // shown or decided. A refused caller gets an empty token, which every
+        // later call rejects.
+        if !crate::caller::allowed(&header, "Approvals1.RegisterPresenter").await {
+            return String::new();
+        }
         self.app.register(&surface).await
     }
 
@@ -67,7 +73,7 @@ impl Approvals1 {
         decision: String,
         evidence: String,
     ) -> bool {
-        if !caller_allowed(&header) {
+        if !crate::caller::allowed(&header, "Approvals1").await {
             refuse(&header, "Decide", &request, "caller");
             return false;
         }
@@ -95,7 +101,7 @@ impl Approvals1 {
         answers: String,
         evidence: String,
     ) -> bool {
-        if !caller_allowed(&header) {
+        if !crate::caller::allowed(&header, "Approvals1").await {
             refuse(&header, "Answer", &request, "caller");
             return false;
         }
@@ -156,10 +162,6 @@ pub(crate) async fn emit_resolved(emitter: &SignalEmitter<'_>, request: &str, ou
 /// plasmawindowed in development). Never accept an interpreter. Until then the
 /// contract's protection is absent, which is why every call is logged with its
 /// sender.
-fn caller_allowed(header: &Header<'_>) -> bool {
-    let _ = header;
-    true
-}
 
 fn refuse(header: &Header<'_>, method: &str, request: &str, why: &str) {
     eprintln!(
@@ -284,12 +286,5 @@ mod tests {
             assert!(e.surface.is_none());
         }
         assert!(Evidence::parse(&"x".repeat(5000)).surface.is_none());
-    }
-
-    #[test]
-    fn the_caller_check_is_the_one_place_it_will_live() {
-        // Deliberately permissive today (TODO above); the signature is what the
-        // next phase fills in, so this pins the shape down.
-        let _: fn(&Header<'_>) -> bool = caller_allowed;
     }
 }

@@ -168,7 +168,7 @@ impl Sessions {
         submit: bool,
         #[zbus(header)] header: zbus::message::Header<'_>,
     ) -> Result<(), Failure> {
-        if !caller_allowed(&header) {
+        if !crate::caller::allowed(&header, "Sessions1").await {
             return Err(Failure::Refused("caller is not a Coucou UI".into()));
         }
         let (machine, pane) = self.target(&session)?;
@@ -200,7 +200,7 @@ impl Sessions {
         keys: Vec<String>,
         #[zbus(header)] header: zbus::message::Header<'_>,
     ) -> Result<(), Failure> {
-        if !caller_allowed(&header) {
+        if !crate::caller::allowed(&header, "Sessions1").await {
             return Err(Failure::Refused("caller is not a Coucou UI".into()));
         }
         let keys = allowed_keys(&keys)?;
@@ -221,7 +221,7 @@ impl Sessions {
         paths: Vec<String>,
         #[zbus(header)] header: zbus::message::Header<'_>,
     ) -> Result<(), Failure> {
-        if !caller_allowed(&header) {
+        if !crate::caller::allowed(&header, "Sessions1").await {
             return Err(Failure::Refused("caller is not a Coucou UI".into()));
         }
         if paths.is_empty() {
@@ -244,7 +244,7 @@ impl Sessions {
         request: String,
         #[zbus(header)] header: zbus::message::Header<'_>,
     ) -> Result<String, Failure> {
-        if !caller_allowed(&header) {
+        if !crate::caller::allowed(&header, "Sessions1").await {
             return Err(Failure::Refused("caller is not a Coucou UI".into()));
         }
         let request: LaunchRequest = serde_json::from_str(&request)
@@ -304,7 +304,7 @@ impl Sessions {
         _history_id: String,
         #[zbus(header)] header: zbus::message::Header<'_>,
     ) -> Result<String, Failure> {
-        if !caller_allowed(&header) {
+        if !crate::caller::allowed(&header, "Sessions1").await {
             return Err(Failure::Refused("caller is not a Coucou UI".into()));
         }
         Err(Failure::Unavailable(
@@ -345,9 +345,6 @@ impl Sessions {
 ///
 /// TODO(coordinator): implement the allow-list here; all sensitive methods
 /// already route through this one function.
-fn caller_allowed(_header: &zbus::message::Header<'_>) -> bool {
-    true
-}
 
 /// The contract's key list: up down left right enter esc tab y n 1-9.
 fn allowed_keys(keys: &[String]) -> Result<Vec<String>, Failure> {
