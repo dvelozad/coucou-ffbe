@@ -1,0 +1,165 @@
+{
+ "start": 1796323641.818904,
+ "socket": "$HOME/.config/herdr/herdr.sock",
+ "interval": 2.0,
+ "planned_seconds": 1200.0,
+ "reconnect_at": 600.0,
+ "mode": "full",
+ "panes_at_start": [
+  "w3:p1",
+  "w2:p1",
+  "w2:p4",
+  "w2:p5",
+  "w4:p1",
+  "w4:p8",
+  "w4:p9",
+  "w4:pA",
+  "w4:pB",
+  "w5:p1"
+ ],
+ "agents_at_start": [
+  {
+   "pane_id": "w3:p1",
+   "agent": "claude",
+   "agent_status": "idle"
+  },
+  {
+   "pane_id": "w2:p4",
+   "agent": "claude",
+   "agent_status": "idle"
+  },
+  {
+   "pane_id": "w2:p5",
+   "agent": "codex",
+   "agent_status": "idle"
+  },
+  {
+   "pane_id": "w4:p1",
+   "agent": "claude",
+   "agent_status": "done"
+  },
+  {
+   "pane_id": "w4:p9",
+   "agent": "opencode",
+   "agent_status": "working"
+  },
+  {
+   "pane_id": "w5:p1",
+   "agent": "opencode",
+   "agent_status": "idle"
+  }
+ ],
+ "snapshot_keys": [
+  "agents",
+  "focused_pane_id",
+  "focused_tab_id",
+  "focused_workspace_id",
+  "layouts",
+  "panes",
+  "protocol",
+  "tabs",
+  "version",
+  "workspaces"
+ ],
+ "pane_keys": [
+  "agent",
+  "agent_session",
+  "agent_status",
+  "cwd",
+  "focused",
+  "foreground_cwd",
+  "pane_id",
+  "revision",
+  "scroll",
+  "tab_id",
+  "terminal_id",
+  "terminal_title",
+  "terminal_title_stripped",
+  "workspace_id"
+ ],
+ "agent_keys": [
+  "agent",
+  "agent_session",
+  "agent_status",
+  "cwd",
+  "focused",
+  "foreground_cwd",
+  "pane_id",
+  "revision",
+  "state_change_seq",
+  "tab_id",
+  "terminal_id",
+  "terminal_title",
+  "terminal_title_stripped",
+  "workspace_id"
+ ],
+ "reconnect": {
+  "before": {
+   "w3:p1": "idle",
+   "w2:p1": "unknown",
+   "w2:p4": "idle",
+   "w2:p5": "idle",
+   "w4:p1": "idle",
+   "w4:p8": "unknown",
+   "w4:p9": "working",
+   "w4:pA": "unknown",
+   "w4:pB": "unknown",
+   "w5:p1": "idle"
+  },
+  "after": {
+   "w3:p1": "idle",
+   "w2:p1": "unknown",
+   "w2:p4": "idle",
+   "w2:p5": "idle",
+   "w4:p1": "idle",
+   "w4:p8": "unknown",
+   "w4:p9": "working",
+   "w4:pA": "unknown",
+   "w4:pB": "unknown",
+   "w5:p1": "idle"
+  },
+  "same": true,
+  "closed_at": 1796324241.9821546,
+  "diff": {}
+ },
+ "seconds": 1200.2,
+ "cpu_self_s": 0.984,
+ "cpu_children_s": 2.13,
+ "bytes_in": 2380,
+ "bytes_out": 2308,
+ "connects": 2,
+ "reconnects": 1,
+ "poll_subprocess_bytes": 1769947,
+ "polls": 600,
+ "worst_poll_ms": 109.8,
+ "subscriptions": [
+  "pane.created",
+  "pane.closed",
+  "pane.updated",
+  "pane.moved",
+  "pane.focused",
+  "pane.exited",
+  "pane.agent_detected",
+  "tab.created",
+  "tab.closed",
+  "tab.focused",
+  "tab.renamed",
+  "tab.moved",
+  "workspace.created",
+  "workspace.closed",
+  "workspace.updated",
+  "workspace.renamed",
+  "workspace.focused",
+  "layout.updated",
+  "pane.agent_status_changed",
+  "pane.agent_status_changed",
+  "pane.agent_status_changed",
+  "pane.agent_status_changed",
+  "pane.agent_status_changed",
+  "pane.agent_status_changed",
+  "pane.agent_status_changed",
+  "pane.agent_status_changed",
+  "pane.agent_status_changed",
+  "pane.agent_status_changed"
+ ]
+}
