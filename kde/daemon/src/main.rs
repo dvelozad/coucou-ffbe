@@ -21,7 +21,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     herdr::start(registry.clone(), &conn).await?;
     approvals::start(registry.clone(), &conn).await?;
     dbus::claim_name(&conn).await?;
-    eprintln!("coucoud {} (contract {CONTRACT}) on {BUS_NAME}", env!("CARGO_PKG_VERSION"));
+    let name = std::env::var("COUCOUD_BUS_NAME").unwrap_or_else(|_| BUS_NAME.to_string());
+    eprintln!("coucoud {} (contract {CONTRACT}) on {name}", env!("CARGO_PKG_VERSION"));
     tokio::signal::ctrl_c().await?;
     Ok(())
 }
