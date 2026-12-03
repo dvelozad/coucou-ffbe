@@ -1,0 +1,1 @@
+{ "hooks": { "PermissionRequest": [ { "hooks": [ { "type": "command", "command": "$HOME/.local/bin/coucou-hook PermissionRequest", "timeout": 120 } ] } ] } }
