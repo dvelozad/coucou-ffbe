@@ -1,0 +1,15 @@
+# Spike 1: do upstream's Rust modules compile headless through a stand-in crate?
+# Throwaway. Not part of windows/ and not wired into any build.
+[workspace]
+resolver = "2"
+members = ["core", "shim", "shim-macros"]
+
+[workspace.dependencies]
+# Same versions and features as windows/src-tauri/Cargo.toml, minus everything
+# that drags in a window toolkit (tauri, gtk, webkit2gtk, sherpa-onnx, cpal).
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["net", "io-util", "sync", "time", "rt", "rt-multi-thread", "macros", "process"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+libc = "0.2"

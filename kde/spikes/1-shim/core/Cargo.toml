@@ -1,0 +1,33 @@
+[package]
+name = "core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# The stand-in. Resolved by name: upstream says `use tauri::…`.
+tauri = { path = "../shim" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+reqwest = { workspace = true }
+keyring = { workspace = true }
+libc = { workspace = true }
+# flow/paste.rs (clipboard) and flow/os_linux.rs (X11 key injection).
+arboard = { version = "3.6", default-features = false, features = ["wayland-data-control"] }
+# openai_compat.rs reads text out of a PDF. Same version as windows/.
+lopdf = { version = "0.46", default-features = false }
+# phone_link/ (tier D): the TLS server for the Android app. Same versions as
+# windows/src-tauri/Cargo.toml. None of these touch a window toolkit.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+ring = "0.17"
+rcgen = { version = "0.13", default-features = false, features = ["ring"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+mdns-sd = { version = "0.21", default-features = false }
+tokio-tungstenite = { version = "0.26", default-features = false, features = ["handshake"] }
+webpki-roots = "1"
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+# platform/linux_focus.rs ("Open terminal"): the X11 and KWin paths.
+x11rb = { version = "0.13", default-features = false, features = ["xinput", "xtest"] }
+dbus = "0.9.12"

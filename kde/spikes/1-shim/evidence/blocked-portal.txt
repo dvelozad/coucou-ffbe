@@ -1,0 +1,41 @@
+===== portal
+error[E0432]: unresolved import `tauri_plugin_global_shortcut`
+  --> core/src/../../../../../windows/src-tauri/src/portal.rs:36:5
+   |
+36 | use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ use of unresolved module or unlinked crate `tauri_plugin_global_shortcut`
+--
+error[E0425]: cannot find function `parse` in module `crate::shortcuts`
+   --> core/src/../../../../../windows/src-tauri/src/portal.rs:57:35
+    |
+ 57 |     trigger_of(&crate::shortcuts::parse(keys)?)
+    |                                   ^^^^^ not found in `crate::shortcuts`
+--
+error[E0282]: type annotations needed
+   --> core/src/../../../../../windows/src-tauri/src/portal.rs:115:60
+    |
+115 |     if let Some(letter) = name.strip_prefix("Key").filter(|l| l.len() == 1) {
+    |                                                            ^  - type must be known at this point
+--
+error[E0282]: type annotations needed
+   --> core/src/../../../../../windows/src-tauri/src/portal.rs:116:21
+    |
+116 |         return Some(letter.to_ascii_lowercase());
+    |                     ^^^^^^ cannot infer type
+--
+error[E0282]: type annotations needed
+   --> core/src/../../../../../windows/src-tauri/src/portal.rs:118:61
+    |
+118 |     if let Some(digit) = name.strip_prefix("Digit").filter(|d| d.len() == 1) {
+    |                                                             ^  - type must be known at this point
+--
+error[E0282]: type annotations needed
+   --> core/src/../../../../../windows/src-tauri/src/portal.rs:119:21
+    |
+119 |         return Some(digit.to_string());
+    |                     ^^^^^ cannot infer type
+--
+error[E0282]: type annotations needed
+   --> core/src/../../../../../windows/src-tauri/src/portal.rs:123:20
+    |
+123 |         .and_then(|n| n.parse::<u8>().ok())

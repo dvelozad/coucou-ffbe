@@ -1,0 +1,17 @@
+   Compiling core v0.1.0 ($HOME/coucou-ffbe/kde/spikes/1-shim/core)
+warning: unused imports: `AtomicBool` and `Ordering`
+  --> core/src/platform/linux.rs:21:25
+   |
+21 | use std::sync::atomic::{AtomicBool, Ordering};
+   |                         ^^^^^^^^^^  ^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `std::sync::Mutex`
+  --> core/src/platform/linux.rs:22:5
+   |
+22 | use std::sync::Mutex;
+   |     ^^^^^^^^^^^^^^^^
+
+warning: `core` (lib) generated 2 warnings (run `cargo fix --lib -p core` to apply 2 suggestions)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.96s

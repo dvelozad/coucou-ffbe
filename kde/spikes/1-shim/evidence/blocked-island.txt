@@ -1,0 +1,41 @@
+===== island (real file substituted for the WINDOW_LABEL stub)
+error[E0432]: unresolved imports `tauri::Monitor`, `tauri::PhysicalPosition`, `tauri::PhysicalSize`
+  --> core/src/../../../../../windows/src-tauri/src/island.rs:13:42
+   |
+13 | use tauri::{AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewWindow};
+   |                                          ^^^^^^^  ^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^ no `PhysicalSize` in the root
+--
+error[E0425]: cannot find type `Monitor` in crate `tauri`
+   --> core/src/../../../../../windows/src-tauri/src/island.rs:415:25
+    |
+415 | fn top_inset(m: &tauri::Monitor) -> i32 {
+    |                         ^^^^^^^ not found in `tauri`
+--
+error[E0425]: cannot find function `pin_to_monitor` in module `platform`
+   --> core/src/../../../../../windows/src-tauri/src/island.rs:452:15
+    |
+452 |     platform::pin_to_monitor(&win, lx, ly);
+    |               ^^^^^^^^^^^^^^ not found in `platform`
+--
+error[E0425]: cannot find function `unblock_webview_drops` in module `platform`
+   --> core/src/../../../../../windows/src-tauri/src/island.rs:579:70
+    |
+579 |                     let _ = app.run_on_main_thread(move || platform::unblock_webview_drops(&handle));
+    |                                                                      ^^^^^^^^^^^^^^^^^^^^^ not found in `platform`
+--
+error[E0425]: cannot find function `set_click_through` in module `platform`
+   --> core/src/../../../../../windows/src-tauri/src/island.rs:600:31
+    |
+600 |                     platform::set_click_through(&win, !accept);
+    |                               ^^^^^^^^^^^^^^^^^ not found in `platform`
+--
+error[E0425]: cannot find function `set_click_through` in module `platform`
+   --> core/src/../../../../../windows/src-tauri/src/island.rs:624:19
+    |
+624 |         platform::set_click_through(&win, false);
+    |                   ^^^^^^^^^^^^^^^^^ not found in `platform`
+--
+error[E0425]: cannot find function `set_input_region` in module `platform`
+   --> core/src/../../../../../windows/src-tauri/src/island.rs:660:15
+    |
+660 |     platform::set_input_region(&win, region);

@@ -1,0 +1,31 @@
+===== shortcuts (real file substituted for the type-only copy)
+error[E0432]: unresolved import `tauri::Runtime`
+  --> core/src/../../../../../windows/src-tauri/src/shortcuts.rs:38:42
+   |
+38 | use tauri::{AppHandle, Emitter, Manager, Runtime};
+   |                                          ^^^^^^^ no `Runtime` in the root
+--
+error[E0432]: unresolved imports `crate::portal`, `crate::portal`
+   --> core/src/../../../../../windows/src-tauri/src/shortcuts.rs:464:16
+    |
+464 |     use crate::portal::{self, Bound, Event, Wanted};
+    |                ^^^^^^   ^^^^ no `portal` in the root
+--
+error[E0432]: unresolved import `tauri_plugin_global_shortcut`
+  --> core/src/../../../../../windows/src-tauri/src/shortcuts.rs:39:5
+   |
+39 | use tauri_plugin_global_shortcut::{Code, GlobalShortcut, Modifiers, Shortcut, ShortcutState};
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ use of unresolved module or unlinked crate `tauri_plugin_global_shortcut`
+--
+error[E0433]: failed to resolve: could not find `plugin` in `tauri`
+   --> core/src/../../../../../windows/src-tauri/src/shortcuts.rs:316:39
+    |
+316 | pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    |                                       ^^^^^^ could not find `plugin` in `tauri`
+--
+error[E0433]: failed to resolve: could not find `bridge` in the crate root
+   --> core/src/../../../../../windows/src-tauri/src/shortcuts.rs:336:15
+    |
+336 |     if crate::bridge::widget_attached() {
+    |               ^^^^^^ could not find `bridge` in the crate root
+--
