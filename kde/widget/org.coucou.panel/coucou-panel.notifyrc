@@ -1,0 +1,11 @@
+[Global]
+Name=Coucou
+Name[de]=Coucou
+IconName=dialog-warning
+
+[Event/coucou-request]
+Name=An agent is waiting
+Name[de]=Ein Agent wartet
+Comment=An approval request is waiting in Coucou
+Comment[de]=Eine Genehmigungsanfrage wartet in Coucou
+Action=Popup

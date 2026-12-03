@@ -1,0 +1,17 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "KPlugin": {
+    "Id": "org.coucou.panel",
+    "Name": "Coucou",
+    "Description": "Coucou's sessions and approvals in the panel: the companion, the session tree, the approval card.",
+    "Icon": "utilities-terminal",
+    "Category": "System Information",
+    "License": "MIT",
+    "Version": "0.1.0",
+    "Authors": [
+      { "Name": "Coucou" }
+    ]
+  },
+  "X-Plasma-API-Minimum-Version": "6.0",
+  "X-Plasma-MainScript": "ui/main.qml"
+}
