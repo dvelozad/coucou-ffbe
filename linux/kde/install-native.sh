@@ -9,6 +9,11 @@ data="${XDG_DATA_HOME:-$HOME/.local/share}"; conf="${XDG_CONFIG_HOME:-$HOME/.con
 
 "$here/build-daemon.sh" build --release -p coucoud
 install -Dm755 "$repo/kde/target/release/coucoud" "$HOME/.local/bin/coucoud"
+# The relay every agent hook runs (upstream's, unchanged), where the hook
+# entries point: $XDG_DATA_HOME/coucou/bin/coucou-hook.
+( cd "$repo/windows" && env -u LD_LIBRARY_PATH PATH="/usr/local/bin:/usr/bin:/bin:${CARGO_HOME:-$HOME/.cargo}/bin" \
+    CC=/usr/bin/cc CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/cc cargo build --release -p coucou-hook )
+install -Dm755 "$repo/windows/target/release/coucou-hook" "$data/coucou/bin/coucou-hook"
 install -Dm644 "$here/coucoud.service" "$conf/systemd/user/coucoud.service"
 install -Dm644 "$here/org.coucou.Daemon.service" "$data/dbus-1/services/org.coucou.Daemon.service"
 install -Dm644 "$repo/kde/widget/org.coucou.panel/coucou-panel.notifyrc" "$data/knotifications6/coucou-panel.notifyrc"

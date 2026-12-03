@@ -27,6 +27,8 @@ The coordinator merges the branches. `mock` works in the main checkout.
    compiler; any cargo arguments, e.g. `build-daemon.sh test -p coucoud`).
    Tests that write files or bind sockets run with a throwaway home:
    ```sh
+   # Under zsh, $HOME in the same prefix list expands after HOME="$T":
+   # give CARGO_HOME/RUSTUP_HOME as fixed paths.
    T=$(mktemp -d); mkdir -p "$T/run" && chmod 700 "$T/run"
    HOME="$T" XDG_CONFIG_HOME="$T/.config" XDG_DATA_HOME="$T/.local/share" \
      XDG_RUNTIME_DIR="$T/run" CARGO_HOME=$HOME/.cargo RUSTUP_HOME=$HOME/.rustup \
