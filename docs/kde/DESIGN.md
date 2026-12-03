@@ -1,6 +1,6 @@
 # Coucou, native on KDE: assessment and implementation design
 
-Status: **approved 2026-12-03; Phase 0 (spikes) under way.** Supersedes
+Status: **approved 2026-12-03; Phase 0 passed; Phase 1 under way.** Supersedes
 `docs/PLAN-KDE-NATIVE.md` (2026-11-30), which kept the web island inside a
 widget. The request now is the opposite: take Coucou apart and rebuild it as a
 KDE application.
@@ -553,6 +553,20 @@ kde/
   integration/ notifyrc, service menus, runner file, service unit, installer
 windows/       upstream, untouched after phase 7
 ```
+
+## 10a. Phase 0 results (2026-12-03): all six spikes pass
+
+Reports in `kde/spikes/<n>-*/REPORT.md`; spikes 1 and 2 were re-checked by the
+coordinator from the raw evidence.
+
+| Spike | Result | What it changes in this design |
+|---|---|---|
+| 1 Shim | Upstream's relay, installers, herdr, recap, settings, secrets, chat stack, service pollers and phone link build headless with zero edits under `windows/`; 524 upstream tests pass; no GTK/WebKit linked. A 414-line `tauri` shim; 979 upstream lines copied (mostly the plain half of `platform/linux.rs`). | 5.2 confirmed. Global shortcuts (`portal.rs`, `shortcuts.rs`) cannot be reused and are written natively. CI against upstream `main` is required: a reused module can start naming a dropped one. `HUB_LABEL`, `WINDOW_LABEL`, `Shared` and `Bindings` are pinned copies, guarded by tests. The daemon uses upstream's paths (`~/.config/coucou`, `coucou.sock`), so it replaces the Tauri app on this machine rather than running beside it. |
+| 2 herdr | 10 of 10 status changes over 42 min, about 7 KB/h, 0.01 % CPU, no polling. `pane.updated` alone reports none. herdr closes a connection after one request. Remote: `--machine … api snapshot` works (0.5–1.4 s); no remote events. | 5.5 revised: **two connections**, a permanent topology stream and a status stream (one `pane.agent_status_changed` per pane) rebuilt from a fresh snapshot when panes change, new before old. `unknown` plus `released` means the agent left; `done → idle` is "seen", not activity. Remote machines are a snapshot loop on their own timer. Variants come from `pane.process_info` argv and environment variable **names**; values are never stored. |
+| 3 QML/D-Bus | 50 sessions at 10 Hz with no drops; 1–3 ms calls; 1.3 ms to a row; 1.6 % CPU; also works outside Plasma. | 5.6 confirmed, JSON snapshots preferred. Signals need the undocumented `dbus<Member>` property dispatch: one shared watcher file, re-tested on Plasma upgrades. The caller check cannot tell Coucou's widget from other widgets (all are `plasmashell`), and allowing an interpreter is a bypass: the Coucou window is a **dedicated binary**, never `qml`. |
+| 4 Approvals | Deny and Allow through the upstream relay work next to the existing third-party hook; with no app the relay gives up in 2 ms. The relay already sends the herdr pane id. | 5.3 confirmed. The agent shows its own prompt while the hook waits; first answer wins, so "relay closed" clears every card. |
+| 5 Hex | File transcription 0.6 s; text into a chosen pane in 2 ms without moving focus. | 6.4 confirmed: `hex dictation start` / `stop --print --json` then `herdr pane send-text`. |
+| 6 Layer-shell | Above windows, no keyboard, walks at about 5 % of a core; 158 MB as its own process. | The desktop companion is a window of the Coucou window's process, not its own. |
 
 ## 11. What would change this plan
 
