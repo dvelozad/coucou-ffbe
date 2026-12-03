@@ -1,0 +1,117 @@
+# Coucou's harness registry (docs/kde/DESIGN.md 5.4).
+#
+# Variants are data, not code: hook format, label, where hooks are installed,
+# how a session is started and resumed, where its transcripts are, and which
+# quota reader knows it. The daemon compiles this file in as the shipped
+# registry and overlays `~/.config/coucou/harnesses.toml` on top of it: an entry
+# with the same `id` replaces the shipped one, a new `id` is added after it.
+#
+# Fields:
+#   id          registry id; also the `harness` field of a Session
+#   kind        hook format and installer to use — one of claude, codex, gemini,
+#               agy, opencode, cursor, copilot, amp, hermes, muse
+#   label       what the UI shows
+#   config_dir  directory whose hooks are Coucou's to write. Absolute, or
+#               starting with `~/` or `$HOME/`. Hook files inside it:
+#               settings.json (claude, gemini, muse), hooks.json (codex, cursor,
+#               agy), coucou.json (copilot), plugins/coucou.js (opencode),
+#               plugins/coucou.ts (amp), plugins/coucou/ (hermes)
+#   detect      how a running pane is recognised as this variant. `env` maps a
+#               variable to a glob on its value; `argv0` is a list of globs on
+#               the program name. The two are alternatives (a wrapper may exec
+#               the base program), and only an entry that states one of them can
+#               beat the base entry for the same kind. Values of variables not
+#               listed here are never read.
+#   launch      the command that starts a session
+#   resume      the command that resumes one, `{session}` replaced by the native
+#               session id. Empty means Coucou does not know how to resume this
+#               harness yet; the UI shows it as not resumable.
+#   transcripts where the harness keeps its own session files, read-only
+#   quota       which quota reader applies: statusline (Claude Code's status
+#               line), codex (Codex's own app-server), none
+#
+# Adding a variant of an existing harness is one entry below; nothing in the
+# daemon changes.
+
+[[harness]]
+id = "claude"
+kind = "claude"
+label = "Claude Code"
+config_dir = "~/.claude"
+launch = ["claude"]
+resume = ["claude", "--resume", "{session}"]
+transcripts = ["~/.claude/projects"]
+quota = "statusline"
+
+# fcc-claude and claude-omni are Claude Code with another config directory, run
+# through a gateway wrapper. They share Claude Code's transcripts: the files are
+# written under the config directory in use, and here both point at the same
+# projects folder.
+[[harness]]
+id = "fcc-claude"
+kind = "claude"
+label = "Claude (fcc)"
+config_dir = "~/.claude-fcc"
+launch = ["fcc-claude"]
+resume = ["fcc-claude", "--resume", "{session}"]
+transcripts = ["~/.claude/projects"]
+quota = "none"
+
+[harness.detect]
+env = { CLAUDE_CONFIG_DIR = "*/.claude-fcc" }
+argv0 = ["fcc-claude"]
+
+[[harness]]
+id = "claude-omni"
+kind = "claude"
+label = "Claude (omni)"
+config_dir = "~/.claude-omni"
+launch = ["claude-omni"]
+resume = ["claude-omni", "--resume", "{session}"]
+transcripts = ["~/.claude/projects"]
+quota = "none"
+
+[harness.detect]
+env = { CLAUDE_CONFIG_DIR = "*/.claude-omni" }
+argv0 = ["claude-omni"]
+
+[[harness]]
+id = "codex"
+kind = "codex"
+label = "Codex"
+config_dir = "~/.codex"
+launch = ["codex"]
+resume = []
+transcripts = ["~/.codex/sessions"]
+quota = "codex"
+
+[[harness]]
+id = "opencode"
+kind = "opencode"
+label = "OpenCode"
+config_dir = "~/.config/opencode"
+launch = ["opencode"]
+resume = []
+transcripts = ["~/.local/share/opencode"]
+quota = "none"
+
+# Antigravity keeps its hook file one level down, in ~/.gemini/config; its
+# sessions have no transcript folder Coucou can read, so none is named.
+[[harness]]
+id = "agy"
+kind = "agy"
+label = "Antigravity"
+config_dir = "~/.gemini/config"
+launch = ["agy"]
+resume = []
+quota = "none"
+
+[[harness]]
+id = "gemini"
+kind = "gemini"
+label = "Gemini CLI"
+config_dir = "~/.gemini"
+launch = ["gemini"]
+resume = []
+transcripts = ["~/.gemini/tmp"]
+quota = "none"
