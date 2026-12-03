@@ -1,0 +1,14 @@
+{
+    "KPlugin": {
+        "Id": "org.coucou.spike3",
+        "Name": "Coucou spike 3",
+        "Description": "Throwaway spike: pure-QML D-Bus client for a mock daemon.",
+        "Icon": "applications-development",
+        "Authors": [{ "Name": "coucou spike" }],
+        "License": "MIT",
+        "Version": "0.1",
+        "Category": "Utilities"
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
