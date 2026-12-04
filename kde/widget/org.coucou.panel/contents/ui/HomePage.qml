@@ -43,21 +43,23 @@ Item {
     // Spaces the reader folded away: { "space:<id>": true }.
     // What the reader folded or opened by hand: { "space:<id>": true | false }.
     property var folded: ({})
-    // "sections" | "bar", and how spaces start: "open" | "folded" | "active".
-    property string spaceView: "sections"
+    // How spaces start ("open" | "folded" | "active") and how a session shows
+    // ("battles" | "compact" | "lines").
     property string spaceFold: "open"
-    // In the bar view: the one space shown ("" = all of them).
-    property string onlySpace: ""
+    property string listStyle: "battles"
     readonly property var spaceList: Home.spaces(home.current)
-    readonly property string only: {
-        if (home.spaceView !== "bar" || home.onlySpace === "")
-            return "";
-        for (let i = 0; i < home.spaceList.length; i++)
-            if (home.spaceList[i].key === home.onlySpace)
-                return home.onlySpace;
-        return "";
+    readonly property var battles: Home.outline(home.current, home.folded, home.spaceFold, "")
+    readonly property var styles: [
+        { value: "battles", icon: "view-list-icons", label: i18n("Battles") },
+        { value: "compact", icon: "view-list-details", label: i18n("Compact battles") },
+        { value: "lines", icon: "view-list-text", label: i18n("Plain lines") }
+    ]
+    readonly property int styleIndex: {
+        for (let i = 0; i < home.styles.length; i++)
+            if (home.styles[i].value === home.listStyle)
+                return i;
+        return 0;
     }
-    readonly property var battles: Home.outline(home.current, home.folded, home.spaceFold, home.only)
 
     signal optionChosen(string name, string value)
 
@@ -266,76 +268,41 @@ Item {
             }
         }
 
-        // ── How the spaces show, and the spaces themselves when they are a bar ──
+        // ── The list's own controls: how sessions show, and a fold for every space ──
         RowLayout {
             Layout.fillWidth: true
             visible: home.machines.length > 0
-            spacing: Kirigami.Units.smallSpacing
+            spacing: 2
 
-            Flow {
+            Text {
                 Layout.fillWidth: true
-                spacing: Kirigami.Units.smallSpacing
-                visible: home.spaceView === "bar"
-
-                Repeater {
-                    model: home.spaceView === "bar" ? [{ key: "", label: i18n("All"), all: true }].concat(home.spaceList) : []
-
-                    Rectangle {
-                        id: chip
-                        required property var modelData
-                        readonly property bool on: home.only === String(chip.modelData.key)
-                        readonly property string mood: chip.modelData.all === true ? "quiet" : Home.mood(chip.modelData)
-                        width: chipRow.implicitWidth + Kirigami.Units.largeSpacing * 1.4
-                        height: Math.round(Kirigami.Units.gridUnit * 1.45)
-                        radius: height / 2
-                        color: chip.on ? Qt.alpha("#f5c542", 0.22)
-                             : chipHover.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.14) : Qt.alpha(Kirigami.Theme.textColor, 0.07)
-                        border.width: chip.on ? 1.5 : 1
-                        border.color: chip.on ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.16)
-                        Behavior on color { ColorAnimation { duration: 120 } }
-
-                        Row {
-                            id: chipRow
-                            anchors.centerIn: parent
-                            spacing: 5
-                            Rectangle {
-                                visible: chip.modelData.all !== true
-                                width: 7; height: 7; radius: 3.5
-                                color: home.moodColor(chip.mood)
-                                anchors.verticalCenter: parent.verticalCenter
-                                SequentialAnimation on opacity {
-                                    running: (chip.mood === "working" || chip.mood === "waiting") && home.playing && home.animationLevel !== "off"
-                                    loops: Animation.Infinite
-                                    NumberAnimation { to: 0.3; duration: 650 }
-                                    NumberAnimation { to: 1; duration: 650 }
-                                }
-                            }
-                            Text {
-                                text: String(chip.modelData.label || "")
-                                color: Kirigami.Theme.textColor
-                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.68)
-                                font.weight: chip.on || chip.modelData.focused === true ? Font.Bold : Font.Normal
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-                            Text {
-                                visible: chip.modelData.all !== true
-                                text: String(chip.modelData.total || 0)
-                                color: Kirigami.Theme.textColor
-                                opacity: 0.5
-                                font.family: "monospace"
-                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.6)
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-                        }
-                        HoverHandler { id: chipHover; cursorShape: Qt.PointingHandCursor }
-                        TapHandler { onTapped: home.onlySpace = String(chip.modelData.key) }
-                    }
+                text: home.current ? Home.machineNote(home.current) + "  ·  " + i18np("%1 space", "%1 spaces", home.spaceList.length) : ""
+                color: Kirigami.Theme.textColor
+                opacity: 0.55
+                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.64)
+                elide: Text.ElideRight
+            }
+            // One segment per way of showing a session.
+            Repeater {
+                model: home.styles
+                PlasmaComponents.ToolButton {
+                    required property var modelData
+                    required property int index
+                    icon.name: modelData.icon
+                    text: modelData.label
+                    display: PlasmaComponents.AbstractButton.IconOnly
+                    checkable: true
+                    checked: home.styleIndex === index
+                    implicitHeight: Math.round(Kirigami.Units.gridUnit * 1.5)
+                    implicitWidth: implicitHeight
+                    onClicked: home.optionChosen("listStyle", String(modelData.value))
+                    PlasmaComponents.ToolTip.text: text
+                    PlasmaComponents.ToolTip.visible: hovered
+                    PlasmaComponents.ToolTip.delay: 500
                 }
             }
-            Item { Layout.fillWidth: true; visible: home.spaceView !== "bar" }
-
+            Item { implicitWidth: Kirigami.Units.smallSpacing }
             PlasmaComponents.ToolButton {
-                visible: home.only === ""
                 icon.name: home.allFolded ? "expand-all" : "collapse-all"
                 text: home.allFolded ? i18n("Open every space") : i18n("Fold every space")
                 display: PlasmaComponents.AbstractButton.IconOnly
@@ -344,18 +311,7 @@ Item {
                 onClicked: home.foldAll(!home.allFolded)
                 PlasmaComponents.ToolTip.text: text
                 PlasmaComponents.ToolTip.visible: hovered
-                PlasmaComponents.ToolTip.delay: 600
-            }
-            PlasmaComponents.ToolButton {
-                icon.name: home.spaceView === "bar" ? "view-list-details" : "view-list-icons"
-                text: home.spaceView === "bar" ? i18n("Show spaces as sections") : i18n("Show spaces as a bar")
-                display: PlasmaComponents.AbstractButton.IconOnly
-                implicitHeight: Math.round(Kirigami.Units.gridUnit * 1.5)
-                implicitWidth: implicitHeight
-                onClicked: home.optionChosen("spaceView", home.spaceView === "bar" ? "sections" : "bar")
-                PlasmaComponents.ToolTip.text: text
-                PlasmaComponents.ToolTip.visible: hovered
-                PlasmaComponents.ToolTip.delay: 600
+                PlasmaComponents.ToolTip.delay: 500
             }
         }
 
@@ -371,7 +327,7 @@ Item {
             ListView {
                 id: list
                 clip: true
-                spacing: Kirigami.Units.smallSpacing
+                spacing: home.listStyle === "lines" ? 2 : Kirigami.Units.smallSpacing
                 topMargin: Kirigami.Units.smallSpacing
                 cacheBuffer: Kirigami.Units.gridUnit * 12
                 model: ListModel { id: ids }
@@ -569,24 +525,44 @@ Item {
 
                     DelegateChoice {
                         roleValue: "session"
-                        BattleStrip {
+                        Loader {
                             id: one
                             required property string sid
                             required property int index
                             readonly property var entry: home.byId[one.sid] || null
                             width: list.width
-                            session: one.entry ? one.entry.session : null
-                            // The space and tab are the headers above; no need to repeat them.
-                            workspaceLabel: ""
-                            units: home.units
-                            unitDir: one.entry ? home.unitDirOf(one.entry.session) : ""
-                            level: home.animationLevel
-                            playing: home.playing
-                            dimmed: home.current !== null && home.current.machine.reachable === false
-                            order: index
-                            instant: !arriving.running
-                            backdrop: home.stripOpacity
-                            onOpened: home.openSession(one.sid)
+                            sourceComponent: home.listStyle === "lines" ? plainLine : battle
+
+                            Component {
+                                id: battle
+                                BattleStrip {
+                                    width: one.width
+                                    compact: home.listStyle === "compact"
+                                    session: one.entry ? one.entry.session : null
+                                    // The space and tab are the headers above; no need to repeat them.
+                                    workspaceLabel: ""
+                                    units: home.units
+                                    unitDir: one.entry ? home.unitDirOf(one.entry.session) : ""
+                                    level: home.animationLevel
+                                    playing: home.playing
+                                    dimmed: home.current !== null && home.current.machine.reachable === false
+                                    order: one.index
+                                    instant: !arriving.running
+                                    backdrop: home.stripOpacity
+                                    onOpened: home.openSession(one.sid)
+                                }
+                            }
+                            Component {
+                                id: plainLine
+                                SessionLine {
+                                    width: one.width
+                                    session: one.entry ? one.entry.session : null
+                                    level: home.animationLevel
+                                    playing: home.playing
+                                    dimmed: home.current !== null && home.current.machine.reachable === false
+                                    onOpened: home.openSession(one.sid)
+                                }
+                            }
                         }
                     }
                 }

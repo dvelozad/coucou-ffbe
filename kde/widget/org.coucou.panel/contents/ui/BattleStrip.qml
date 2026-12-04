@@ -43,6 +43,8 @@ Item {
     property real foeHp: -1
     // How opaque the window and its art are (0 to 1); the fighters and words stay solid.
     property real backdrop: 1
+    // A slim strip: the fight and two lines of words, no last step.
+    property bool compact: false
 
     signal opened()
 
@@ -65,7 +67,7 @@ Item {
         return i18n("Resting");
     }
 
-    implicitHeight: Kirigami.Units.gridUnit * 5.4
+    implicitHeight: Kirigami.Units.gridUnit * (strip.compact ? 3.1 : 5.4)
     opacity: 0
     Component.onCompleted: {
         if (units) units.loadPool();
@@ -317,7 +319,7 @@ Item {
         }
         Text {
             Layout.fillWidth: true
-            visible: text !== ""
+            visible: text !== "" && !strip.compact
             text: strip.session ? Logic.lastStep(strip.session) : ""
             textFormat: Text.PlainText
             color: "#7584a6"

@@ -24,7 +24,7 @@ KCM.SimpleKCM {
     property alias cfg_textSize: sizeBox.value
     property alias cfg_lineSpacing: lineBox.value
     property alias cfg_toolLines: toolBox.value
-    property string cfg_spaceView: "sections"
+    property string cfg_listStyle: "battles"
     property string cfg_spaceFold: "open"
     property alias cfg_popupOpacity: popupSlider.value
     property alias cfg_groundOpacity: groundSlider.value
@@ -99,24 +99,25 @@ KCM.SimpleKCM {
 
             Kirigami.Separator {
                 Kirigami.FormData.isSection: true
-                Kirigami.FormData.label: i18n("Spaces on Home")
+                Kirigami.FormData.label: i18n("Home")
             }
             Controls.ComboBox {
                 id: viewBox
-                Kirigami.FormData.label: i18n("Show spaces as:")
+                Kirigami.FormData.label: i18n("Show a session as:")
                 readonly property var choices: [
-                    { value: "sections", label: i18n("Sections, one under the other") },
-                    { value: "bar", label: i18n("A bar to pick one from") }
+                    { value: "battles", label: i18n("A battle strip") },
+                    { value: "compact", label: i18n("A compact battle strip") },
+                    { value: "lines", label: i18n("A plain line, no art") }
                 ]
                 model: choices
                 textRole: "label"
                 valueRole: "value"
-                Component.onCompleted: currentIndex = page.indexOf(choices, page.cfg_spaceView, "value")
-                onActivated: page.cfg_spaceView = String(currentValue)
+                Component.onCompleted: currentIndex = page.indexOf(choices, page.cfg_listStyle, "value")
+                onActivated: page.cfg_listStyle = String(currentValue)
             }
             Controls.ComboBox {
                 id: foldBox
-                Kirigami.FormData.label: i18n("Sections start:")
+                Kirigami.FormData.label: i18n("Spaces start:")
                 readonly property var choices: [
                     { value: "open", label: i18n("Open") },
                     { value: "folded", label: i18n("Folded") },
