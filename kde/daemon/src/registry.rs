@@ -263,7 +263,7 @@ impl Registry {
             "contract": crate::CONTRACT,
             "revision": inner.revision,
             "machines": inner.machines.values().collect::<Vec<_>>(),
-            "projects": [],
+            "projects": crate::storage::current().map(|s| serde_json::to_value(s.projects()).unwrap_or(Value::Null)).unwrap_or_else(|| json!([])),
             "sessions": inner.sessions.values().collect::<Vec<_>>(),
             "pending": inner.pending,
         })

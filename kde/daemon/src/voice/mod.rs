@@ -681,9 +681,9 @@ impl Voice {
     }
 
     /// Export the transcript as Markdown to a temp file, then hand it to
-    /// `Storage1.FileTo`. The storage package is not in this tree yet, so the
-    /// export is removed and the caller gets `org.coucou.Error.Unavailable`
-    /// rather than a job id that nothing will ever move forward.
+    /// `Storage1.FileTo` (into the project's `Meetings` folder). Without a
+    /// running storage module the export is removed and the caller gets
+    /// `org.coucou.Error.Unavailable`.
     pub async fn meeting_to_project(&self, meeting: &str, project: &str) -> Result<String> {
         self.note_ask();
         let meeting = meeting.trim();
@@ -695,11 +695,29 @@ impl Voice {
             return Err(Failure::Invalid("no project".into()));
         }
         let path = self.export_meeting(meeting).await?;
-        let error = Failure::Unavailable(
-            "the storage module (Storage1.FileTo) is not in this build".into(),
-        );
-        let _ = tokio::fs::remove_file(&path).await;
-        Err(error)
+        let Some(storage) = crate::storage::current() else {
+            // No storage in this process (tests): nothing would move the file.
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(Failure::Unavailable(
+                "the storage module (Storage1.FileTo) is not running".into(),
+            ));
+        };
+        let source = path.to_string_lossy().into_owned();
+        match storage.file_to(&[source], project, "Meetings", "{}").await {
+            Ok(job) => {
+                // The copy runs in the background and reads the export; the
+                // private (0600) temp file goes once it is surely done.
+                tokio::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+                    let _ = tokio::fs::remove_file(&path).await;
+                });
+                Ok(job)
+            }
+            Err(err) => {
+                let _ = tokio::fs::remove_file(&path).await;
+                Err(Failure::Unavailable(format!("storage refused the transcript: {err:?}")))
+            }
+        }
     }
 
     async fn export_meeting(&self, meeting: &str) -> Result<PathBuf> {
