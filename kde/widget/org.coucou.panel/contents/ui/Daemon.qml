@@ -550,6 +550,30 @@ Item {
         });
     }
 
+    // Formulas LaTeX drew (contract 1.3): "d|#colour|tex" -> { path, width,
+    // height } or false. mathRev moves when one arrives, so texts are redrawn.
+    property var mathStore: ({})
+    property int mathRev: 0
+    property bool mathBump: false
+
+    function mathFor(tex, display, color, scale) {
+        const key = (display ? "d|" : "i|") + String(color) + "|" + scale + "|" + String(tex);
+        const have = daemon.mathStore[key];
+        if (have !== undefined)
+            return have === false || have === "pending" ? null : have;
+        daemon.mathStore[key] = "pending";
+        daemon.call("org.coucou.Daemon1", "RenderMath", [String(tex), display === true, String(color), Math.round(scale)], function (text) {
+            let got = null;
+            try { got = JSON.parse(String(text)); } catch (e) { got = null; }
+            daemon.mathStore[key] = got && got.ok === true ? got : false;
+            if (!daemon.mathBump) {
+                daemon.mathBump = true;
+                Qt.callLater(function () { daemon.mathBump = false; daemon.mathRev += 1; });
+            }
+        }, function () { daemon.mathStore[key] = false; });
+        return null;
+    }
+
     function loadTranscript(sessionId) {
         if (sessionId === "")
             return;

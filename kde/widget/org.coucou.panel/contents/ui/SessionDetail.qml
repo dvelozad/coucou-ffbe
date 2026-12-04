@@ -94,7 +94,7 @@ Item {
 
     // Read again while this page is up: often while it works, seldom at rest.
     Timer {
-        interval: detail.session !== null && (detail.session.state === "working" || detail.blocked) ? 2500 : 8000
+        interval: detail.session !== null && (detail.session.state === "working" || detail.blocked) ? 1500 : 8000
         repeat: true
         running: detail.visible && detail.sessionId !== "" && detail.daemon !== null
                  && detail.daemon.registered
@@ -265,10 +265,19 @@ Item {
                 required property var modelData
                 required property int index
                 readonly property string kind: String(line.modelData.kind || "")
-                readonly property real gap: Talk.opens(detail.items, line.index) ? Kirigami.Units.largeSpacing
-                                                                                 : Kirigami.Units.smallSpacing
+                readonly property real gap: Math.round(talk.body * (Talk.opens(detail.items, line.index) ? 1.15 : 0.45))
                 width: talk.width - Kirigami.Units.largeSpacing
                 height: content.implicitHeight + line.gap
+                // The agent's words as rich text; drawn again when a formula arrives.
+                readonly property string rich: {
+                    if (line.kind !== "assistant")
+                        return "";
+                    detail.daemon.mathRev;
+                    const look = Object.assign({}, talk.look, { maxWidth: line.width - talk.gutter - Kirigami.Units.largeSpacing });
+                    return Md.render(String(line.modelData.text || ""), look,
+                                     // Formulas a little larger than the words: Computer Modern is small beside a sans.
+                                     (tex, display) => detail.daemon.mathFor(tex, display, talk.look.text, talk.look.size * 12));
+                }
 
                 // What the user asked: a band, with the prompt's mark.
                 Rectangle {
@@ -308,14 +317,13 @@ Item {
                     x: line.kind === "note" ? 0 : talk.gutter
                     y: line.gap
                     width: parent.width - x - Kirigami.Units.smallSpacing
-                    spacing: 1
+                    spacing: 2
 
                     // Said: the user's words plain, the agent's as Markdown.
                     TextEdit {
                         Layout.fillWidth: true
                         visible: line.kind === "user" || line.kind === "assistant"
-                        text: !visible ? "" : line.kind === "assistant" ? Md.render(String(line.modelData.text || ""), talk.look)
-                                                                        : String(line.modelData.text || "")
+                        text: !visible ? "" : line.kind === "assistant" ? line.rich : String(line.modelData.text || "")
                         textFormat: line.kind === "assistant" ? TextEdit.RichText : TextEdit.PlainText
                         readOnly: true
                         selectByMouse: true
@@ -397,6 +405,59 @@ Item {
                 }
             }
 
+            // What it is doing right now, as its terminal says it: the turning
+            // mark, the verb, how long and how many tokens.
+            footer: Item {
+                id: busy
+                readonly property bool working: (detail.activity !== null && detail.activity.kind === "working")
+                                                || (detail.session !== null && detail.session.state === "working")
+                readonly property string words: detail.activity !== null && String(detail.activity.text || "") !== ""
+                                                ? String(detail.activity.text) : (busy.working ? i18n("Working…") : "")
+                readonly property var marks: ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"]
+                property int tick: 0
+                width: talk.width
+                height: busy.words !== "" ? busyRow.implicitHeight + Math.round(talk.body * 1.6) : Kirigami.Units.smallSpacing
+
+                Timer {
+                    interval: 130
+                    repeat: true
+                    running: busy.working && busy.visible && detail.playing && detail.animationLevel !== "off"
+                    onTriggered: busy.tick = (busy.tick + 1) % busy.marks.length
+                }
+                Row {
+                    id: busyRow
+                    visible: busy.words !== ""
+                    x: Math.round(talk.gutter * 0.2)
+                    y: Math.round(talk.body * 0.9)
+                    spacing: Math.round(talk.body * 0.45)
+                    Text {
+                        width: talk.body
+                        horizontalAlignment: Text.AlignHCenter
+                        text: busy.working ? busy.marks[busy.tick] : "✻"
+                        color: busy.working ? "#d97757" : talk.look.dim
+                        font.pixelSize: Math.round(talk.body * 1.05)
+                        font.bold: true
+                    }
+                    Text {
+                        width: busy.width - talk.body * 2.4
+                        text: busy.words
+                        textFormat: Text.PlainText
+                        color: busy.working ? "#d97757" : talk.look.dim
+                        font.family: talk.look.font
+                        font.pixelSize: talk.body
+                        font.weight: busy.working ? Font.DemiBold : Font.Normal
+                        elide: Text.ElideRight
+                        // A slow breath on the words while it works.
+                        SequentialAnimation on opacity {
+                            running: busy.working && detail.playing && detail.animationLevel !== "off"
+                            loops: Animation.Infinite
+                            NumberAnimation { to: 0.6; duration: 900; easing.type: Easing.InOutSine }
+                            NumberAnimation { to: 1; duration: 900; easing.type: Easing.InOutSine }
+                        }
+                    }
+                }
+            }
+
             // A way down when the reader is up in the past.
             FFWindow {
                 visible: !talk.follow && !talk.atYEnd
@@ -461,34 +522,6 @@ Item {
                       : detail.daemon !== null && detail.daemon.screenError !== ""
                         ? i18n("Screen unavailable: %1", detail.daemon.screenError) : i18n("Nothing on its screen yet")
                 opacity: 0.6
-            }
-        }
-
-        // ── What it is doing right now ──────────────────────────────────────
-        RowLayout {
-            Layout.fillWidth: true
-            visible: detail.activity !== null && String(detail.activity.text || "") !== ""
-            spacing: Kirigami.Units.smallSpacing
-            Text {
-                id: star
-                text: "✻"
-                color: detail.activity && detail.activity.kind === "working" ? "#f5c542" : Kirigami.Theme.textColor
-                opacity: detail.activity && detail.activity.kind === "working" ? 1 : 0.5
-                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.8)
-                RotationAnimation on rotation {
-                    running: star.visible && detail.activity !== null && detail.activity.kind === "working"
-                             && detail.playing && detail.animationLevel !== "off"
-                    from: 0; to: 360; duration: 2400; loops: Animation.Infinite
-                }
-            }
-            Text {
-                Layout.fillWidth: true
-                text: detail.activity ? String(detail.activity.text || "") : ""
-                textFormat: Text.PlainText
-                color: Kirigami.Theme.textColor
-                opacity: detail.activity && detail.activity.kind === "working" ? 0.9 : 0.55
-                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.68)
-                elide: Text.ElideRight
             }
         }
 

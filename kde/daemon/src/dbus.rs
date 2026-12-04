@@ -78,6 +78,15 @@ impl Daemon1 {
         status.to_string()
     }
 
+    /// A formula typeset by LaTeX, as a cached transparent image (contract 1.3):
+    /// {ok, path, width, height} in pixels, or {ok:false, error}. `color` is
+    /// the text colour, "#rrggbb"; `scale` is pixels per TeX point (of a 10 pt
+    /// document) in hundredths.
+    #[zbus(name = "RenderMath")]
+    async fn render_math(&self, tex: String, display: bool, color: String, scale: u32) -> String {
+        crate::math::render(&tex, display, &color, scale).await.to_string()
+    }
+
     /// The contract version this daemon serves; a UI refuses an unknown major.
     #[zbus(property, name = "ContractVersion")]
     async fn contract_version(&self) -> String {

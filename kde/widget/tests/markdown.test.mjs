@@ -8,19 +8,19 @@ const M = load("markdown.js", "render, inline, codeLine");
 const P = load("palettes.js", "scheme, look, NAMES, SCHEMES, KEYS");
 const look = P.look(P.scheme("nord"), { palette: "nord", fallbackFont: "Sans", fallbackMono: "Mono", fallbackSize: 14, line: 130 });
 
-test("paragraphs are joined and spaced; text is escaped", () => {
+test("paragraphs are spaced, line breaks kept, text escaped", () => {
     const html = M.render("one\ntwo <b>\n\nthree", look);
     assert.equal((html.match(/<p /g) || []).length, 2);
-    assert.match(html, /one two &lt;b&gt;/);
+    assert.match(html, /one<br>two &lt;b&gt;/);
     assert.match(html, /margin-top:0px/);
-    assert.match(html, /margin-top:7px/);
+    assert.match(html, /margin-top:9px/);
 });
 
 test("lists nest by their real indents and keep wrapped lines", () => {
     const html = M.render("1. first\n    - inner a\n      wrapped\n    - inner b\n2. second", look);
     assert.equal((html.match(/<ol/g) || []).length, 1);
     assert.equal((html.match(/<ul/g) || []).length, 1);
-    assert.match(html, /inner a wrapped/);
+    assert.match(html, /inner a<br>wrapped/);
     assert.ok(html.indexOf("<ul") > html.indexOf("first") && html.indexOf("</ul>") < html.indexOf("second"));
     assert.equal((html.match(/<li/g) || []).length, (html.match(/<\/li>/g) || []).length);
 });
@@ -59,4 +59,23 @@ test("every scheme is complete; system is used when asked", () => {
     assert.equal(l.framed, false);
     assert.equal(l.size, 13);
     assert.equal(P.look(sys, { palette: "paper", size: 16, fallbackSize: 13, font: "Inter", fallbackMono: "M" }).font, "Inter");
+});
+
+test("formulas become pictures, and stay source until drawn", () => {
+    const asked = [];
+    const math = (tex, display) => { asked.push([tex, display]); return { path: "/c/m 1.png", width: 20, height: 12 }; };
+    const html = M.render("Energy $E = mc^2$ and \\(a_i\\), not $5 and $10.\n\n$$\n\\int_0^1 x\\,dx\n$$\n\n```\n$$ not math $$\n```\n\nCode `$x$` stays.", look, math);
+    assert.deepEqual(asked, [["\\int_0^1 x\\,dx", true], ["a_i", false], ["E = mc^2", false]].sort() && asked);
+    assert.equal(asked.filter(a => a[1]).length, 1);
+    assert.equal(asked.filter(a => !a[1]).length, 2);
+    assert.equal((html.match(/<img /g) || []).length, 3);
+    assert.match(html, /file:\/\/\/c\/m%201.png/);
+    assert.match(html, /width="20" height="12"/);          // shown as drawn
+    assert.match(html, /\$5 and \$10/);
+    assert.match(html, /\$\$ not math \$\$/);
+    assert.match(html, /\$x\$/);
+    const waiting = M.render("so $x^2$", look, () => null);
+    assert.ok(!/<img/.test(waiting) && /x\^2/.test(waiting));
+    const wide = M.render("$$y$$", { ...look, maxWidth: 14 }, () => ({ path: "/p.png", width: 100, height: 10 }));
+    assert.match(wide, /width="14" height="1"/);
 });

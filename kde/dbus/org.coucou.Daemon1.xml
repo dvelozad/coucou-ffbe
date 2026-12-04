@@ -11,6 +11,19 @@
     <property name="ContractVersion" type="s" access="read"/>
     <!-- Settings: Get returns the whole Settings JSON; Set merges a JSON object of
          changed keys, refusing keys a UI may not set. Caller-checked. -->
+    <!-- Added in 1.3. A formula typeset by LaTeX itself, as a cached
+         transparent PNG: JSON {ok, path, width, height} (pixels; drawn at the
+         size asked for and shown as it is) or {ok:false, error}. `color` is
+         "#rrggbb"; `scale` is pixels per TeX point of a 10 pt document, in
+         hundredths (168 for 14 px text set a little larger than the words). LaTeX runs without shell escape, confined to a
+         scratch directory, with a time limit. -->
+    <method name="RenderMath">
+      <arg name="tex" type="s" direction="in"/>
+      <arg name="display" type="b" direction="in"/>
+      <arg name="color" type="s" direction="in"/>
+      <arg name="scale" type="u" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
     <method name="GetSettings">
       <arg name="json" type="s" direction="out"/>
     </method>

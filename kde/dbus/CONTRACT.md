@@ -1,4 +1,4 @@
-# The coucoud D-Bus contract, version 1.2
+# The coucoud D-Bus contract, version 1.3
 
 Every UI (Plasma widget, Coucou window, KRunner runner, `coucouctl`) talks to the
 daemon only through this contract. It is **frozen** for Phase 1: a change is
@@ -334,3 +334,15 @@ chains (sub-agents' inner turns), reminders, hook and command machinery. Read
 from the harness's transcript files, read-only; Claude Code's format for now
 (Claude Code and the wrappers sharing its files), local sessions only. A UI
 that gets `UnknownMethod` (a 1.1 daemon) or `"none"` shows the screen tail.
+
+## Added in 1.3: equations
+
+`Daemon1.RenderMath(tex, display, color, scale)` typesets a formula with LaTeX
+(`pdflatex`, amsmath) and returns `{ "ok": true, "path": "…/coucou/math/<key>.png",
+"width": 58, "height": 20 }` (pixels) or `{ "ok": false, "error": "…" }`.
+`scale` is pixels per TeX point of a 10 pt document, in hundredths: the picture
+is drawn at the size it will be shown, never stretched. Pictures are cached by
+formula, display mode, colour and scale. An inline formula is drawn with a
+strut, so its picture is one text line tall and sits on the line when centred
+on it. A UI shows the source when the answer is not ok (no LaTeX installed, or
+a formula LaTeX refuses).

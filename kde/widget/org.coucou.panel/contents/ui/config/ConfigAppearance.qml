@@ -141,7 +141,7 @@ KCM.SimpleKCM {
                     color: looks.look.text
                     font.family: looks.look.font
                     font.pixelSize: looks.look.size
-                    text: Md.render("The profile is **flat** in the atomistic region, within *1 %*.\n\n1. Main figure: `fig_density.png`\n   - the dip sits at the interface\n   - the reservoir is unchanged\n2. Next: a longer run\n\n```python\nfor run in runs:  # every finished run\n    rho = load(run, \"density\") * 1.05\n```", looks.look)
+                    text: Md.render("The profile is **flat** in the atomistic region, within *1 %*.\n\n1. Main figure: `fig_density.png`\n   - the dip sits at the interface\n   - the reservoir is unchanged\n2. Next: a longer run\n\n```python\nfor run in runs:  # every finished run\n    rho = load(run, \"density\") * 1.05\n```", looks.look, null)
                 }
             }
         }
