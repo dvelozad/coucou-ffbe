@@ -1,0 +1,50 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- Contract 1.1. Bus name org.coucou.Daemon, object /org/coucou/Daemon. -->
+<node>
+  <interface name="org.coucou.Chat1">
+    <!-- Every model the chat can use now: JSON array of ChatModel. -->
+    <method name="Models">
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- The conversation so far: a ChatHistory (JSON). "" is the main one. -->
+    <method name="History">
+      <arg name="conversation" type="s" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- Send one user turn. attachments: absolute file paths (from a drop).
+         model: a ChatModel id, or "" for the current one. Returns the turn id;
+         the answer streams as Delta, then Done or Failed. Caller-checked. -->
+    <method name="Send">
+      <arg name="conversation" type="s" direction="in"/>
+      <arg name="text" type="s" direction="in"/>
+      <arg name="attachments" type="as" direction="in"/>
+      <arg name="model" type="s" direction="in"/>
+      <arg name="turn" type="s" direction="out"/>
+    </method>
+    <method name="Stop">
+      <arg name="turn" type="s" direction="in"/>
+    </method>
+    <!-- Start a new conversation in place of this one. Caller-checked. -->
+    <method name="Reset">
+      <arg name="conversation" type="s" direction="in"/>
+    </method>
+    <!-- Remember the model choice. Caller-checked. -->
+    <method name="SetModel">
+      <arg name="model" type="s" direction="in"/>
+    </method>
+    <signal name="Delta">
+      <arg name="turn" type="s"/>
+      <arg name="text" type="s"/>
+    </signal>
+    <!-- json: {turn, model, text, usage?} -->
+    <signal name="Done">
+      <arg name="turn" type="s"/>
+      <arg name="json" type="s"/>
+    </signal>
+    <signal name="Failed">
+      <arg name="turn" type="s"/>
+      <arg name="error" type="s"/>
+    </signal>
+  </interface>
+</node>

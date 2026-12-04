@@ -1,0 +1,66 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- Contract 1.1. -->
+<node>
+  <interface name="org.coucou.Storage1">
+    <!-- A StorageStatus (JSON): each provider's state. -->
+    <method name="Status">
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- JSON array of Project (CONTRACT.md). -->
+    <method name="Projects">
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- Create or replace one Project (JSON). Caller-checked. -->
+    <method name="SetProject">
+      <arg name="json" type="s" direction="in"/>
+      <arg name="saved" type="s" direction="out"/>
+    </method>
+    <!-- The newest files in a project's cloud folders: JSON array of RecentFile.
+         project "" means every project. -->
+    <method name="Recent">
+      <arg name="project" type="s" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- Copy files into a project's cloud folder (subdir may be ""). options is a
+         TransferOptions (JSON). Returns a job id. Never moves, never deletes.
+         Caller-checked. -->
+    <method name="FileTo">
+      <arg name="paths" type="as" direction="in"/>
+      <arg name="project" type="s" direction="in"/>
+      <arg name="subdir" type="s" direction="in"/>
+      <arg name="options" type="s" direction="in"/>
+      <arg name="job" type="s" direction="out"/>
+    </method>
+    <!-- Copy files to a provider path, e.g. "gdrive:Shared/results". Caller-checked. -->
+    <method name="Upload">
+      <arg name="paths" type="as" direction="in"/>
+      <arg name="target" type="s" direction="in"/>
+      <arg name="options" type="s" direction="in"/>
+      <arg name="job" type="s" direction="out"/>
+    </method>
+    <!-- A share link for a file already in Dropbox or on an rclone remote.
+         Creating a link can make a file reachable by others. Caller-checked. -->
+    <method name="ShareLink">
+      <arg name="path" type="s" direction="in"/>
+      <arg name="url" type="s" direction="out"/>
+    </method>
+    <!-- Show the file in the file manager. -->
+    <method name="Reveal">
+      <arg name="path" type="s" direction="in"/>
+    </method>
+    <!-- json: {job, done, total, bytes, totalBytes, file} -->
+    <signal name="JobProgress">
+      <arg name="job" type="s"/>
+      <arg name="json" type="s"/>
+    </signal>
+    <!-- json: {job, ok, files:[{from, to}], error?} -->
+    <signal name="JobDone">
+      <arg name="job" type="s"/>
+      <arg name="json" type="s"/>
+    </signal>
+    <!-- Status or projects changed: read them again. -->
+    <signal name="Changed"/>
+  </interface>
+</node>

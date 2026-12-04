@@ -1,0 +1,53 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- Contract 1.1. Everything voice goes through Hex (the hex command line). -->
+<node>
+  <interface name="org.coucou.Voice1">
+    <!-- A VoiceStatus (JSON). -->
+    <method name="Status">
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- Start recording. target: "" (Hex pastes where the focus is, as its own
+         shortcut does), "session:<session id>" (the text goes into that session,
+         not submitted), or "chat" (the text becomes a chat turn). Caller-checked. -->
+    <method name="StartDictation">
+      <arg name="target" type="s" direction="in"/>
+    </method>
+    <!-- Stop and deliver to the target given at start. Returns a VoiceResult. -->
+    <method name="StopDictation">
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <method name="CancelDictation"/>
+    <!-- Hex's retained dictations: JSON array of {at, app, chars, words}, with
+         text only when withText is true (for the Voice page). -->
+    <method name="History">
+      <arg name="query" type="s" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="withText" type="b" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- Recorded meetings: JSON array of {id, title, startedAt, minutes}. -->
+    <method name="Meetings">
+      <arg name="query" type="s" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <method name="RecordMeeting"/>
+    <method name="StopMeeting"/>
+    <!-- Save a meeting's transcript as Markdown into a project's cloud folder
+         (through Storage1.FileTo). Returns the job id. Caller-checked. -->
+    <method name="MeetingToProject">
+      <arg name="meeting" type="s" direction="in"/>
+      <arg name="project" type="s" direction="in"/>
+      <arg name="job" type="s" direction="out"/>
+    </method>
+    <!-- Open Hex's own window at a pane ("" for its default). -->
+    <method name="OpenHex">
+      <arg name="pane" type="s" direction="in"/>
+    </method>
+    <!-- Hex's state changed: a VoiceStatus (JSON). Never carries text. -->
+    <signal name="StateChanged">
+      <arg name="json" type="s"/>
+    </signal>
+  </interface>
+</node>

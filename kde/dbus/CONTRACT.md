@@ -1,4 +1,4 @@
-# The coucoud D-Bus contract, version 1.0
+# The coucoud D-Bus contract, version 1.1
 
 Every UI (Plasma widget, Coucou window, KRunner runner, `coucouctl`) talks to the
 daemon only through this contract. It is **frozen** for Phase 1: a change is
@@ -6,10 +6,13 @@ either additive (new method, new optional JSON field: minor version) or a new
 interface name (`…2`: major version).
 
 - Bus: session bus. Name: `org.coucou.Daemon`. Object: `/org/coucou/Daemon`.
-- Interfaces in this version: `org.coucou.Daemon1`, `org.coucou.Sessions1`,
-  `org.coucou.Approvals1`, `org.coucou.Harnesses1` (XML files beside this one).
-- Later phases add `Chat1`, `Storage1`, `Voice1`, `Services1`, `Lab1` under the
-  same object, each frozen before its phase's UI work starts.
+- Interfaces: `org.coucou.Daemon1`, `org.coucou.Sessions1`,
+  `org.coucou.Approvals1`, `org.coucou.Harnesses1` (1.0); `org.coucou.Chat1`,
+  `org.coucou.Storage1`, `org.coucou.Voice1` (added in 1.1, frozen 2026-12-04).
+  XML files beside this one. `Services1` and `Lab1` come later.
+- `ContractVersion` reports `1.1` once a daemon serves all seven. A UI checks
+  the major number only, and treats a missing 1.1 interface as "not available
+  yet" (`org.freedesktop.DBus.Error.UnknownInterface`).
 - Large or nested values travel as **JSON strings** (spike 3: simpler and faster
   in QML than typed D-Bus values). Every JSON object may gain fields; readers
   ignore fields they do not know.
@@ -183,3 +186,112 @@ Sent with every `Decide` and `Answer`; logged, never acted on.
    new Snapshot and registers its presenter again.
 6. **Privacy.** Terminal text (`ReadScreen`) and environment values are never
    logged or persisted by the daemon.
+
+## Added in 1.1: chat, storage, voice
+
+### ChatModel
+
+```json
+{ "id": "claude-code:default", "provider": "claude-code", "label": "Claude Code (your plan)",
+  "kind": "harness",            // api | subscription | local | harness
+  "available": true,
+  "why": "",                     // when not available: "no API key", "not installed"…
+  "current": true }
+```
+
+Sources: upstream's chat stack (`chat.rs`, `claude.rs`, `claude_code.rs`,
+`cli_relay.rs`, `openai_compat.rs`, `local_chat.rs`) plus the harness registry:
+a harness with a non-interactive mode (`claude -p`, `fcc-claude -p`, `codex exec`,
+`agy`) is a `harness` model.
+
+### ChatHistory
+
+```json
+{ "conversation": "", "model": "claude-code:default",
+  "turns": [ { "id": "t-3", "role": "user", "text": "…", "attachments": ["/…/plot.png"] },
+             { "id": "t-4", "role": "assistant", "text": "…", "model": "…", "done": true } ] }
+```
+
+Chat text is the user's: the daemon keeps it in memory and in
+`~/.local/share/coucou/kde-chat/`, never in its log.
+
+### StorageStatus
+
+```json
+{ "providers": [
+    { "id": "dropbox", "kind": "dropbox", "label": "Dropbox",
+      "state": "uptodate",        // uptodate | syncing | paused | stopped | missing | error
+      "detail": "Up to date", "root": "~/Dropbox" },
+    { "id": "gdrive", "kind": "rclone", "label": "Google Drive", "remote": "gdrive:",
+      "state": "unmounted",        // mounted | unmounted | error, plus the states above
+      "mountPath": "/run/media/…/GoogleDrive", "free": 1234567, "total": 9876543 } ] }
+```
+
+Providers are discovered: the Dropbox client (`dropbox status`), each `rclone`
+remote (`rclone listremotes`, with its mount from the user's systemd units or
+`/proc/mounts`), and `dbxcli` when installed.
+
+### Project (1.1 adds `cloud` details; same object as in Sessions1)
+
+```json
+{ "id": "hadress", "label": "H-AdResS",
+  "folders": ["/home/…/runs/hadress"],
+  "workspaceLabels": ["HADRESS"],
+  "cloud": [ { "provider": "dropbox", "path": "Research/01_HAdResS" },
+             { "provider": "gdrive", "path": "Shared/HAdResS" } ] }
+```
+
+Stored in `~/.config/coucou/projects.json` (the existing project register's
+place). A project's first `cloud` entry is its default destination.
+
+### RecentFile
+
+```json
+{ "path": "/home/…/Dropbox/Research/01_HAdResS/fig_rdf.png", "provider": "dropbox",
+  "project": "hadress", "modified": "…", "size": 48213, "synced": true }
+```
+
+### TransferOptions
+
+```json
+{ "confirmLarge": false,       // needed for any file over 500 MB
+  "confirmRaw": false,         // needed for trajectory and raw-output formats
+  "overwrite": false }         // otherwise an existing name gets " (2)"
+```
+
+Rules every transfer follows: copy only, never move or delete; refuse a name
+that differs from an existing one only by case (Dropbox would make conflict
+copies); refuse without `confirmLarge` above 500 MB and without `confirmRaw` for
+raw simulation output (`.xtc .trr .dcd .lammpstrj .nc .h5 .dump` and files
+named `log.lammps`-style larger than 50 MB); report every file in `JobDone`.
+
+### VoiceStatus
+
+```json
+{ "hex": "running",              // running | stopped | missing
+  "state": "idle",               // idle | recording | transcribing
+  "target": "",                  // where the current dictation goes
+  "model": "Parakeet Unified English",
+  "shortcut": "Ctrl+Alt+Space",
+  "meeting": { "state": "idle", "title": null, "elapsedSeconds": null } }
+```
+
+### VoiceResult
+
+```json
+{ "ok": true, "target": "session:local/claude/…", "chars": 82,
+  "delivered": "session",        // session | chat | pasted | none
+  "error": null }                // "no-speech", "hex-not-running", …
+```
+
+The transcript text itself is returned only to the caller of
+`StopDictation` when the target is `""` or `chat`; it is never put in a signal
+or the log.
+
+### Behaviour added in 1.1
+
+7. **Nothing leaves the machine without a click.** `Send`, `FileTo`, `Upload`,
+   `ShareLink` are caller-checked and only ever called from a user action.
+8. **Copies, not moves.** Storage never deletes or moves a user file.
+9. **Dictation into a session is not submitted.** The text is typed into the
+   pane; the user presses Enter.
