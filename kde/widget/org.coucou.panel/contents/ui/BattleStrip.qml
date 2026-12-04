@@ -77,7 +77,7 @@ Item {
     transform: Translate { x: strip.slide }
     SequentialAnimation {
         id: enter
-        PauseAnimation { duration: Math.min(strip.order, 12) * 35 }
+        PauseAnimation { duration: Math.max(0, Math.min(strip.order, 12)) * 35 }
         ParallelAnimation {
             NumberAnimation { target: strip; property: "opacity"; to: strip.dimmed ? 0.55 : 1; duration: 220 }
             NumberAnimation { target: strip; property: "slide"; to: 0; duration: 320; easing.type: Easing.OutCubic }
