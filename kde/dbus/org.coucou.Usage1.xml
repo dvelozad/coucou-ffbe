@@ -1,0 +1,17 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- Contract 1.6: plan usage (CONTRACT.md, "Added in 1.6: plan usage"). -->
+<node>
+  <interface name="org.coucou.Usage1">
+    <!-- The plans the user has and how much of each window is spent, as a
+         UsageSnapshot (JSON). A plan with no local source is absent, never 0 %. -->
+    <method name="Snapshot">
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- The whole UsageSnapshot (JSON), when a number in it changed. At most
+         once a minute; a UI may also simply re-read Snapshot. -->
+    <signal name="Changed">
+      <arg name="json" type="s"/>
+    </signal>
+  </interface>
+</node>

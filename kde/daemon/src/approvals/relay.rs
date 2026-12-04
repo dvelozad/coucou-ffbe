@@ -125,6 +125,12 @@ async fn handle(app: Arc<Approvals>, stream: UnixStream) {
     let Some(payload) = peer.read_payload().await else { return };
     let event = payload.get("hook_event_name").and_then(Value::as_str).unwrap_or_default();
 
+    // Claude Code's plan limits: account-wide numbers, not a session's, and no
+    // reply is ever read for them (usage/mod.rs).
+    if event == "StatusLine" {
+        crate::usage::note_statusline(&payload).await;
+    }
+
     // Antigravity has no permission request: its relay waits for this line. Phase
     // 1 shows no Antigravity card, so answer `ask` at once — its own prompt
     // decides, and the tool call is not delayed by our 3 s first-line budget.

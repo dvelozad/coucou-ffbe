@@ -35,6 +35,16 @@
       <arg name="evidence" type="s" direction="in"/>
       <arg name="accepted" type="b" direction="out"/>
     </method>
+    <!-- Added in 1.6. Allows this request and records an allow rule for the same
+         harness, tool, command prefix (first two words) and project folder. The
+         reply is JSON {allowed, rule, why}; allowed is true even when no rule was
+         made. Caller-checked. -->
+    <method name="DecideAlways">
+      <arg name="token" type="s" direction="in"/>
+      <arg name="request" type="s" direction="in"/>
+      <arg name="evidence" type="s" direction="in"/>
+      <arg name="reply" type="s" direction="out"/>
+    </method>
     <!-- A click on a question's options: answers is a JSON object
          {question text: chosen label}. Caller-checked. -->
     <method name="Answer">
@@ -44,6 +54,24 @@
       <arg name="evidence" type="s" direction="in"/>
       <arg name="accepted" type="b" direction="out"/>
     </method>
+    <!-- Added in 1.6. Answers a question with the text the user typed ("Other…"),
+         for a request that has one question. Caller-checked. -->
+    <method name="AnswerText">
+      <arg name="token" type="s" direction="in"/>
+      <arg name="request" type="s" direction="in"/>
+      <arg name="text" type="s" direction="in"/>
+      <arg name="evidence" type="s" direction="in"/>
+      <arg name="accepted" type="b" direction="out"/>
+    </method>
+    <!-- Added in 1.6. The recorded allow rules, a JSON array of Rule. -->
+    <method name="Rules">
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- Added in 1.6. Removes one allow rule by id. Caller-checked. -->
+    <method name="RemoveRule">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="removed" type="b" direction="out"/>
+    </method>
     <!-- "Reply in terminal": hand the request back to the agent's own prompt. -->
     <method name="HandBack">
       <arg name="token" type="s" direction="in"/>
@@ -52,8 +80,8 @@
     <signal name="Requested">
       <arg name="json" type="s"/>
     </signal>
-    <!-- outcome: allow | deny | answered | terminal | expired | gone.
-         by: the surface name, "terminal", or "" -->
+    <!-- outcome: allow | deny | answered | terminal | expired | gone, and rule
+         (allowed by a recorded rule; by is then the rule id). -->
     <signal name="Resolved">
       <arg name="request" type="s"/>
       <arg name="outcome" type="s"/>

@@ -94,6 +94,26 @@ fn permission(session: &str) -> Value {
     })
 }
 
+fn bash(session: &str, command: &str) -> Value {
+    json!({
+        "hook_event_name": "PermissionRequest",
+        "session_id": session,
+        "tool_name": "Bash",
+        "tool_input": { "command": command },
+        "cwd": "/work/project",
+    })
+}
+
+fn plan_request(session: &str) -> Value {
+    json!({
+        "hook_event_name": "PermissionRequest",
+        "session_id": session,
+        "tool_name": "ExitPlanMode",
+        "tool_input": { "plan": "# Plan\n\n1. do it" },
+        "cwd": "/work/project",
+    })
+}
+
 fn question(session: &str) -> Value {
     json!({
         "hook_event_name": "PermissionRequest",
@@ -148,6 +168,25 @@ async fn wait_request(app: &Approvals) -> Value {
     .await;
     assert!(ok, "the daemon never emitted Requested");
     found.expect("a request")
+}
+
+/// The id of a Requested the test has not seen yet (signals accumulate).
+async fn wait_request_id(app: &Approvals, exclude: &[String]) -> String {
+    let mut found: Option<String> = None;
+    let ok = until(|| {
+        found = app
+            .signals()
+            .into_iter()
+            .filter_map(|s| match s.event {
+                Event::Requested(v) => v["id"].as_str().map(str::to_string),
+                _ => None,
+            })
+            .find(|id| !exclude.contains(id));
+        found.is_some()
+    })
+    .await;
+    assert!(ok, "the daemon never emitted another Requested");
+    found.expect("an id")
 }
 
 async fn wait_resolved(app: &Approvals, id: &str) -> (String, String) {
@@ -333,6 +372,155 @@ async fn hand_back_asks_in_the_agents_own_terminal() {
     assert!(h.app.hand_back(&token, &id).await);
     assert_eq!(closed_within(&mut client, Duration::from_secs(2)).await.as_deref(), Some(""));
     assert_eq!(wait_resolved(&h.app, &id).await, ("terminal".to_string(), "widget".to_string()));
+}
+
+// ── Always allow (CONTRACT.md 1.6) ───────────────────────────────────────────
+
+#[tokio::test]
+async fn decide_always_records_a_rule_and_the_next_request_needs_no_presenter() {
+    let h = harness().await;
+    let token = h.app.register("widget").await;
+    let mut first = connect(&h).await;
+    send(&mut first, &permission("s-always")).await;
+    let request = wait_request(&h.app).await;
+    let id = request["id"].as_str().unwrap_or_default().to_string();
+    assert!(h.app.shown(&token, &id).await);
+    tokio::time::sleep(timings().click).await;
+
+    let outcome = h.app.decide_always(&token, &id).await;
+    assert!(outcome.allowed, "the click allows this request: {}", outcome.why);
+    assert_eq!(outcome.why, "rule made");
+    let rule = outcome.rule.clone().expect("a rule");
+    assert_eq!(rule.tool, "Bash");
+    assert_eq!(rule.r#match, "cargo test", "the first two words");
+    assert_eq!(rule.harness, "claude");
+    assert_eq!(rule.cwd, "/work/project");
+    assert!(rule.id.starts_with("rule-"));
+    assert_eq!(closed_within(&mut first, Duration::from_secs(2)).await.as_deref(), Some("allow\n"));
+    assert_eq!(wait_resolved(&h.app, &id).await, ("allow".to_string(), "widget".to_string()));
+
+    // The list is the contract's JSON array, with the rule's own fields.
+    let listed: Value = serde_json::from_str(&h.app.rules_json()).expect("a JSON list");
+    assert_eq!(listed.as_array().map(Vec::len), Some(1));
+    assert_eq!(listed[0]["id"], rule.id);
+    assert_eq!(listed[0]["match"], "cargo test");
+    assert!(listed[0]["createdAt"].is_string());
+
+    // No presenter is alive now, and the same command comes again: the rule
+    // answers, at once, without a card.
+    h.app.unregister(&token).await;
+    let mut second = connect(&h).await;
+    let started = Instant::now();
+    send(&mut second, &permission("s-always")).await;
+    assert_eq!(closed_within(&mut second, Duration::from_secs(2)).await.as_deref(), Some("allow\n"));
+    assert!(
+        started.elapsed() < timings().ack,
+        "a rule must not wait for a card: {:?}",
+        started.elapsed()
+    );
+    let second_id = wait_request_id(&h.app, std::slice::from_ref(&id)).await;
+    assert_eq!(wait_resolved(&h.app, &second_id).await, ("rule".to_string(), rule.id.clone()));
+    assert_eq!(
+        h.registry.get("local/claude/s-always").map(|s| (s.state, s.blocked_on)),
+        Some((State::Working, None))
+    );
+    assert_eq!(h.registry.snapshot()["pending"], json!([]));
+
+    // Removing the rule is visible, and removing it twice is not a success.
+    assert!(h.app.remove_rule(&rule.id));
+    assert_eq!(h.app.rules_json(), "[]");
+    assert!(!h.app.remove_rule(&rule.id));
+
+    // With the rule gone the same request goes back to the terminal.
+    let mut third = connect(&h).await;
+    send(&mut third, &permission("s-always")).await;
+    assert_eq!(closed_within(&mut third, Duration::from_secs(2)).await.as_deref(), Some(""));
+    let third_id = wait_request_id(&h.app, &[id.clone(), second_id.clone()]).await;
+    assert_eq!(wait_resolved(&h.app, &third_id).await, ("terminal".to_string(), String::new()));
+}
+
+#[tokio::test]
+async fn decide_always_allows_but_makes_no_rule_for_a_refused_command() {
+    let h = harness().await;
+    let token = h.app.register("widget").await;
+    let mut client = connect(&h).await;
+    send(&mut client, &bash("s-rm", "rm -rf build/tmp")).await;
+    let id = wait_request(&h.app).await["id"].as_str().unwrap_or_default().to_string();
+    assert!(h.app.shown(&token, &id).await);
+    tokio::time::sleep(timings().click).await;
+
+    let outcome = h.app.decide_always(&token, &id).await;
+    assert!(outcome.allowed, "this one is allowed by the click");
+    assert!(outcome.rule.is_none(), "but it must not become a rule");
+    assert!(outcome.why.contains("removes files"), "{}", outcome.why);
+    assert_eq!(closed_within(&mut client, Duration::from_secs(2)).await.as_deref(), Some("allow\n"));
+
+    // The next identical request is not answered by any rule.
+    h.app.unregister(&token).await;
+    let mut second = connect(&h).await;
+    send(&mut second, &bash("s-rm", "rm -rf build/tmp")).await;
+    assert_eq!(closed_within(&mut second, Duration::from_secs(2)).await.as_deref(), Some(""));
+    let second_id = wait_request_id(&h.app, std::slice::from_ref(&id)).await;
+    assert_eq!(wait_resolved(&h.app, &second_id).await, ("terminal".to_string(), String::new()));
+    assert_eq!(h.app.rules_json(), "[]");
+}
+
+// ── Typed answers and plans (CONTRACT.md 1.6) ────────────────────────────────
+
+#[tokio::test]
+async fn a_typed_answer_reaches_the_relay_as_the_answers_map() {
+    let h = harness().await;
+    let token = h.app.register("widget").await;
+    let mut client = connect(&h).await;
+    send(&mut client, &question("s-typed")).await;
+    let request = wait_request(&h.app).await;
+    let id = request["id"].as_str().unwrap_or_default().to_string();
+    assert_eq!(request["kind"], "question");
+
+    assert!(h.app.answer_text(&token, &id, "anything").await.is_none(), "not shown yet");
+    assert!(h.app.shown(&token, &id).await);
+    tokio::time::sleep(timings().click).await;
+    // Control characters are removed (and separate words), the text verbatim.
+    assert!(h.app.answer_text(&token, &id, "  kde\nworktree  ").await.is_some());
+
+    let line = closed_within(&mut client, Duration::from_secs(2)).await.expect("the answer");
+    let parsed: Value = serde_json::from_str(line.trim_end()).expect("one JSON line");
+    assert_eq!(parsed["answers"]["Which branch?"], "kde worktree");
+    assert_eq!(wait_resolved(&h.app, &id).await, ("answered".to_string(), "widget".to_string()));
+}
+
+#[tokio::test]
+async fn a_plan_request_carries_the_plan_and_is_decided_like_a_permission() {
+    let h = harness().await;
+    let token = h.app.register("widget").await;
+    let mut client = connect(&h).await;
+    send(&mut client, &plan_request("s-plan")).await;
+    let request = wait_request(&h.app).await;
+    let id = request["id"].as_str().unwrap_or_default().to_string();
+    assert_eq!(request["kind"], "plan");
+    assert_eq!(request["tool"], "ExitPlanMode");
+    assert_eq!(request["plan"], "# Plan\n\n1. do it");
+    assert!(request.get("questions").map_or(true, Value::is_null));
+
+    assert!(h.app.shown(&token, &id).await);
+    tokio::time::sleep(timings().click).await;
+    assert!(h.app.decide(&token, &id, "allow").await.is_some());
+    assert_eq!(closed_within(&mut client, Duration::from_secs(2)).await.as_deref(), Some("allow\n"));
+    assert_eq!(wait_resolved(&h.app, &id).await, ("allow".to_string(), "widget".to_string()));
+
+    // A plan is approved one request at a time: "always" allows it and records
+    // nothing (there is no command to match).
+    let mut second = connect(&h).await;
+    send(&mut second, &plan_request("s-plan")).await;
+    let second_id = wait_request_id(&h.app, std::slice::from_ref(&id)).await;
+    assert!(h.app.shown(&token, &second_id).await);
+    tokio::time::sleep(timings().click).await;
+    let outcome = h.app.decide_always(&token, &second_id).await;
+    assert!(outcome.allowed);
+    assert!(outcome.rule.is_none());
+    assert!(outcome.why.contains("plan"), "{}", outcome.why);
+    assert_eq!(closed_within(&mut second, Duration::from_secs(2)).await.as_deref(), Some("allow\n"));
+    assert_eq!(h.app.rules_json(), "[]");
 }
 
 // ── Events, sessions and privacy ─────────────────────────────────────────────

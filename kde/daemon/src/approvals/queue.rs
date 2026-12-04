@@ -8,7 +8,9 @@
 //! 2. exactly one answer wins, whichever of a click, `HandBack`, the terminal or
 //!    expiry arrives first;
 //! 3. nothing is approved without a click that carries a presenter token and
-//!    arrives after the card has been on screen for `Timings::click`;
+//!    arrives after the card has been on screen for `Timings::click` — except a
+//!    recorded allow rule (`Outcome::Rule`), whose click was the user's when the
+//!    rule was made (CONTRACT.md 1.6);
 //! 4. `Resolved` is emitted once per request.
 //!
 //! This module holds no I/O and no bus handle: it returns [`Signal`]s and sends
@@ -74,11 +76,17 @@ impl Default for Timings {
     }
 }
 
+/// A typed ("Other…") answer is one field, not a document. CONTRACT.md 1.6.
+pub const MAX_ANSWER_TEXT: usize = 2_000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Permission,
     Question,
+    /// `ExitPlanMode`: a permission request that also carries the plan text a
+    /// UI shows before Approve or Keep planning (CONTRACT.md 1.6).
+    Plan,
 }
 
 impl Kind {
@@ -86,6 +94,7 @@ impl Kind {
         match self {
             Kind::Permission => "permission",
             Kind::Question => "question",
+            Kind::Plan => "plan",
         }
     }
 }
@@ -98,6 +107,8 @@ pub enum Outcome {
     Terminal,
     Expired,
     Gone,
+    /// Allowed by a recorded rule: the click was the rule's (CONTRACT.md 1.6).
+    Rule,
 }
 
 impl Outcome {
@@ -109,6 +120,7 @@ impl Outcome {
             Outcome::Terminal => "terminal",
             Outcome::Expired => "expired",
             Outcome::Gone => "gone",
+            Outcome::Rule => "rule",
         }
     }
 }
@@ -133,15 +145,35 @@ pub enum Event {
 /// What the relay server hands `enqueue`.
 pub struct Incoming {
     pub session: String,
+    /// The harness id (`claude`, `fcc-claude`, …) a rule is bound to.
+    pub harness: String,
+    /// The project folder a rule is bound to, from the hook's `cwd`.
+    pub cwd: Option<String>,
     pub kind: Kind,
     pub tool: Option<String>,
     /// What is being authorised, verbatim (capped by the relay at 2,000 chars).
     pub command: Option<String>,
     /// `tool_input.questions`, only for `Kind::Question`.
     pub questions: Option<Value>,
+    /// `tool_input.plan`, only for `Kind::Plan`.
+    pub plan: Option<String>,
+    /// A recorded rule that allows this request at once, if one matches.
+    pub rule: Option<String>,
     /// The relay's one line: `allow`, `deny`, `{"answers":{…}}`, or `None` to
     /// close the connection and let the agent's terminal ask.
     pub reply: oneshot::Sender<Option<String>>,
+}
+
+/// What a decision needed to know, handed back so the caller can record a rule
+/// from exactly the request that was allowed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RequestInfo {
+    pub id: String,
+    pub harness: String,
+    pub kind: Kind,
+    pub tool: Option<String>,
+    pub command: Option<String>,
+    pub cwd: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -161,10 +193,13 @@ enum Phase {
 struct Request {
     id: String,
     session: String,
+    harness: String,
+    cwd: Option<String>,
     kind: Kind,
     tool: Option<String>,
     command: Option<String>,
     questions: Option<Value>,
+    plan: Option<String>,
     created: Instant,
     created_wall: SystemTime,
     expires_wall: SystemTime,
@@ -188,7 +223,22 @@ impl Request {
         if let Some(questions) = &self.questions {
             v["questions"] = questions.clone();
         }
+        // Only a plan carries its Markdown (CONTRACT.md, added in 1.6).
+        if let Some(plan) = &self.plan {
+            v["plan"] = Value::String(plan.clone());
+        }
         v
+    }
+
+    fn info(&self) -> RequestInfo {
+        RequestInfo {
+            id: self.id.clone(),
+            harness: self.harness.clone(),
+            kind: self.kind,
+            tool: self.tool.clone(),
+            command: self.command.clone(),
+            cwd: self.cwd.clone(),
+        }
     }
 }
 
@@ -215,18 +265,23 @@ impl Queue {
         self.inner.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// A new request. If no presenter is alive it ends here: `Requested` then
-    /// `Resolved(id, "terminal", "")`, and the relay is closed at once.
+    /// A new request. A matching allow rule ends it here (`Resolved(id,
+    /// "rule", ruleId)`, the relay is told `allow`); otherwise, with no presenter
+    /// alive, it goes to the terminal at once (`Resolved(id, "terminal", "")`,
+    /// the relay is closed).
     pub fn enqueue(&self, now: Now, incoming: Incoming, out: &mut Vec<Signal>) -> String {
         let mut inner = self.lock();
         let id = format!("r-{}", self.next.fetch_add(1, Ordering::Relaxed));
         let request = Request {
             id: id.clone(),
             session: incoming.session.clone(),
+            harness: incoming.harness,
+            cwd: incoming.cwd,
             kind: incoming.kind,
             tool: incoming.tool,
             command: incoming.command,
             questions: incoming.questions,
+            plan: incoming.plan,
             created: now.mono,
             created_wall: now.wall,
             // The worst case until `Shown`: the card may still make it.
@@ -241,7 +296,11 @@ impl Queue {
             kind: incoming.kind,
             event: Event::Requested(json),
         });
-        if !alive(&inner, now.mono, self.timings.heartbeat) {
+        // The rule's click was the user's click: no presenter is needed, and
+        // the card is never shown (CONTRACT.md 1.6, exception to behaviour 3).
+        if let Some(rule) = incoming.rule {
+            finish(&mut inner, &id, Outcome::Rule, &rule, Some("allow".to_string()), out);
+        } else if !alive(&inner, now.mono, self.timings.heartbeat) {
             finish(&mut inner, &id, Outcome::Terminal, "", None, out);
         }
         id
@@ -268,7 +327,9 @@ impl Queue {
         true
     }
 
-    /// Allow or deny. `Some(delay since Shown)` when the decision was accepted.
+    /// Allow or deny. `Some((delay since Shown, what was decided))` when the
+    /// decision was accepted; the info lets `DecideAlways` record its rule from
+    /// the request that was actually allowed.
     pub fn decide(
         &self,
         now: Now,
@@ -276,7 +337,7 @@ impl Queue {
         id: &str,
         decision: &str,
         out: &mut Vec<Signal>,
-    ) -> Option<Duration> {
+    ) -> Option<(Duration, RequestInfo)> {
         let word = match decision.trim() {
             "allow" => "allow",
             "deny" => "deny",
@@ -288,8 +349,8 @@ impl Queue {
         let surface = inner.presenters.get(token)?.surface.clone();
         let request = inner.requests.get(id)?;
         // A question is answered, never allowed: allowing AskUserQuestion would
-        // run the tool with no answer at all.
-        if request.kind != Kind::Permission {
+        // run the tool with no answer at all. A plan is a permission request.
+        if !matches!(request.kind, Kind::Permission | Kind::Plan) {
             return None;
         }
         let Phase::Shown(at) = request.phase else { return None };
@@ -297,9 +358,10 @@ impl Queue {
         if delay < self.timings.click {
             return None;
         }
+        let info = request.info();
         let outcome = if word == "allow" { Outcome::Allow } else { Outcome::Deny };
         finish(&mut inner, id, outcome, &surface, Some(word.to_string()), out);
-        Some(delay)
+        Some((delay, info))
     }
 
     /// Answers to a question, as `{"answers":{question: label}}` (the relay
@@ -328,6 +390,43 @@ impl Queue {
             return None;
         }
         let line = json!({ "answers": answers }).to_string();
+        finish(&mut inner, id, Outcome::Answered, &surface, Some(line), out);
+        Some(delay)
+    }
+
+    /// A typed answer to a question ("Other…"): the text is the answer to the
+    /// request's one question, and the reply is the same answers map `answer`
+    /// builds, so the relay and Claude Code read it the same way.
+    ///
+    /// CONTRACT.md 1.6: a request with several questions is answered with
+    /// `answer`, which carries every question; answering some of them with the
+    /// same text would answer questions the user never saw.
+    pub fn answer_text(
+        &self,
+        now: Now,
+        token: &str,
+        id: &str,
+        text: &str,
+        out: &mut Vec<Signal>,
+    ) -> Option<Duration> {
+        let text = clean_answer_text(text)?;
+        let mut inner = self.lock();
+        let surface = inner.presenters.get(token)?.surface.clone();
+        let request = inner.requests.get(id)?;
+        if request.kind != Kind::Question {
+            return None;
+        }
+        let Phase::Shown(at) = request.phase else { return None };
+        let delay = now.mono.saturating_duration_since(at);
+        if delay < self.timings.click {
+            return None;
+        }
+        let questions = request.questions.as_ref()?.as_array()?;
+        if questions.len() != 1 {
+            return None;
+        }
+        let question = questions[0].get("question").and_then(Value::as_str).filter(|q| !q.is_empty())?;
+        let line = json!({ "answers": { question: text } }).to_string();
         finish(&mut inner, id, Outcome::Answered, &surface, Some(line), out);
         Some(delay)
     }
@@ -451,6 +550,35 @@ impl Queue {
     }
 }
 
+/// A typed answer, cleaned for the wire: control characters are removed and act
+/// as word separators (a textarea's newline must not glue two words), and the
+/// whole is at most `MAX_ANSWER_TEXT` characters. None when nothing is left.
+pub fn clean_answer_text(text: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut used = 0usize;
+    let mut space = false;
+    for c in text.chars() {
+        if used >= MAX_ANSWER_TEXT {
+            break;
+        }
+        if c.is_control() || c == '\u{2028}' || c == '\u{2029}' {
+            space = true;
+            continue;
+        }
+        if space && !out.is_empty() && used < MAX_ANSWER_TEXT {
+            out.push(' ');
+            used += 1;
+        }
+        space = false;
+        if used < MAX_ANSWER_TEXT {
+            out.push(c);
+            used += 1;
+        }
+    }
+    let cleaned = out.trim();
+    (!cleaned.is_empty()).then(|| cleaned.to_string())
+}
+
 fn alive(inner: &Inner, now: Instant, window: Duration) -> bool {
     inner.presenters.values().any(|p| now.saturating_duration_since(p.seen) <= window)
 }
@@ -525,10 +653,14 @@ mod tests {
         let (tx, rx) = oneshot::channel();
         let inc = Incoming {
             session: "local/claude/abc".into(),
+            harness: "claude".into(),
+            cwd: Some("/work/project".into()),
             kind,
             tool: Some("Bash".into()),
             command: Some("cargo test -p core".into()),
             questions: (kind == Kind::Question).then(|| json!([{ "question": "Which branch?" }])),
+            plan: (kind == Kind::Plan).then(|| "# Plan\n1. do it".to_string()),
+            rule: None,
             reply: tx,
         };
         (inc, rx)
@@ -884,5 +1016,127 @@ mod tests {
         assert_eq!(one_line("  spaced\tout  ", 64), "spaced out");
         let long = one_line(&"x".repeat(200), 16);
         assert_eq!(long.chars().count(), 16);
+    }
+
+    // Rule: a matching allow rule allows at once, without a presenter and
+    // without a card (CONTRACT.md 1.6, the exception to behaviour 3).
+    #[test]
+    fn a_matching_rule_allows_without_a_presenter() {
+        let t = timings();
+        let q = Queue::new(t);
+        let now = base();
+        let (mut inc, mut rx) = incoming(Kind::Permission);
+        inc.rule = Some("rule-abc".into());
+        let mut out = Vec::new();
+        let id = q.enqueue(now, inc, &mut out);
+        assert_eq!(requested_id(&out), id);
+        assert_eq!(resolved(&out), vec![(id.as_str(), "rule", "rule-abc")]);
+        assert_eq!(rx.try_recv().unwrap().as_deref(), Some("allow"));
+        assert_eq!(q.pending().len(), 0);
+        // No presenter was ever registered, and none was needed.
+        assert!(!q.presenter_alive(now));
+    }
+
+    // Rule: a plan request carries its Markdown and stays a permission request
+    // for deciding.
+    #[test]
+    fn a_plan_carries_its_markdown_and_is_decided_like_a_permission() {
+        let t = timings();
+        let q = Queue::new(t);
+        let now = base();
+        let token = q.register(now, "widget");
+        let (inc, mut rx) = incoming(Kind::Plan);
+        let mut out = Vec::new();
+        let id = q.enqueue(now, inc, &mut out);
+        let plan = &q.pending()[0];
+        assert_eq!(plan["kind"], "plan");
+        assert_eq!(plan["plan"], "# Plan\n1. do it");
+        assert!(plan.get("questions").is_none(), "a plan asks no questions");
+
+        assert!(q.shown(now, &token, &id));
+        let mut out = Vec::new();
+        assert!(q.decide(now.after(t.click), &token, &id, "allow", &mut out).is_some());
+        assert_eq!(resolved(&out), vec![(id.as_str(), "allow", "widget")]);
+        assert_eq!(rx.try_recv().unwrap().as_deref(), Some("allow"));
+    }
+
+    // Rule: the accepted decision hands back exactly the request it allowed, so
+    // a rule can only describe what the user saw and clicked.
+    #[test]
+    fn an_accepted_decision_says_what_it_allowed() {
+        let t = timings();
+        let q = Queue::new(t);
+        let now = base();
+        let token = q.register(now, "widget");
+        let (inc, _rx) = incoming(Kind::Permission);
+        let mut out = Vec::new();
+        let id = q.enqueue(now, inc, &mut out);
+        assert!(q.shown(now, &token, &id));
+        let mut out = Vec::new();
+        let (delay, info) = q.decide(now.after(t.click), &token, &id, "allow", &mut out).expect("allowed");
+        assert_eq!(delay, t.click);
+        assert_eq!(info.id, id);
+        assert_eq!(info.harness, "claude");
+        assert_eq!(info.kind, Kind::Permission);
+        assert_eq!(info.tool.as_deref(), Some("Bash"));
+        assert_eq!(info.command.as_deref(), Some("cargo test -p core"));
+        assert_eq!(info.cwd.as_deref(), Some("/work/project"));
+    }
+
+    // Rule: a typed answer is the answers map for the request's one question.
+    #[test]
+    fn a_typed_answer_is_the_answers_map_for_one_question() {
+        let t = timings();
+        let q = Queue::new(t);
+        let now = base();
+        let token = q.register(now, "widget");
+        let (inc, mut rx) = incoming(Kind::Question);
+        let mut out = Vec::new();
+        let id = q.enqueue(now, inc, &mut out);
+        assert!(q.shown(now, &token, &id));
+        let mut out = Vec::new();
+        assert!(q.answer_text(now.after(t.click), &token, &id, "  two\nwords  ", &mut out).is_some());
+        assert_eq!(resolved(&out), vec![(id.as_str(), "answered", "widget")]);
+        let line = rx.try_recv().unwrap().expect("an answer");
+        let v: Value = serde_json::from_str(&line).expect("one JSON line");
+        assert_eq!(v["answers"]["Which branch?"], "two words");
+    }
+
+    #[test]
+    fn a_typed_answer_refuses_several_questions_and_a_permission() {
+        let t = timings();
+        let q = Queue::new(t);
+        let now = base();
+        let token = q.register(now, "widget");
+        // Several questions need `Answer`, which carries every one.
+        let (mut inc, _rx) = incoming(Kind::Question);
+        inc.questions = Some(json!([{ "question": "A?" }, { "question": "B?" }]));
+        let mut out = Vec::new();
+        let id = q.enqueue(now, inc, &mut out);
+        assert!(q.shown(now, &token, &id));
+        let mut out = Vec::new();
+        assert!(q.answer_text(now.after(t.click), &token, &id, "text", &mut out).is_none());
+        assert!(out.is_empty());
+
+        // And a permission request is never answered as text.
+        let (inc, _rx) = incoming(Kind::Permission);
+        let mut out = Vec::new();
+        let id = q.enqueue(now, inc, &mut out);
+        assert!(q.shown(now, &token, &id));
+        let mut out = Vec::new();
+        assert!(q.answer_text(now.after(t.click), &token, &id, "text", &mut out).is_none());
+    }
+
+    #[test]
+    fn typed_text_is_cleaned_and_bounded() {
+        assert_eq!(clean_answer_text("a\nb\tc"), Some("a b c".to_string()));
+        assert_eq!(clean_answer_text("  padded  "), Some("padded".to_string()));
+        assert_eq!(clean_answer_text("\u{7}\u{1}\u{0}"), None);
+        assert_eq!(clean_answer_text("   "), None);
+        assert_eq!(clean_answer_text("a\u{0}b\u{7}c"), Some("a b c".to_string()));
+        let long = "x".repeat(MAX_ANSWER_TEXT + 50);
+        assert_eq!(clean_answer_text(&long).expect("a text").chars().count(), MAX_ANSWER_TEXT);
+        assert_eq!(clean_answer_text(&"é".repeat(MAX_ANSWER_TEXT)).expect("wide").chars().count(), MAX_ANSWER_TEXT);
+        assert_eq!(MAX_ANSWER_TEXT, 2_000);
     }
 }

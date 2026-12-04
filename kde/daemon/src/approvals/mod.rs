@@ -1,12 +1,14 @@
 //! The relay server and the approval queue (DESIGN.md 5.3; spike 4).
 //! Owner: Phase 1 worker "approvals". Feeds the registry; serves Approvals1.
 //!
-//! Three jobs, in three files:
+//! Three jobs, in four files:
 //!
 //! * `relay.rs` — the Unix socket `coucou-hook` writes to, and the one line it
 //!   reads back;
 //! * `queue.rs` — the rules that end a request (one answer wins, nobody blocks an
 //!   agent, nothing is approved without a click);
+//! * `rules.rs` — "always allow": the narrow, visible rules a click may record,
+//!   and the refusal checks that keep them from becoming a blanket permission;
 //! * `iface.rs` — `org.coucou.Approvals1`, a thin adapter over the queue.
 //!
 //! This file is the seam: it turns hook events into registry updates, keeps the
@@ -28,6 +30,7 @@
 pub mod iface;
 mod queue;
 mod relay;
+mod rules;
 mod timefmt;
 
 #[cfg(test)]
@@ -46,6 +49,7 @@ use crate::registry::{
 };
 
 use queue::{Event, Incoming, Kind, Now, Outcome, Signal, Timings};
+use rules::{Rule, RuleStore};
 
 /// The one-line step summary: enough to see what an agent is doing, never the
 /// file's contents or the prompt.
@@ -53,6 +57,8 @@ const MAX_STEP: usize = 120;
 /// The relay caps every field at 2,000 chars; a native client may not, so this is
 /// the daemon's own bound. The command stays verbatim below it (newlines and all).
 const MAX_COMMAND: usize = 2_000;
+/// A plan is Markdown a person reads before approving; CONTRACT.md 1.6 bounds it.
+const MAX_PLAN: usize = 12_000;
 const RECORDED: usize = 256;
 
 /// The running queue, so a bus adapter that needs a figure can ask for it
@@ -66,6 +72,8 @@ pub fn current() -> Option<Arc<Approvals>> {
 pub struct Approvals {
     queue: queue::Queue,
     registry: Arc<Registry>,
+    /// The always-allow rules. In memory in tests, on disk in the daemon.
+    rules: Mutex<RuleStore>,
     /// Absent in tests: the queue and the registry are the same code path, only
     /// the signals are skipped.
     emitter: Option<SignalEmitter<'static>>,
@@ -75,12 +83,14 @@ pub struct Approvals {
 
 impl Approvals {
     /// Tests build the queue and the registry without a bus; production goes
-    /// through `with_emitter` below.
+    /// through `with_emitter` below. Rules must not reach the user's home in a
+    /// test, so they stay in memory.
     #[cfg(test)]
     pub fn new(registry: Arc<Registry>, timings: Timings) -> Self {
         Approvals {
             queue: queue::Queue::new(timings),
             registry,
+            rules: Mutex::new(RuleStore::memory()),
             emitter: None,
             recorded: Mutex::new(Vec::new()),
         }
@@ -90,9 +100,14 @@ impl Approvals {
         Approvals {
             queue: queue::Queue::new(timings),
             registry,
+            rules: Mutex::new(RuleStore::from_env()),
             emitter: Some(emitter),
             recorded: Mutex::new(Vec::new()),
         }
+    }
+
+    fn lock_rules(&self) -> std::sync::MutexGuard<'_, RuleStore> {
+        self.rules.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// Test-only window into what the bus would have heard.
@@ -121,13 +136,34 @@ impl Approvals {
         self.on_hook(payload).await;
         let native = native_id(payload)?;
         let harness = harness_of(payload);
-        let (kind, tool, command, questions) = request_parts(payload);
+        let parts = request_parts(payload);
+        let cwd = text(payload, "cwd");
+        // A rule is a decision about one request: only a permission request can
+        // be resolved by one (a plan is a permission request; a question is
+        // answered, never allowed).
+        let rule = if parts.kind == Kind::Permission {
+            let store = self.lock_rules();
+            store
+                .matching(
+                    &harness,
+                    parts.tool.as_deref().unwrap_or_default(),
+                    parts.command.as_deref().unwrap_or_default(),
+                    cwd.as_deref().unwrap_or_default(),
+                )
+                .map(|rule| rule.id.clone())
+        } else {
+            None
+        };
         let incoming = Incoming {
             session: session_id("local", &harness, native),
-            kind,
-            tool,
-            command,
-            questions,
+            harness,
+            cwd,
+            kind: parts.kind,
+            tool: parts.tool,
+            command: parts.command,
+            questions: parts.questions,
+            plan: parts.plan,
+            rule,
             reply,
         };
         let mut signals = Vec::new();
@@ -272,12 +308,86 @@ impl Approvals {
         if !signals.is_empty() {
             self.apply(signals).await;
         }
-        decided
+        decided.map(|(delay, _)| delay)
+    }
+
+    /// `DecideAlways`: allows this request with a click, then records a rule for
+    /// exactly this request. The reply says whether a rule was made and, when
+    /// not, why — allowed is true either way, because the click allowed the
+    /// request itself (CONTRACT.md 1.6).
+    pub(crate) async fn decide_always(&self, token: &str, id: &str) -> AlwaysResult {
+        let mut signals = Vec::new();
+        let decided = self.queue.decide(Now::now(), token, id, "allow", &mut signals);
+        let Some((delay, info)) = decided else {
+            return AlwaysResult {
+                allowed: false,
+                rule: None,
+                why: "token, state, or under 600 ms".to_string(),
+                delay: None,
+            };
+        };
+        // Before the signals: the next request can arrive the moment a UI hears
+        // that this one was allowed.
+        let (rule, why) = self.remember_rule(&info);
+        self.apply(signals).await;
+        AlwaysResult { allowed: true, rule, why, delay: Some(delay) }
+    }
+
+    fn remember_rule(&self, info: &queue::RequestInfo) -> (Option<Rule>, String) {
+        if info.kind == Kind::Plan {
+            return (None, "a plan is approved for this request only".to_string());
+        }
+        if info.kind != Kind::Permission {
+            return (None, "a question is answered, never allowed".to_string());
+        }
+        let Some(command) = info.command.as_deref() else {
+            return (None, "no command to match".to_string());
+        };
+        let Some(cwd) = info.cwd.as_deref() else {
+            return (None, "no project folder".to_string());
+        };
+        let tool = info.tool.as_deref().unwrap_or_default();
+        match self.lock_rules().add(&info.harness, tool, command, cwd) {
+            Ok(rule) => {
+                // The rule's id and the request it came from: what the log of a
+                // click needs, and never the command or the folder.
+                eprintln!(
+                    "approvals: rule {} made for request {} ({} in {})",
+                    one_line(&rule.id, 32),
+                    one_line(&info.id, 32),
+                    one_line(tool, 32),
+                    one_line(&info.harness, 24),
+                );
+                (Some(rule), "rule made".to_string())
+            }
+            Err(why) => (None, why),
+        }
+    }
+
+    /// The recorded allow rules, as the contract's JSON list.
+    pub(crate) fn rules_json(&self) -> String {
+        self.lock_rules().json()
+    }
+
+    /// `RemoveRule`: caller-checked at the bus, false for an unknown id or a
+    /// file that could not be written.
+    pub(crate) fn remove_rule(&self, id: &str) -> bool {
+        self.lock_rules().remove(id)
     }
 
     pub(crate) async fn answer(&self, token: &str, id: &str, answers: &Value) -> Option<Duration> {
         let mut signals = Vec::new();
         let answered = self.queue.answer(Now::now(), token, id, answers, &mut signals);
+        if !signals.is_empty() {
+            self.apply(signals).await;
+        }
+        answered
+    }
+
+    /// `AnswerText`: a question answered with what the user typed.
+    pub(crate) async fn answer_text(&self, token: &str, id: &str, text: &str) -> Option<Duration> {
+        let mut signals = Vec::new();
+        let answered = self.queue.answer_text(Now::now(), token, id, text, &mut signals);
         if !signals.is_empty() {
             self.apply(signals).await;
         }
@@ -343,7 +453,7 @@ impl Approvals {
             Event::Resolved { outcome, .. } => match self.queue.pending_kind(&signal.session) {
                 Some(kind) => (State::Blocked, Some(blocked_on_kind(kind))),
                 None => match outcome {
-                    Outcome::Allow | Outcome::Deny | Outcome::Answered | Outcome::Gone => {
+                    Outcome::Allow | Outcome::Deny | Outcome::Answered | Outcome::Gone | Outcome::Rule => {
                         (State::Working, None)
                     }
                     Outcome::Terminal | Outcome::Expired => (State::Blocked, Some(BlockedOn::Terminal)),
@@ -382,6 +492,22 @@ impl Approvals {
                 iface::emit_resolved(emitter, id, outcome.as_str(), by).await;
             }
         }
+    }
+}
+
+/// `DecideAlways`'s reply: whether the click was accepted, the rule it made (or
+/// null), and why when it made none. Serialized as CONTRACT.md 1.6 says.
+pub(crate) struct AlwaysResult {
+    pub allowed: bool,
+    pub rule: Option<Rule>,
+    pub why: String,
+    /// The daemon's own measure of the click, for the log (None when refused).
+    pub delay: Option<Duration>,
+}
+
+impl AlwaysResult {
+    pub(crate) fn json(&self) -> String {
+        serde_json::json!({ "allowed": self.allowed, "rule": self.rule, "why": self.why }).to_string()
     }
 }
 
@@ -517,14 +643,14 @@ fn blocked_of(event: &str, payload: &Value) -> Option<BlockedOn> {
         return None;
     }
     Some(match request_kind(payload) {
-        Kind::Permission => BlockedOn::Approval,
+        Kind::Permission | Kind::Plan => BlockedOn::Approval,
         Kind::Question => BlockedOn::Question,
     })
 }
 
 fn blocked_on_kind(kind: Kind) -> BlockedOn {
     match kind {
-        Kind::Permission => BlockedOn::Approval,
+        Kind::Permission | Kind::Plan => BlockedOn::Approval,
         Kind::Question => BlockedOn::Question,
     }
 }
@@ -532,25 +658,48 @@ fn blocked_on_kind(kind: Kind) -> BlockedOn {
 fn request_kind(payload: &Value) -> Kind {
     match payload.get("tool_name").and_then(Value::as_str) {
         Some("AskUserQuestion") => Kind::Question,
+        // Claude Code's "may I leave plan mode": the plan travels with it.
+        Some("ExitPlanMode") => Kind::Plan,
         _ => Kind::Permission,
     }
 }
 
-/// `(kind, tool, command, questions)`, the contract's Request without the ids.
-fn request_parts(payload: &Value) -> (Kind, Option<String>, Option<String>, Option<Value>) {
+/// The contract's Request before its ids: `kind`, then what that kind carries.
+/// `plan` is `tool_input.plan`, verbatim up to `MAX_PLAN` characters.
+struct Parts {
+    kind: Kind,
+    tool: Option<String>,
+    command: Option<String>,
+    questions: Option<Value>,
+    plan: Option<String>,
+}
+
+fn request_parts(payload: &Value) -> Parts {
     let tool = payload.get("tool_name").and_then(Value::as_str).map(str::to_string);
     let kind = request_kind(payload);
-    if kind == Kind::Question {
-        // The questions travel verbatim: the UI renders them, and the relay
-        // checks the answer against exactly these options.
-        let questions = payload.get("tool_input").and_then(|i| i.get("questions")).cloned();
-        return (kind, tool, None, questions);
+    match kind {
+        Kind::Question => {
+            // The questions travel verbatim: the UI renders them, and the relay
+            // checks the answer against exactly these options.
+            let questions = payload.get("tool_input").and_then(|i| i.get("questions")).cloned();
+            Parts { kind, tool, command: None, questions, plan: None }
+        }
+        Kind::Plan => {
+            let plan = payload
+                .get("tool_input")
+                .and_then(|input| input.get("plan"))
+                .and_then(Value::as_str)
+                .map(|plan| cap_chars(plan, MAX_PLAN));
+            Parts { kind, tool, command: None, questions: None, plan }
+        }
+        Kind::Permission => {
+            let command = payload
+                .get("tool_input")
+                .and_then(summary)
+                .map(|s| cap_bytes(s, MAX_COMMAND));
+            Parts { kind, tool, command, questions: None, plan: None }
+        }
     }
-    let command = payload
-        .get("tool_input")
-        .and_then(summary)
-        .map(|s| cap_bytes(s, MAX_COMMAND));
-    (kind, tool, command, None)
 }
 
 /// A step for the ticker: tool name and one short line. Never the file's
@@ -636,6 +785,18 @@ fn cap_bytes(s: &str, max: usize) -> String {
     format!("{}…", &s[..end])
 }
 
+/// At most `max` characters, ellipsis included: a plan may be wide as well as
+/// long, and the bound is what a UI can show.
+fn cap_chars(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    match s.char_indices().nth(max.saturating_sub(1)) {
+        Some((end, _)) => format!("{}…", &s[..end]),
+        None => s.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod mapping_tests {
     use super::*;
@@ -696,28 +857,49 @@ mod mapping_tests {
 
     #[test]
     fn a_request_carries_the_command_or_the_path_but_never_a_file_body() {
-        let (kind, tool, command, questions) = request_parts(&json!({
+        let parts = request_parts(&json!({
             "tool_name": "Bash",
             "tool_input": { "command": "cargo test -p core" },
         }));
-        assert_eq!(kind, Kind::Permission);
-        assert_eq!(tool.as_deref(), Some("Bash"));
-        assert_eq!(command.as_deref(), Some("cargo test -p core"));
-        assert!(questions.is_none());
+        assert_eq!(parts.kind, Kind::Permission);
+        assert_eq!(parts.tool.as_deref(), Some("Bash"));
+        assert_eq!(parts.command.as_deref(), Some("cargo test -p core"));
+        assert!(parts.questions.is_none() && parts.plan.is_none());
 
-        let (_, _, command, _) = request_parts(&json!({
+        let parts = request_parts(&json!({
             "tool_name": "Write",
             "tool_input": { "file_path": "src/main.rs", "content": "secret" },
         }));
-        assert_eq!(command.as_deref(), Some("src/main.rs"));
+        assert_eq!(parts.command.as_deref(), Some("src/main.rs"));
 
-        let (kind, _, command, questions) = request_parts(&json!({
+        let parts = request_parts(&json!({
             "tool_name": "AskUserQuestion",
             "tool_input": { "questions": [{ "question": "Which branch?" }] },
         }));
-        assert_eq!(kind, Kind::Question);
-        assert!(command.is_none(), "a question is not a command");
-        assert_eq!(questions.expect("questions")[0]["question"], "Which branch?");
+        assert_eq!(parts.kind, Kind::Question);
+        assert!(parts.command.is_none(), "a question is not a command");
+        assert_eq!(parts.questions.expect("questions")[0]["question"], "Which branch?");
+    }
+
+    #[test]
+    fn a_plan_request_carries_the_plan_and_no_command() {
+        let parts = request_parts(&json!({
+            "tool_name": "ExitPlanMode",
+            "tool_input": { "plan": "# Plan\n\n1. do it" },
+        }));
+        assert_eq!(parts.kind, Kind::Plan);
+        assert_eq!(parts.tool.as_deref(), Some("ExitPlanMode"));
+        assert_eq!(parts.plan.as_deref(), Some("# Plan\n\n1. do it"));
+        assert!(parts.command.is_none() && parts.questions.is_none());
+        assert_eq!(blocked_of("PermissionRequest", &json!({ "tool_name": "ExitPlanMode" })), Some(BlockedOn::Approval));
+
+        // The plan is Markdown: newlines stay, and it is bounded by characters.
+        let long = json!({ "tool_name": "ExitPlanMode", "tool_input": { "plan": "é".repeat(MAX_PLAN + 10) } });
+        let plan = request_parts(&long).plan.expect("a plan");
+        assert_eq!(plan.chars().count(), MAX_PLAN, "at most 12000 characters, ellipsis included");
+        assert!(plan.ends_with('…'));
+        // A plan with no text is still a plan request, with nothing to show.
+        assert!(request_parts(&json!({ "tool_name": "ExitPlanMode" })).plan.is_none());
     }
 
     #[test]

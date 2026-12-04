@@ -16,6 +16,7 @@ mod remote;
 mod screen;
 mod storage;
 mod transcript;
+mod usage;
 mod voice;
 
 use std::sync::Arc;
@@ -43,6 +44,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     harnesses::start(&conn).await?;
     chat::start(&conn).await?;
     storage::start(&conn).await?;
+    usage::start(&conn).await?;
     // After approvals (it listens to Approvals1), before the name is claimed.
     companion::start(registry.clone(), &conn).await?;
     voice::start(registry.clone(), &conn).await?;

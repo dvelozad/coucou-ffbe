@@ -125,6 +125,91 @@ impl Approvals1 {
         }
     }
 
+    /// DecideAlways: allow this request with a click and record a rule for exactly
+    /// this request (CONTRACT.md 1.6). The reply is always JSON:
+    /// `{"allowed": bool, "rule": Rule|null, "why": string}`; allowed is true even
+    /// when no rule could be made, because the click still allowed the request.
+    #[zbus(name = "DecideAlways")]
+    async fn decide_always(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        token: String,
+        request: String,
+        evidence: String,
+    ) -> String {
+        if !crate::caller::allowed(&header, "Approvals1").await {
+            refuse(&header, "DecideAlways", &request, "caller");
+            return refused_reply("caller");
+        }
+        let seen = Evidence::parse(&evidence);
+        let outcome = self.app.decide_always(&token, &request).await;
+        if outcome.allowed {
+            log_always(&header, &request, &outcome, &seen);
+        } else {
+            // The why comes from the queue and says nothing about the command.
+            refuse(&header, "DecideAlways", &request, &outcome.why);
+        }
+        outcome.json()
+    }
+
+    /// AnswerText: a question's "Other…" — the text the user typed, as the
+    /// answers map for the request's one question (CONTRACT.md 1.6). The text is
+    /// never logged.
+    #[zbus(name = "AnswerText")]
+    async fn answer_text(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        token: String,
+        request: String,
+        text: String,
+        evidence: String,
+    ) -> bool {
+        if !crate::caller::allowed(&header, "Approvals1").await {
+            refuse(&header, "AnswerText", &request, "caller");
+            return false;
+        }
+        let seen = Evidence::parse(&evidence);
+        match self.app.answer_text(&token, &request, &text).await {
+            Some(delay) => {
+                log_decision(&header, &request, "answered-text".to_string(), &seen, delay);
+                true
+            }
+            None => {
+                refuse(
+                    &header,
+                    "AnswerText",
+                    &request,
+                    "token, kind, one question, state, or under 600 ms",
+                );
+                false
+            }
+        }
+    }
+
+    /// The recorded allow rules, a JSON array of Rule. Read-only, like Pending:
+    /// every surface may show what is allowed.
+    #[zbus(name = "Rules")]
+    async fn rules(&self) -> String {
+        self.app.rules_json()
+    }
+
+    /// RemoveRule: forget one rule. Caller-checked, because it changes what is
+    /// allowed without a card.
+    #[zbus(name = "RemoveRule")]
+    async fn remove_rule(&self, #[zbus(header)] header: Header<'_>, id: String) -> bool {
+        if !crate::caller::allowed(&header, "Approvals1.RemoveRule").await {
+            refuse(&header, "RemoveRule", &id, "caller");
+            return false;
+        }
+        let removed = self.app.remove_rule(&id);
+        eprintln!(
+            "approvals: RemoveRule id={} removed={removed} caller={}",
+            one_line(&id, 32),
+            header.sender().map(|s| s.as_str()).unwrap_or("?")
+        );
+        removed
+    }
+
     #[zbus(name = "HandBack")]
     async fn hand_back(&self, token: String, request: String) {
         if !self.app.hand_back(&token, &request).await {
@@ -153,21 +238,38 @@ pub(crate) async fn emit_resolved(emitter: &SignalEmitter<'_>, request: &str, ou
     }
 }
 
-/// CONTRACT.md, "Caller check": `Decide` and `Answer` act on an agent, so only
-/// Coucou's own UI binaries may call them.
-///
-/// TODO(phase 2, before the widget ships): resolve the sender's pid through
-/// `org.freedesktop.DBus.GetConnectionUnixProcessID` and compare
-/// `/proc/<pid>/exe` with the allow-list (plasmashell, coucou-window,
-/// plasmawindowed in development). Never accept an interpreter. Until then the
-/// contract's protection is absent, which is why every call is logged with its
-/// sender.
+/// CONTRACT.md, "Caller check": `Decide`, `DecideAlways`, `Answer`,
+/// `AnswerText` and `RemoveRule` act on an agent or on what it may run, so only
+/// Coucou's own UI binaries may call them. The check itself (pid → `/proc/<pid>/exe`
+/// against the allow-list, never an interpreter) lives in `crate::caller`; every
+/// call is logged with its sender, and decisions with their click evidence.
 
 fn refuse(header: &Header<'_>, method: &str, request: &str, why: &str) {
     eprintln!(
         "approvals: refused {method} id={} caller={} why={why}",
         one_line(request, 32),
         header.sender().map(|s| s.as_str()).unwrap_or("?")
+    );
+}
+
+/// The reply `DecideAlways` gives when nothing was allowed. A JSON object in
+/// every case, so a UI has one shape to read.
+fn refused_reply(why: &str) -> String {
+    serde_json::json!({ "allowed": false, "rule": null, "why": why }).to_string()
+}
+
+/// One line per "always" decision: the rule it made (or why not), the surface,
+/// the pointer and the delay the daemon measured. The command is not logged.
+fn log_always(header: &Header<'_>, request: &str, outcome: &super::AlwaysResult, evidence: &Evidence) {
+    eprintln!(
+        "approvals: decision id={} outcome=allow+rule rule={} why={} surface={} pointer={} delay={}ms caller={}",
+        one_line(request, 32),
+        outcome.rule.as_ref().map(|r| one_line(&r.id, 32)).unwrap_or_else(|| "-".to_string()),
+        one_line(&outcome.why, 60),
+        evidence.surface.as_deref().unwrap_or("?"),
+        evidence.pointer,
+        outcome.delay.unwrap_or_default().as_millis(),
+        header.sender().map(|s| s.as_str()).unwrap_or("?"),
     );
 }
 

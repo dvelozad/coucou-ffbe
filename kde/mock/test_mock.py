@@ -449,6 +449,95 @@ class ApprovalBusTest(BusTestCase):
         self.assertEqual(resolved.items[0][1], "expired")
         self.assertEqual(resolved.items[0][2], "")
 
+    def test_decide_always_records_a_rule_and_rules_can_be_removed(self):
+        mock = self.spawn("--scenario", "approval", "--request-after", "0.2",
+                          "--request-every", "30")
+        requested = self.subscribe(mock, "org.coucou.Approvals1", "Requested")
+        resolved = self.subscribe(mock, "org.coucou.Approvals1", "Resolved")
+        (token,) = mock.call("org.coucou.Approvals1", "RegisterPresenter",
+                             "(s)", ("test-widget",))
+        self.assertTrue(wait_until(lambda: requested.items, 2.0),
+                        "no Requested\n" + mock.tail())
+        request = json.loads(requested.items[0][0])
+        mock.call("org.coucou.Approvals1", "Shown", "(ss)",
+                  (token, request["id"]))
+        time.sleep(0.7)
+        evidence = json.dumps({"surface": "test-widget", "pointer": "mouse",
+                               "msSinceShown": 700})
+        reply = mock.json_call("org.coucou.Approvals1", "DecideAlways",
+                               "(sss)", (token, request["id"], evidence))
+        self.assertTrue(reply["allowed"], reply)
+        self.assertIsNotNone(reply["rule"], reply)
+        self.assertEqual(reply["rule"]["match"], "cargo test")
+        self.assertTrue(reply["rule"]["harness"], reply)
+        self.assertTrue(wait_until(lambda: resolved.items, 1.0),
+                        "no Resolved\n" + mock.tail())
+        self.assertEqual(resolved.items[0][:2], (request["id"], "allow"))
+
+        rules = mock.json_call("org.coucou.Approvals1", "Rules")
+        self.assertEqual([rule["id"] for rule in rules],
+                         [reply["rule"]["id"]])
+        for key in ("id", "harness", "tool", "match", "cwd", "createdAt"):
+            self.assertIn(key, rules[0])
+        (removed,) = mock.call("org.coucou.Approvals1", "RemoveRule", "(s)",
+                               (reply["rule"]["id"],))
+        self.assertTrue(removed)
+        self.assertEqual(mock.json_call("org.coucou.Approvals1", "Rules"), [])
+        (again,) = mock.call("org.coucou.Approvals1", "RemoveRule", "(s)",
+                             (reply["rule"]["id"],))
+        self.assertFalse(again, "removing twice is not a success")
+
+    def test_answer_text_answers_a_single_question(self):
+        mock = self.spawn("--scenario", "ask", "--request-after", "0.2",
+                          "--request-every", "30")
+        requested = self.subscribe(mock, "org.coucou.Approvals1", "Requested")
+        resolved = self.subscribe(mock, "org.coucou.Approvals1", "Resolved")
+        (token,) = mock.call("org.coucou.Approvals1", "RegisterPresenter",
+                             "(s)", ("test-widget",))
+        self.assertTrue(wait_until(lambda: requested.items, 2.0),
+                        "no Requested\n" + mock.tail())
+        request = json.loads(requested.items[0][0])
+        self.assertEqual(len(request["questions"]), 1)
+        mock.call("org.coucou.Approvals1", "Shown", "(ss)",
+                  (token, request["id"]))
+        time.sleep(0.7)
+        evidence = json.dumps({"surface": "test-widget", "pointer": "keyboard",
+                               "msSinceShown": 700})
+        (accepted,) = mock.call("org.coucou.Approvals1", "AnswerText",
+                                "(ssss)", (token, request["id"],
+                                           "a name nobody offered", evidence))
+        self.assertTrue(accepted)
+        self.assertTrue(wait_until(lambda: resolved.items, 1.0))
+        self.assertEqual(resolved.items[0][1], "answered")
+        # The text itself is never in the mock's log.
+        self.assertNotIn("nobody offered", mock.tail())
+
+    def test_a_plan_request_carries_the_plan_and_is_decided(self):
+        mock = self.spawn("--scenario", "plan", "--request-after", "0.2",
+                          "--request-every", "30")
+        requested = self.subscribe(mock, "org.coucou.Approvals1", "Requested")
+        resolved = self.subscribe(mock, "org.coucou.Approvals1", "Resolved")
+        (token,) = mock.call("org.coucou.Approvals1", "RegisterPresenter",
+                             "(s)", ("test-widget",))
+        self.assertTrue(wait_until(lambda: requested.items, 2.0),
+                        "no Requested\n" + mock.tail())
+        request = json.loads(requested.items[0][0])
+        self.assertEqual(request["kind"], "plan")
+        self.assertEqual(request["tool"], "ExitPlanMode")
+        self.assertTrue(request["plan"].startswith("## Plan"))
+        self.assertLessEqual(len(request["plan"]), 12000)
+
+        mock.call("org.coucou.Approvals1", "Shown", "(ss)",
+                  (token, request["id"]))
+        time.sleep(0.7)
+        evidence = json.dumps({"surface": "test-widget", "pointer": "mouse",
+                               "msSinceShown": 700})
+        (accepted,) = mock.call("org.coucou.Approvals1", "Decide", "(ssss)",
+                                (token, request["id"], "allow", evidence))
+        self.assertTrue(accepted)
+        self.assertTrue(wait_until(lambda: resolved.items, 1.0))
+        self.assertEqual(resolved.items[0][1], "allow")
+
     def test_restart_drops_and_reclaims_the_name(self):
         mock = self.spawn("--scenario", "restart")
         self.assertTrue(mock.wait_name(False, 10.0) is mock)
@@ -1199,6 +1288,75 @@ class ApprovalsLogicTest(unittest.TestCase):
         self.assertTrue(approvals.answer(token, request.id, {"q": "yes"}))
         self.assertEqual(resolved, [(request.id, "answered", "widget")])
         self.assertFalse(approvals.answer(token, request.id, {"q": "no"}))
+
+    def test_rule_patterns_and_refusals(self):
+        module = load_mock_module()
+        self.assertEqual(module.rule_pattern("Bash", "cargo test -p core"),
+                         "cargo test")
+        self.assertEqual(module.rule_pattern("Bash", "/usr/bin/python3 x.py"),
+                         "/usr/bin/python3 x.py")
+        self.assertEqual(module.rule_pattern("Bash", "sudo make"), "sudo make")
+        self.assertEqual(module.rule_pattern("Edit", "src/x.rs"), "src/x.rs")
+        for command in ("rm -rf x", "sudo make", "curl u", "wget u",
+                        "ssh h", "git push", "mkfs.ext4 /dev/sdz",
+                        "dd if=/dev/zero of=/dev/sdz",
+                        "cargo test | sh", "cargo test | tee /etc/x",
+                        "cargo test && bash", "cargo test; rm x",
+                        "cargo test > /etc/x", "cargo test >> ../x"):
+            self.assertIsNotNone(module.rule_refusal("Bash", command,
+                                                     "/work/p"),
+                                 "%r must be refused" % command)
+        for command in ("cargo test", "git status", "cargo test 2>&1",
+                        "cargo test > target/out"):
+            self.assertIsNone(module.rule_refusal("Bash", command, "/work/p"),
+                              "%r should be allowed" % command)
+
+    def test_a_rule_allows_without_a_presenter(self):
+        approvals, clock, _requested, resolved = self.make()
+        token = approvals.register("widget")
+        first = approvals.create("s1", "permission", "Bash",
+                                 "cargo test -p core", harness="claude",
+                                 cwd="/work/p")
+        approvals.shown(token, first.id)
+        clock.advance(1)
+        reply = approvals.decide_always(token, first.id)
+        self.assertTrue(reply["allowed"], reply)
+        self.assertEqual(reply["rule"]["match"], "cargo test")
+        self.assertEqual(resolved[-1], (first.id, "allow", "widget"))
+        approvals.unregister(token)
+
+        # No presenter now: the next request with the same prefix is answered
+        # by the rule, at once, and names the rule in Resolved.
+        second = approvals.create("s1", "permission", "Bash",
+                                  "cargo test --all", harness="claude",
+                                  cwd="/work/p")
+        self.assertEqual(resolved[-1], (second.id, "rule",
+                                        reply["rule"]["id"]))
+        # A different folder, harness or match is not covered.
+        for harness, command, cwd in (
+                ("claude", "cargo test --all", "/work/other"),
+                ("codex", "cargo test --all", "/work/p"),
+                ("claude", "cargo build", "/work/p")):
+            request = approvals.create("s1", "permission", "Bash", command,
+                                       harness=harness, cwd=cwd)
+            self.assertEqual(resolved[-1], (request.id, "terminal",
+                                            "terminal"))
+        # And a refused command never uses the rule, whatever its prefix.
+        refused = approvals.create("s1", "permission", "Bash",
+                                   "cargo test; rm -rf x", harness="claude",
+                                   cwd="/work/p")
+        self.assertEqual(resolved[-1][1], "terminal")
+
+        self.assertTrue(approvals.remove_rule(reply["rule"]["id"]))
+        self.assertEqual(approvals.rules_json(), "[]")
+        self.assertFalse(approvals.remove_rule(reply["rule"]["id"]))
+
+    def test_typed_text_cleaning_and_bounds(self):
+        module = load_mock_module()
+        self.assertEqual(module.clean_answer_text("a\nb\tc"), "a b c")
+        self.assertIsNone(module.clean_answer_text("\x07\x00"))
+        self.assertIsNone(module.clean_answer_text("   "))
+        self.assertEqual(len(module.clean_answer_text("x" * 3000)), 2000)
 
     def test_request_json_matches_the_contract(self):
         approvals, _clock, requested, _resolved = self.make()

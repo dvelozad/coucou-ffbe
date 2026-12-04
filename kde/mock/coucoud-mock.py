@@ -58,6 +58,10 @@ CLICK_GUARD = 0.6
 PRESENTER_TIMEOUT = 5.0
 MAX_STEPS = 20
 
+# Contract 1.6: a typed answer is one field, a plan is Markdown a person reads.
+MAX_ANSWER_TEXT = 2000
+MAX_PLAN_TEXT = 12000
+
 # Contract 1.1: the mock's own pace, chosen so a UI developer sees a stream
 # without waiting. The real daemon's speed is whatever the provider does.
 CHAT_STREAM_SECONDS = 2.0
@@ -75,8 +79,8 @@ MAX_TRANSFER_FILES = 20
 
 PROJECT_ID = re.compile(r"^[a-z0-9-]{1,40}$")
 
-SCENARIOS = ("none", "calm", "busy", "approval", "question", "burst", "restart",
-             "chat", "storage", "voice")
+SCENARIOS = ("none", "calm", "busy", "approval", "question", "ask", "plan",
+             "burst", "restart", "chat", "storage", "voice")
 
 CALLER_CHECKED = {
     ("org.coucou.Daemon1", "SetSettings"),
@@ -86,6 +90,9 @@ CALLER_CHECKED = {
     ("org.coucou.Sessions1", "Launch"),
     ("org.coucou.Approvals1", "Decide"),
     ("org.coucou.Approvals1", "Answer"),
+    ("org.coucou.Approvals1", "DecideAlways"),
+    ("org.coucou.Approvals1", "AnswerText"),
+    ("org.coucou.Approvals1", "RemoveRule"),
     ("org.coucou.Harnesses1", "ApplyInstall"),
     ("org.coucou.Harnesses1", "ApplyRemove"),
     # Added in 1.1: anything that leaves the machine or starts a turn.
@@ -139,6 +146,201 @@ QUESTIONS = [
          {"label": "nothing yet", "description": "Inspect by hand first"}]},
 ]
 
+# Contract 1.6: an ExitPlanMode request's plan, synthetic like the rest.
+PLAN_TEXT = """## Plan
+
+1. Read the approval queue and the contract.
+2. Carry the plan beside a permission request.
+3. Approve or keep planning, exactly as in the terminal.
+
+This is mock text: no agent wrote it and nothing will run it."""
+
+# One question, so "Other…" (AnswerText) fits: it answers a request with one
+# question, while QUESTIONS above exercises several at once.
+SINGLE_QUESTION = [
+    {"question": "What should the branch be called?", "multiSelect": False,
+     "options": [
+         {"label": "feature/split", "description": "A feature branch"},
+         {"label": "fix/cards", "description": "A small fix"}]},
+]
+
+# What a rule may never cover (CONTRACT.md 1.6). The pipe and compound checks
+# are stricter than the contract's minimum: the match is only a prefix, so a
+# rule for `cargo test` must not reach `cargo test | tee /etc/passwd`.
+OPERATORS = frozenset({"<", ">", ">>", "|", "|&", "||", "&", "&&", "&>", ";"})
+INTERPRETERS = frozenset({
+    "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "python",
+    "python2", "python3", "perl", "ruby", "node", "nodejs", "deno", "bun",
+    "php", "lua", "rscript", "osascript", "pwsh", "powershell", "cmd",
+    "sudo", "doas", "su", "env", "xargs", "eval", "exec", "source", ".",
+    "nohup", "time", "nice", "ionice", "stdbuf", "timeout",
+})
+
+
+def shell_words(command):
+    """Words and operators, quotes respected, nothing executed."""
+    words, cur, quote = [], [], None
+    i = 0
+    while i < len(command):
+        c = command[i]
+        if quote:
+            if c == quote:
+                quote = None
+            elif c == "\\" and quote == '"' and i + 1 < len(command):
+                i += 1
+                cur.append(command[i])
+            else:
+                cur.append(c)
+        elif c in "'\"":
+            quote = c
+        elif c == "\\":
+            if i + 1 < len(command):
+                i += 1
+                cur.append(command[i])
+        elif c in "|&;<>":
+            if cur:
+                words.append("".join(cur))
+                cur = []
+            op = c
+            nxt = command[i + 1] if i + 1 < len(command) else ""
+            if nxt == c or (c == "&" and nxt == ">") or (c == "|" and nxt == "&"):
+                op += nxt
+                i += 1
+            words.append(op)
+        elif c.isspace():
+            if cur:
+                words.append("".join(cur))
+                cur = []
+        else:
+            cur.append(c)
+        i += 1
+    if cur:
+        words.append("".join(cur))
+    return words
+
+
+def _is_assignment(word):
+    name, sep, _ = word.partition("=")
+    return bool(sep) and bool(name) and (name[0].isalpha() or name[0] == "_") \
+        and all(c.isalnum() or c == "_" for c in name)
+
+
+def rule_pattern(tool, command):
+    """The first two words for Bash (the whole command for an interpreter);
+    the exact command for anything else."""
+    trimmed = command.strip()
+    if str(tool).lower() != "bash":
+        return trimmed
+    words = [w for w in shell_words(trimmed) if w not in OPERATORS]
+    if not words:
+        return ""
+    if _is_assignment(words[0]):
+        return trimmed
+    first = os.path.basename(words[0]).lower()
+    if first in INTERPRETERS:
+        return trimmed
+    return "%s %s" % (first, words[1]) if len(words) > 1 else trimmed
+
+
+def _has_background(command):
+    for i, c in enumerate(command):
+        if c != "&":
+            continue
+        prev = command[i - 1] if i else " "
+        nxt = command[i + 1] if i + 1 < len(command) else " "
+        if prev in ">&|" or nxt in ">&":
+            continue
+        return True
+    return False
+
+
+def _inside_folder(target, cwd):
+    if not cwd or not cwd.startswith("/"):
+        return False
+    if target.startswith("/"):
+        folder = cwd.rstrip("/") or "/"
+        return target == folder or target.startswith(folder + "/")
+    if target.startswith("~"):
+        return False
+    depth = 0
+    for part in target.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            depth -= 1
+            if depth < 0:
+                return False
+        else:
+            depth += 1
+    return True
+
+
+def _redirection_outside(words, cwd):
+    for i, word in enumerate(words):
+        if word not in (">", ">>", "&>"):
+            continue
+        target = words[i + 1] if i + 1 < len(words) else None
+        if target is None or target.startswith("&") or target in OPERATORS:
+            return target is None
+        if not _inside_folder(target, cwd):
+            return True
+    return False
+
+
+def rule_refusal(tool, command, cwd):
+    """Why this command may never become a rule, or None when it may."""
+    del tool
+    trimmed = str(command).strip()
+    if not trimmed:
+        return "an empty command"
+    if cwd and not cwd.startswith("/"):
+        return "no project folder"
+    words = shell_words(trimmed)
+    plain = [w for w in words if w not in OPERATORS]
+    base = [os.path.basename(w).lower() for w in plain]
+    if any(w in ("rm", "rmdir") for w in base):
+        return "a command that removes files"
+    if any(w in ("sudo", "doas", "su") for w in base):
+        return "a command that changes user"
+    if any(w in ("curl", "wget", "ssh") for w in base):
+        return "a command that reaches the network"
+    if any(w == "dd" or w.startswith("mkfs") for w in base):
+        return "a command that writes a device"
+    if "git" in base and "push" in base[base.index("git") + 1:]:
+        return "a push"
+    if "|" in words or "|&" in words:
+        return "a pipe"
+    if any(w in (";", "&&", "||") for w in words) or _has_background(trimmed) \
+            or "\n" in trimmed or "`" in trimmed or "$(" in trimmed:
+        return "a compound command"
+    if _redirection_outside(words, cwd):
+        return "a redirection outside the project folder"
+    return None
+
+
+def clean_answer_text(text):
+    """The typed answer with control characters gone (as separators), bounded."""
+    out, used, space = [], 0, False
+    for c in str(text):
+        if used >= MAX_ANSWER_TEXT:
+            break
+        if ord(c) < 32 or ord(c) == 127 or c in ("\u2028", "\u2029"):
+            space = True
+            continue
+        if space and out and used < MAX_ANSWER_TEXT:
+            out.append(" ")
+            used += 1
+        space = False
+        if used < MAX_ANSWER_TEXT:
+            out.append(c)
+            used += 1
+    cleaned = "".join(out).strip()
+    return cleaned or None
+
+
+def clip_chars(text, limit):
+    return text if len(text) <= limit else text[:limit] + "…"
+
 
 def now_iso():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -167,13 +369,16 @@ class Request:
     """One approval or question. Mirrors CONTRACT.md's Request plus timers."""
 
     def __init__(self, rid, session, kind, tool, command, questions,
-                 can_hand_back, ttl):
+                 can_hand_back, ttl, plan=None, harness="", cwd=""):
         self.id = rid
         self.session = session
         self.kind = kind
         self.tool = tool
         self.command = command
         self.questions = questions
+        self.plan = plan
+        self.harness = harness
+        self.cwd = cwd
         self.can_hand_back = bool(can_hand_back)
         self.created_at = now_iso()
         self.expires_at = iso_in(ttl)
@@ -184,9 +389,10 @@ class Request:
         self.resolved = False
         self.outcome = None
         self.by = None
+        self.answers = None
 
     def as_json(self):
-        return {
+        payload = {
             "id": self.id,
             "session": self.session,
             "kind": self.kind,
@@ -197,6 +403,10 @@ class Request:
             "expiresAt": self.expires_at,
             "canHandBack": self.can_hand_back,
         }
+        # Only a plan carries its Markdown (CONTRACT.md, added in 1.6).
+        if self.plan is not None:
+            payload["plan"] = self.plan
+        return payload
 
 
 class Approvals:
@@ -214,7 +424,9 @@ class Approvals:
         self.requests = {}
         self.order = []
         self.presenters = {}
+        self.rules = []
         self.seq = 0
+        self.rule_seq = 0
 
     # -- presenters ---------------------------------------------------------
     def register(self, surface):
@@ -245,13 +457,58 @@ class Approvals:
         return {token: p for token, p in self.presenters.items()
                 if now - p["last"] <= PRESENTER_TIMEOUT}
 
+    # -- rules (CONTRACT.md 1.6) --------------------------------------------
+    def matching_rule(self, harness, tool, command, cwd):
+        if rule_refusal(tool, command, cwd) is not None:
+            return None
+        pattern = rule_pattern(tool, command)
+        folder = str(cwd).rstrip("/") or str(cwd)
+        for rule in self.rules:
+            if (rule["harness"] == harness and rule["tool"] == tool
+                    and rule["match"] == pattern and rule["cwd"] == folder):
+                return rule
+        return None
+
+    def add_rule(self, harness, tool, command, cwd):
+        refused = rule_refusal(tool, command, cwd)
+        if refused is not None:
+            raise MockError("Invalid", "no rule for %s" % refused)
+        pattern = rule_pattern(tool, command)
+        if not pattern:
+            raise MockError("Invalid", "no command to match")
+        folder = str(cwd).rstrip("/") or str(cwd)
+        if not folder:
+            raise MockError("Invalid", "no project folder")
+        existing = self.matching_rule(harness, tool, command, folder)
+        if existing is not None:
+            return existing
+        self.rule_seq += 1
+        rule = {"id": "rule-%06x" % self.rule_seq, "harness": harness,
+                "tool": tool, "match": pattern, "cwd": folder,
+                "createdAt": now_iso()}
+        self.rules.append(rule)
+        return rule
+
+    def rules_json(self):
+        return json.dumps(self.rules, separators=(",", ":"))
+
+    def remove_rule(self, rule_id):
+        for index, rule in enumerate(self.rules):
+            if rule["id"] == rule_id:
+                del self.rules[index]
+                return True
+        return False
+
     # -- queue --------------------------------------------------------------
     def create(self, session, kind, tool, command="", questions=None, ttl=60.0,
-               can_hand_back=True):
+               can_hand_back=True, plan=None, harness="", cwd=""):
         now = self._clock()
         self.seq += 1
+        if plan is not None:
+            plan = clip_chars(str(plan), MAX_PLAN_TEXT)
         request = Request("r-%d" % self.seq, session, kind, tool, command,
-                          questions or [], can_hand_back, ttl)
+                          questions or [], can_hand_back, ttl, plan=plan,
+                          harness=harness, cwd=cwd)
         # The injected clock owns every deadline; Request only formats them.
         request.expires_mono = now + float(ttl)
         self.requests[request.id] = request
@@ -259,7 +516,12 @@ class Approvals:
         # Announce first: without a surface the request is resolved immediately
         # below, but a late subscriber still sees that it existed.
         self._requested(request)
-        if self.live_presenters(now):
+        rule = (self.matching_rule(harness, tool, command, cwd)
+                if kind == "permission" else None)
+        if rule is not None:
+            # The rule's click was the user's click: no presenter, no card.
+            self._resolve(request, "rule", rule["id"])
+        elif self.live_presenters(now):
             request.shown_deadline = now + SHOWN_TIMEOUT
         else:
             # No surface can show a card: back to the agent's terminal at once.
@@ -299,6 +561,44 @@ class Approvals:
         self._resolve(request, decision, surface)
         return True
 
+    def decide_always(self, token, rid):
+        """Allow with a click and record a rule for exactly this request.
+
+        The reply is JSON in every case (CONTRACT.md 1.6): allowed says whether
+        the click was accepted; rule is null when none could be made, with why.
+        """
+        request = self.requests.get(rid)
+        if request is None:
+            raise MockError("NotFound", "no request %s" % rid)
+        if not self.presenter_alive(token):
+            return {"allowed": False, "rule": None,
+                    "why": "presenter token is not alive"}
+        if request.resolved or request.shown_at is None:
+            return {"allowed": False, "rule": None,
+                    "why": "the request is not waiting for a card"}
+        if self._clock() - request.shown_at < CLICK_GUARD:
+            return {"allowed": False, "rule": None, "why": "clicked too soon"}
+        surface = self.presenters.get(token, {}).get("surface", "")
+        rule, why = None, ""
+        if request.kind != "permission":
+            why = ("a plan is approved for this request only"
+                   if request.kind == "plan"
+                   else "a question is answered, never allowed")
+        elif not request.command:
+            why = "no command to match"
+        elif not request.cwd:
+            why = "no project folder"
+        else:
+            refused = rule_refusal(request.tool, request.command, request.cwd)
+            if refused is not None:
+                why = refused
+            else:
+                rule = self.add_rule(request.harness, request.tool,
+                                     request.command, request.cwd)
+                why = "rule made"
+        self._resolve(request, "allow", surface)
+        return {"allowed": True, "rule": rule, "why": why}
+
     def answer(self, token, rid, answers):
         request = self.requests.get(rid)
         if request is None:
@@ -313,6 +613,30 @@ class Approvals:
             return False
         if request.resolved or request.shown_at is None:
             return False
+        surface = self.presenters.get(token, {}).get("surface", "")
+        self._resolve(request, "answered", surface)
+        return True
+
+    def answer_text(self, token, rid, text):
+        """A question answered with what the user typed ("Other…")."""
+        request = self.requests.get(rid)
+        if request is None:
+            raise MockError("NotFound", "no request %s" % rid)
+        cleaned = clean_answer_text(text)
+        if cleaned is None:
+            raise MockError("Invalid", "the text is empty")
+        if request.kind != "question":
+            raise MockError("Invalid", "request %s is not a question" % rid)
+        if not self.presenter_alive(token):
+            return False
+        if request.resolved or request.shown_at is None:
+            return False
+        if self._clock() - request.shown_at < CLICK_GUARD:
+            return False
+        questions = request.questions or []
+        if len(questions) != 1:
+            raise MockError("Invalid", "AnswerText answers a request with one question")
+        request.answers = {str(questions[0].get("question", "")): cleaned}
         surface = self.presenters.get(token, {}).get("surface", "")
         self._resolve(request, "answered", surface)
         return True
@@ -878,6 +1202,10 @@ class Mock:
             self.after(self.request_after, self.approval_step)
         elif self.scenario == "question":
             self.after(self.request_after, self.question_step)
+        elif self.scenario == "ask":
+            self.after(self.request_after, self.ask_step)
+        elif self.scenario == "plan":
+            self.after(self.request_after, self.plan_step)
         elif self.scenario == "burst":
             self.start_burst()
         elif self.scenario == "restart":
@@ -968,7 +1296,9 @@ class Mock:
             tool, command = PERMISSIONS[self._approval_index % len(PERMISSIONS)]
             self._approval_index += 1
             self.approvals.create(session["id"], "permission", tool, command,
-                                  ttl=self.request_expiry)
+                                  ttl=self.request_expiry,
+                                  harness=session.get("harness", ""),
+                                  cwd=session.get("cwd", ""))
         self.after(self.request_every, self.approval_step)
 
     def question_step(self):
@@ -978,8 +1308,33 @@ class Mock:
             session = self.rng.choice(pool)
             self.approvals.create(session["id"], "question", "AskUserQuestion",
                                   "", questions=copy.deepcopy(QUESTIONS),
-                                  ttl=self.request_expiry)
+                                  ttl=self.request_expiry,
+                                  harness=session.get("harness", ""),
+                                  cwd=session.get("cwd", ""))
         self.after(self.request_every, self.question_step)
+
+    def plan_step(self):
+        pool = [s for s in self.reachable_sessions()
+                if s.get("state") != "blocked"]
+        if pool:
+            session = self.rng.choice(pool)
+            self.approvals.create(session["id"], "plan", "ExitPlanMode", "",
+                                  plan=PLAN_TEXT, ttl=self.request_expiry,
+                                  harness=session.get("harness", ""),
+                                  cwd=session.get("cwd", ""))
+        self.after(self.request_every, self.plan_step)
+
+    def ask_step(self):
+        pool = [s for s in self.reachable_sessions()
+                if s.get("state") != "blocked"]
+        if pool:
+            session = self.rng.choice(pool)
+            self.approvals.create(session["id"], "question", "AskUserQuestion",
+                                  "", questions=copy.deepcopy(SINGLE_QUESTION),
+                                  ttl=self.request_expiry,
+                                  harness=session.get("harness", ""),
+                                  cwd=session.get("cwd", ""))
+        self.after(self.request_every, self.ask_step)
 
     def start_burst(self):
         harnesses = ["claude", "fcc-claude", "codex", "opencode", "agy"]
@@ -1549,6 +1904,20 @@ class Mock:
                 return {"surface": args[0]}
             if member in ("Heartbeat", "Shown"):
                 return {"token": args[0], "request": args[1] if len(args) > 1 else None}
+            if member == "DecideAlways":
+                evidence = args[2] if len(args) > 2 else ""
+                try:
+                    ev = json.loads(evidence)
+                    ev = {k: ev.get(k) for k in ("surface", "pointer",
+                                                 "msSinceShown")}
+                except (TypeError, ValueError):
+                    ev = {"bytes": len(str(evidence))}
+                return {"token": args[0], "request": args[1], "evidence": ev}
+            if member == "AnswerText":
+                return {"token": args[0], "request": args[1],
+                        "textChars": len(str(args[2]))}
+            if member == "RemoveRule":
+                return {"rule": args[0]}
             if member in ("Decide", "Answer"):
                 evidence = args[3] if len(args) > 3 else ""
                 try:
@@ -1852,6 +2221,36 @@ class Mock:
         self.log("answer", request=request_id, accepted=accepted,
                  exe=caller["exe"])
         invocation.return_value(GLib.Variant("(b)", (accepted,)))
+
+    def h_DecideAlways(self, params, invocation, caller):
+        token, request_id, evidence = params.unpack()
+        parse_json_object(evidence, "evidence")
+        reply = self.approvals.decide_always(token, request_id)
+        self.log("decide_always", request=request_id, allowed=reply["allowed"],
+                 rule=(reply["rule"] or {}).get("id"), why=reply["why"],
+                 exe=caller["exe"])
+        invocation.return_value(GLib.Variant(
+            "(s)", (json.dumps(reply, separators=(",", ":")),)))
+
+    def h_AnswerText(self, params, invocation, caller):
+        token, request_id, text, evidence = params.unpack()
+        parse_json_object(evidence, "evidence")
+        accepted = self.approvals.answer_text(token, request_id, text)
+        # The text is the user's: only its length goes to the log.
+        self.log("answer_text", request=request_id, textChars=len(str(text)),
+                 accepted=accepted, exe=caller["exe"])
+        invocation.return_value(GLib.Variant("(b)", (accepted,)))
+
+    def h_Rules(self, params, invocation, caller):
+        invocation.return_value(GLib.Variant(
+            "(s)", (self.approvals.rules_json(),)))
+
+    def h_RemoveRule(self, params, invocation, caller):
+        rule_id = params.unpack()[0]
+        removed = self.approvals.remove_rule(rule_id)
+        self.log("remove_rule", rule=rule_id, removed=removed,
+                 exe=caller["exe"])
+        invocation.return_value(GLib.Variant("(b)", (removed,)))
 
     def h_HandBack(self, params, invocation, caller):
         token, request_id = params.unpack()

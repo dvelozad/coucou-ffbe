@@ -1,4 +1,4 @@
-// The widget's configuration page: one category, the companion's settings.
+// The widget's configuration pages: the companion, the appearance, the agents' hooks.
 // i18n is injected by Plasma, so it is not declared in this file.
 // qmllint disable unqualified
 import QtQuick
@@ -14,5 +14,10 @@ ConfigModel {
         name: i18n("Appearance")
         icon: "preferences-desktop-color"
         source: "config/ConfigAppearance.qml"
+    }
+    ConfigCategory {
+        name: i18n("Agent hooks")
+        icon: "preferences-system-network-proxy"
+        source: "config/ConfigHooks.qml"
     }
 }

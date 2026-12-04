@@ -403,3 +403,145 @@ are not items. `tasks` is absent when the session has none.
   or, with no space, in a new space named after the folder; and on another
   machine through herdr. The first prompt is typed once herdr sees the agent
   ready.
+
+## Added in 1.6: rules, typed answers and plans
+
+All three are additive: `ContractVersion` reports `1.6`; a UI that checks only
+the major number keeps working.
+
+### Always allow
+
+`Approvals1.DecideAlways(token, request, evidence) -> s` allows the request like
+`Decide("allow")` and also records a **rule**, so the same request is allowed
+later without a card. Its one out-argument is JSON in every case:
+
+```json
+{ "allowed": true, "rule": Rule or null, "why": "rule made" }
+```
+
+`allowed` is true whenever the click was accepted, even when no rule was made
+(`rule` is then null and `why` says why), because that click allowed the request
+itself. A refused call (caller check, token, card not shown, under 600 ms, already
+resolved) answers `{ "allowed": false, "rule": null, "why": "…" }`; it never
+raises.
+
+```json
+{ "id": "rule-3f9a1c2b4d5e", "harness": "claude", "tool": "Bash",
+  "match": "cargo test", "cwd": "/home/…/coucou-ffbe",
+  "createdAt": "2026-12-04T10:12:00Z" }
+```
+
+- `match` is the exact command for any tool but Bash; for Bash it is the
+  command's first two words. A command whose first word is an interpreter or a
+  wrapper (`bash`, `sh`, `python`, `perl`, `node`, `sudo`, `env`, `timeout`, …),
+  or that starts with `VAR=value`, takes the whole command instead: a rule never
+  covers "any script run by python".
+- `cwd` is the project folder the request came from (the hook's `cwd`, trailing
+  slash removed). All four of `harness`, `tool`, `match` and `cwd` must be equal
+  for a rule to apply.
+- **No rule is ever made** for a command that contains `rm`, `sudo`/`doas`/`su`,
+  `curl`/`wget`/`ssh`, `git push`, `mkfs`, `dd`, a pipe, a redirection outside
+  the project folder, or a compound command (`;`, `&&`, `||`, `&`, newlines,
+  backticks, `$(…)`). The pipe and compound refusals are stricter than the
+  minimum this section requires, because the rule's match is only the command's
+  prefix: `cargo test | tee /etc/passwd` must not be reachable through a rule for
+  `cargo test`.
+- The checks run again on every matching request, not only when the rule is
+  made: a rule for `cargo test` does not allow `cargo test; rm -rf x`.
+- Rules are stored in `~/.config/coucou/allow-rules.json`, mode `0600`, written
+  atomically (`{"version":1,"rules":[…]}`; a bare array is also read). A file
+  that cannot be parsed is ignored and the daemon starts with no rules rather
+  than refusing every agent.
+
+`Approvals1.Rules() -> s` returns the rules as a JSON array of `Rule`.
+`Approvals1.RemoveRule(id) -> b` forgets one (caller-checked); false for an
+unknown id or a file that could not be written.
+
+**A request a rule matches is decided by the daemon at once, with no presenter
+and no card.** It is still announced first (`Requested`), and then
+`Resolved(id, "rule", ruleId)` follows. This is the one exception to "nothing
+approves without a click" (behaviour 3): the click was the rule's, made when the
+rule was created, and every rule can be seen in `Rules()` and removed. The relay
+is told `allow`, like any other allow.
+
+### A typed answer
+
+`Approvals1.AnswerText(token, request, text, evidence) -> b` answers a question
+with the text the user typed in its "Other…" field. The text is bounded at 2,000
+characters; control characters are removed and act as word separators
+(`"kde\nworktree"` becomes `"kde worktree"`). The relay is handed the same shape
+`Answer` produces, for a request that has one question:
+
+```json
+{ "answers": { "Which branch should I target?": "a branch nobody offered" } }
+```
+
+A request with several questions is answered with `Answer`, which carries every
+question's answer; `AnswerText` refuses it (false) rather than answering
+questions the user did not see. The text is never logged or signalled.
+
+### A plan
+
+When Claude Code's `PermissionRequest` is for `ExitPlanMode`, the Request is
+
+```json
+{ "id": "r-41", "session": "local/claude/…", "kind": "plan",
+  "tool": "ExitPlanMode", "command": null,
+  "plan": "## Plan\n\n1. …", "createdAt": "…", "expiresAt": "…",
+  "canHandBack": true }
+```
+
+`plan` is `tool_input.plan`, verbatim up to 12,000 characters (cut with an
+ellipsis), so a UI can show the plan with **Approve** / **Keep planning**.
+`Decide` allows or denies exactly as for a permission request, and the session's
+`blockedOn` is `approval`. A plan never becomes a rule: approving one is a
+decision about that plan.
+
+## Added in 1.6: plan usage
+
+`Usage1.Snapshot()` returns how much of each AI plan the user has is spent:
+
+```json
+{ "plans": [
+    { "id": "claude", "label": "Claude",
+      "windows": [ { "label": "5h", "usedPct": 41, "resetsAt": "2026-12-04T19:00:00Z" },
+                   { "label": "7d", "usedPct": 44, "resetsAt": "2026-12-09T08:00:00Z" } ],
+      "source": "statusline", "asOf": "2026-12-04T14:02:10Z", "stale": false },
+    { "id": "codex", "label": "Codex",
+      "windows": [ { "label": "5h", "usedPct": 12.5, "resetsAt": "2026-12-04T21:30:00Z" } ],
+      "source": "file", "asOf": "2026-12-04T14:01:55Z", "stale": false } ] }
+```
+
+- **A plan the user does not have is absent**, and so is one whose numbers
+  cannot be read: no source, no entry. The daemon never sends 0 % for "no data"
+  and never estimates a number.
+- `usedPct` is 0–100. A source that reports more than 100 (a plan over its
+  limit) is shown full.
+- `label` is short enough for a pill: `5h`, `7d`; another window length would be
+  `90m`, `1d`.
+- `resetsAt` is when that window starts again (RFC 3339 UTC).
+- **A window whose reset time has passed is left out**: the provider has reset
+  it, so the last number is no longer a reading of now. When that leaves no
+  window, the whole plan is absent — a stale week-old figure is never presented
+  as the current one.
+- `source` is `statusline` (Claude Code's status line, through
+  `coucou-hook --statusline`) or `file` (Codex's own session files under
+  `~/.codex/sessions`). The contract also names `api`; this version makes no
+  network call for usage, so nothing produces it.
+- `asOf` is when the provider produced the numbers — the status line's arrival,
+  or the timestamp of the Codex session event — not when they were read back
+  from the daemon's cache.
+- `stale` is true when `asOf` is more than 15 minutes old: the numbers are the
+  last known ones, and a UI can say so. It does not hide them.
+- `Changed(json)` carries the whole snapshot, exactly as `Snapshot` would
+  return it, and is emitted **at most once a minute**. A change that arrives
+  inside the minute is not dropped: the next tick after the minute sends it. The
+  first snapshot of a run is not a change; a UI asks for it with `Snapshot`.
+- Nothing here starts a process or opens a credential. Claude's numbers are
+  relayed by the hook; Codex's are in the file Codex itself writes. The daemon
+  keeps the last Claude numbers in `~/.local/share/coucou/kde-usage.json`
+  (0600) so a restart does not blank the gauge.
+
+`ContractVersion` reports `1.6` once a daemon serves this interface. The
+interface list at the top of this file is not amended in this section, because
+sections are appended: the merge adds `org.coucou.Usage1` (1.6) there.
