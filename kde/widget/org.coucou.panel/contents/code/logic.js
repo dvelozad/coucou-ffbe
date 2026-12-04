@@ -11,6 +11,22 @@ function acceptsContract(version) {
     return major === 1;
 }
 
+/**
+ * Whether a D-Bus error means "this daemon does not have that interface".
+ *
+ * CONTRACT.md names org.freedesktop.DBus.Error.UnknownInterface for a 1.1
+ * interface a daemon does not serve yet, but GDBus (and therefore the mock)
+ * answers UnknownMethod whose message says "No such interface" when the object
+ * exists without it. Both mean the same thing to a UI: hide that part.
+ */
+function interfaceMissing(errorName, message) {
+    var name = String(errorName === undefined || errorName === null ? "" : errorName);
+    if (name.indexOf("UnknownInterface") >= 0)
+        return true;
+    return name.indexOf("UnknownMethod") >= 0
+        && /no such interface/i.test(String(message === undefined || message === null ? "" : message));
+}
+
 // ── Sessions ─────────────────────────────────────────────────────────────────
 
 /** A session that left (state "gone") is not listed. */

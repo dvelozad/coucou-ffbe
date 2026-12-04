@@ -9,6 +9,9 @@ import QtQuick
 import org.kde.plasma.workspace.dbus as DBus
 import org.kde.plasma.plasma5support as P5Support
 import "../code/logic.js" as Logic
+import "../code/chat.js" as Chat
+import "../code/drop.js" as Drop
+import "../code/voice.js" as Voice
 
 Item {
     id: daemon
@@ -41,6 +44,43 @@ Item {
     // Settings the daemon serves (Daemon1.GetSettings); {} when it does not.
     property var settings: ({})
 
+    // ── Contract 1.1: chat, storage, voice ───────────────────────────────────
+    // "unknown" until the daemon answers, "ok" when it does, "absent" when it
+    // replies UnknownInterface: the UI hides an interface it cannot have rather
+    // than showing a broken page.
+    property string chatState: "unknown"
+    property string storageState: "unknown"
+    property string voiceState: "unknown"
+    readonly property bool chatAvailable: chatState === "ok"
+    readonly property bool storageAvailable: storageState === "ok"
+    readonly property bool voiceAvailable: voiceState === "ok"
+
+    property var chatModels: []
+    property string chatModel: ""
+    property var chatTurns: []
+    property var chatAttachments: []
+    property string chatStreamTurn: ""
+    property string chatError: ""
+    property string deltaNotedFor: ""
+
+    property var storageProviders: []
+    property var storageProjects: []
+    property var recentFiles: []
+    property var projectRecents: ({})
+    // The drop sheet's job: one transfer at a time, the way a user drops one
+    // set of files; retry flags and the last request live with it.
+    property var transfer: ({})
+    // Destination paths from finished FileTo jobs, per source path: they are
+    // what "Copy share link" works on.
+    property var copiedTo: ({})
+
+    property var voiceStatus: ({})
+    property var dictations: []
+    property var dictationText: ({})
+    property var meetings: []
+    property string voiceNotice: ""
+    property string voiceError: ""
+
     // The tree is only built while something shows it (the popup); the panel
     // needs the summary alone, so a burst of changes stays cheap.
     property bool wantsTree: false
@@ -65,6 +105,9 @@ Item {
     signal requestArrived(var request)
     signal launched(string session)
     signal launchFailed(string message)
+    signal shareLinkReady(string url, string path)
+    signal chatReplied()
+    signal chatReplyFailed()
 
     // ── Instrumentation ──────────────────────────────────────────────────────
     // Lifecycle facts only (ids, kinds, counts, durations): never text, titles
@@ -90,7 +133,8 @@ Item {
         DBus.SessionBus.asyncCall(message, function (reply) {
             if (reply.isError) {
                 const name = reply.error ? String(reply.error.name) : "?";
-                if (err) err(name);
+                const text = reply.error && reply.error.message ? String(reply.error.message) : "";
+                if (err) err(name, text);
                 else note({ ev: "call_error", member: member, error: name });
                 return;
             }
@@ -100,7 +144,8 @@ Item {
             if (ok) ok(value);
         }, function (reply) {
             const name = reply && reply.error ? String(reply.error.name) : "?";
-            if (err) err(name);
+            const text = reply && reply.error && reply.error.message ? String(reply.error.message) : "";
+            if (err) err(name, text);
             else note({ ev: "call_reject", member: member, error: name });
         });
     }
@@ -121,10 +166,16 @@ Item {
                 daemon.loadHarnesses();
                 daemon.loadSettings();
                 daemon.refreshCompanion();
+                daemon.loadChat();
+                daemon.loadStorage();
+                daemon.loadVoice();
                 daemon.note({ ev: "name_up" });
             } else {
                 daemon.token = "";
                 daemon.clearAll();
+                daemon.chatState = "unknown";
+                daemon.storageState = "unknown";
+                daemon.voiceState = "unknown";
                 daemon.note({ ev: "name_down" });
             }
         }
@@ -256,6 +307,24 @@ Item {
         daemon.screenSession = "";
         daemon.screenText = "";
         daemon.screenError = "";
+        daemon.chatModels = [];
+        daemon.chatModel = "";
+        daemon.chatTurns = [];
+        daemon.chatAttachments = [];
+        daemon.chatStreamTurn = "";
+        daemon.chatError = "";
+        daemon.storageProviders = [];
+        daemon.storageProjects = [];
+        daemon.recentFiles = [];
+        daemon.projectRecents = ({});
+        daemon.transfer = ({});
+        daemon.copiedTo = ({});
+        daemon.voiceStatus = ({});
+        daemon.dictations = [];
+        daemon.dictationText = ({});
+        daemon.meetings = [];
+        daemon.voiceNotice = "";
+        daemon.voiceError = "";
         daemon.touch();
     }
 
@@ -599,6 +668,645 @@ Item {
         });
     }
 
+    // ── Chat (Chat1) ─────────────────────────────────────────────────────────
+    // The conversation is "" (the contract's main one). The daemon streams into
+    // an assistant turn that History already carries, so the view only has to
+    // append Delays and re-read History when a turn it never saw starts.
+    function isUnknownInterface(errorName, message) {
+        return Logic.interfaceMissing(errorName, message);
+    }
+
+    function loadChat() {
+        if (!daemon.registered || daemon.chatState === "absent")
+            return;
+        daemon.call("org.coucou.Chat1", "Models", [], function (json) {
+            const list = parseArray(json);
+            if (list === null)
+                return;
+            daemon.chatModels = list;
+            daemon.chatModel = Chat.currentModel(list);
+            daemon.chatState = "ok";
+            daemon.note({ ev: "chat_models", count: list.length,
+                          available: list.filter(function (m) { return m && m.available !== false; }).length });
+        }, function (error, message) {
+            daemon.interfaceFailed("chat", error, message, "Chat1.Models");
+        });
+        daemon.chatHistory();
+    }
+
+    function chatHistory() {
+        if (!daemon.registered)
+            return;
+        daemon.call("org.coucou.Chat1", "History", [""], function (json) {
+            let data = null;
+            try {
+                data = JSON.parse(String(json));
+            } catch (e) {
+                daemon.note({ ev: "chat_history_parse" });
+                return;
+            }
+            if (!data || typeof data !== "object")
+                return;
+            daemon.chatTurns = Array.isArray(data.turns) ? data.turns : [];
+            if (data.model !== undefined && data.model !== null && String(data.model) !== "")
+                daemon.chatModel = String(data.model);
+            daemon.chatState = "ok";
+            daemon.chatError = "";
+            daemon.chatStreamTurn = Chat.streamingTurn(daemon.chatTurns);
+            daemon.note({ ev: "chat_history", turns: daemon.chatTurns.length,
+                          streaming: daemon.chatStreamTurn !== "" });
+        }, function (error, message) {
+            daemon.interfaceFailed("chat", error, message, "Chat1.History");
+        });
+    }
+
+    function parseArray(json) {
+        let list = null;
+        try {
+            list = JSON.parse(String(json));
+        } catch (e) {
+            return null;
+        }
+        return Array.isArray(list) ? list : null;
+    }
+
+    /** One interface answered UnknownInterface: hide its UI until a restart. */
+    function interfaceFailed(which, error, message, where) {
+        if (daemon.isUnknownInterface(error, message)) {
+            if (which === "chat") daemon.chatState = "absent";
+            else if (which === "storage") daemon.storageState = "absent";
+            else if (which === "voice") daemon.voiceState = "absent";
+            daemon.note({ ev: "interface", name: which, available: false });
+        } else {
+            // The error's text can name a file or a path; only its name is safe.
+            daemon.note({ ev: "call_error", where: where, error: String(error || "?") });
+        }
+    }
+
+    function chatSend() {
+        if (daemon.chatModel === "" && daemon.chatModels.length === 0)
+            return false;
+        const text = Chat.cleanMessage(daemon.chatDraftText);
+        if (text === "")
+            return false;
+        daemon.chatError = "";
+        daemon.call("org.coucou.Chat1", "Send",
+                    ["", text, daemon.chatAttachments.slice(), daemon.chatModel],
+                    function (turn) {
+            const id = String(turn === undefined || turn === null ? "" : turn);
+            if (id !== "")
+                daemon.chatStreamTurn = id;
+            daemon.chatDraftText = "";
+            daemon.note({ ev: "chat_send", turn: id, chars: text.length,
+                          attachments: daemon.chatAttachments.length });
+            daemon.chatHistory();
+        }, function (error, message) {
+            if (daemon.isUnknownInterface(error, message)) {
+                daemon.interfaceFailed("chat", error, message, "Chat1.Send");
+                return;
+            }
+            daemon.chatError = String(message || error || "");
+            daemon.note({ ev: "chat_send_error", error: String(error || "?"),
+                          chars: String(message || "").length });
+        });
+        return true;
+    }
+
+    // The draft box's text is owned here so a page reload (page switch) does
+    // not lose what was typed.
+    property string chatDraftText: ""
+
+    function chatStop() {
+        const turn = daemon.chatStreamTurn !== "" ? daemon.chatStreamTurn : Chat.streamingTurn(daemon.chatTurns);
+        if (turn === "")
+            return;
+        daemon.call("org.coucou.Chat1", "Stop", [turn], function () {
+            daemon.note({ ev: "chat_stop", turn: turn });
+        }, function (error, message) {
+            daemon.note({ ev: "chat_stop_error", error: String(error || "?") });
+        });
+    }
+
+    function chatReset() {
+        daemon.call("org.coucou.Chat1", "Reset", [""], function () {
+            daemon.chatAttachments = [];
+            daemon.chatError = "";
+            daemon.chatStreamTurn = "";
+            daemon.note({ ev: "chat_reset" });
+            daemon.chatHistory();
+        }, function (error, message) {
+            daemon.interfaceFailed("chat", error, message, "Chat1.Reset");
+        });
+    }
+
+    function chatSetModel(modelId) {
+        const id = String(modelId === undefined || modelId === null ? "" : modelId);
+        if (id === "" || id === daemon.chatModel)
+            return;
+        daemon.call("org.coucou.Chat1", "SetModel", [id], function () {
+            daemon.chatModel = id;
+            daemon.chatError = "";
+            daemon.note({ ev: "chat_model", id: id });
+            // Models is where `current` moves; read it again.
+            daemon.loadChat();
+        }, function (error, message) {
+            if (daemon.isUnknownInterface(error, message)) {
+                daemon.interfaceFailed("chat", error, message, "Chat1.SetModel");
+                return;
+            }
+            daemon.chatError = String(message || error || "");
+            daemon.note({ ev: "chat_model_error", error: String(error || "?") });
+        });
+    }
+
+    function chatAttach(paths) {
+        const added = daemon.chatAttachments.slice();
+        (paths || []).forEach(function (path) {
+            if (String(path) !== "" && added.indexOf(String(path)) < 0)
+                added.push(String(path));
+        });
+        daemon.chatAttachments = added;
+        daemon.note({ ev: "chat_attach", count: added.length });
+    }
+
+    function chatDetach(path) {
+        const wanted = String(path === undefined || path === null ? "" : path);
+        daemon.chatAttachments = daemon.chatAttachments.filter(function (p) { return p !== wanted; });
+    }
+
+    // Delta, Done, Failed. A turn we have never seen came from another surface
+    // (a phone, or a dictation): re-read History once, not once per chunk.
+    function onChatDelta(turn, text) {
+        const id = String(turn || "");
+        if (daemon.deltaNotedFor !== id) {
+            daemon.deltaNotedFor = id;
+            daemon.note({ ev: "chat_delta", turn: id,
+                          chars: String(text === undefined || text === null ? "" : text).length });
+        }
+        if (!Chat.hasTurn(daemon.chatTurns, id)) {
+            if (daemon.chatStreamTurn !== id) {
+                daemon.chatStreamTurn = id;
+                chatUnknownTimer.restart();
+            }
+            return;
+        }
+        daemon.chatTurns = Chat.appendDelta(daemon.chatTurns, id, text);
+        if (daemon.chatStreamTurn === "")
+            daemon.chatStreamTurn = id;
+    }
+
+    Timer {
+        id: chatUnknownTimer
+        interval: 250
+        onTriggered: daemon.chatHistory()
+    }
+
+    function onChatDone(turn, json) {
+        const id = String(turn || "");
+        let payload = null;
+        try {
+            payload = JSON.parse(String(json));
+        } catch (e) {
+            payload = null;
+        }
+        if (!Chat.hasTurn(daemon.chatTurns, id)) {
+            chatUnknownTimer.restart();
+        } else {
+            daemon.chatTurns = Chat.completeTurn(daemon.chatTurns, id, payload);
+        }
+        if (daemon.chatStreamTurn === id)
+            daemon.chatStreamTurn = "";
+        daemon.note({ ev: "chat_done", turn: id,
+                      chars: payload && typeof payload.text === "string" ? payload.text.length : 0,
+                      stopped: payload && payload.stopped === true });
+        daemon.chatReplied();
+    }
+
+    function onChatFailed(turn, error) {
+        const id = String(turn || "");
+        if (Chat.hasTurn(daemon.chatTurns, id))
+            daemon.chatTurns = Chat.failTurn(daemon.chatTurns, id, error);
+        if (daemon.chatStreamTurn === id)
+            daemon.chatStreamTurn = "";
+        daemon.chatError = String(error || "");
+        daemon.note({ ev: "chat_failed", turn: id });
+        daemon.chatReplyFailed();
+    }
+
+    // ── Storage (Storage1) ───────────────────────────────────────────────────
+    function loadStorage() {
+        if (!daemon.registered || daemon.storageState === "absent")
+            return;
+        daemon.call("org.coucou.Storage1", "Status", [], function (json) {
+            let data = null;
+            try {
+                data = JSON.parse(String(json));
+            } catch (e) {
+                return;
+            }
+            if (!data || typeof data !== "object")
+                return;
+            daemon.storageProviders = Array.isArray(data.providers) ? data.providers : [];
+            daemon.storageState = "ok";
+            daemon.note({ ev: "storage", providers: daemon.storageProviders.length });
+        }, function (error, message) {
+            daemon.interfaceFailed("storage", error, message, "Storage1.Status");
+        });
+        daemon.call("org.coucou.Storage1", "Projects", [], function (json) {
+            const list = daemon.parseArray(json);
+            if (list === null)
+                return;
+            daemon.storageProjects = list;
+            daemon.storageState = "ok";
+            daemon.note({ ev: "storage_projects", count: list.length });
+            daemon.loadProjectRecents();
+        }, function (error, message) {
+            daemon.interfaceFailed("storage", error, message, "Storage1.Projects");
+        });
+        daemon.call("org.coucou.Storage1", "Recent", ["", 5], function (json) {
+            const list = daemon.parseArray(json);
+            if (list === null)
+                return;
+            daemon.recentFiles = list;
+            daemon.note({ ev: "storage_recent", count: list.length });
+        }, function (error, message) {
+            daemon.interfaceFailed("storage", error, message, "Storage1.Recent");
+        });
+    }
+
+    /** Three newest files per project, for the card next to a workspace. */
+    function loadProjectRecents() {
+        const projects = daemon.storageProjects.slice(0, 12);
+        projects.forEach(function (project) {
+            if (!project || String(project.id || "") === "")
+                return;
+            daemon.call("org.coucou.Storage1", "Recent", [String(project.id), 3], function (json) {
+                const list = daemon.parseArray(json);
+                if (list === null)
+                    return;
+                const next = {};
+                for (const key in daemon.projectRecents)
+                    next[key] = daemon.projectRecents[key];
+                next[String(project.id)] = list;
+                daemon.projectRecents = next;
+            }, function (error, message) {
+                daemon.interfaceFailed("storage", error, message, "Storage1.Recent");
+            });
+        });
+    }
+
+    /** FileTo: copy a dropped file into a project's cloud folder. */
+    function fileTo(files, project, subdir, optionsJson) {
+        const paths = (files || []).map(String).filter(function (p) { return p !== ""; });
+        if (paths.length === 0 || String(project || "") === "")
+            return false;
+        daemon.startTransfer({
+            kind: "project", files: paths, project: String(project),
+            subdir: String(subdir || ""), target: "",
+            options: String(optionsJson || Drop.transferOptions())
+        });
+        daemon.call("org.coucou.Storage1", "FileTo",
+                    [paths, String(project), String(subdir || ""),
+                     daemon.transfer.options],
+                    function (job) {
+            daemon.transferRunning(String(job === undefined || job === null ? "" : job));
+        }, function (error, message) {
+            daemon.transferRefused(error, message);
+        });
+        return true;
+    }
+
+    /** Upload: copy a dropped file to a provider path such as gdrive:Shared/x. */
+    function upload(files, target, optionsJson) {
+        const paths = (files || []).map(String).filter(function (p) { return p !== ""; });
+        const where = String(target || "");
+        if (paths.length === 0 || where.indexOf(":") < 0)
+            return false;
+        daemon.startTransfer({
+            kind: "upload", files: paths, project: "", subdir: "", target: where,
+            options: String(optionsJson || Drop.transferOptions())
+        });
+        daemon.call("org.coucou.Storage1", "Upload", [paths, where, daemon.transfer.options],
+                    function (job) {
+            daemon.transferRunning(String(job === undefined || job === null ? "" : job));
+        }, function (error, message) {
+            daemon.transferRefused(error, message);
+        });
+        return true;
+    }
+
+    function startTransfer(request) {
+        daemon.transfer = {
+            job: "", kind: request.kind, files: request.files,
+            project: request.project, subdir: request.subdir, target: request.target,
+            options: request.options, state: "sending", percent: 0,
+            message: "", flag: "", done: null
+        };
+    }
+
+    function transferRunning(job) {
+        const next = {};
+        for (const key in daemon.transfer)
+            next[key] = daemon.transfer[key];
+        next.job = String(job);
+        next.state = "running";
+        next.percent = 0;
+        daemon.transfer = next;
+        daemon.note({ ev: "job", job: next.job, state: "running",
+                      files: next.files.length });
+    }
+
+    /** A refusal is not a failure: the sheet asks for the missing confirmation. */
+    function transferRefused(error, message) {
+        const refused = Drop.refusal(error, message);
+        const next = {};
+        for (const key in daemon.transfer)
+            next[key] = daemon.transfer[key];
+        next.job = "";
+        next.state = refused === null ? "error" : "refused";
+        next.flag = refused === null ? "" : refused.flag;
+        next.message = String(message || error || "");
+        daemon.transfer = next;
+        daemon.note({ ev: "job", state: next.state, flag: next.flag,
+                      error: String(error || "?"), files: next.files.length });
+    }
+
+    /** "Send anyway": the same transfer with the confirmation the daemon asked for. */
+    function retryTransfer(flag) {
+        const t = daemon.transfer;
+        if (!t || !t.files || t.files.length === 0)
+            return false;
+        const options = Drop.optionsWithFlag(t.options, String(flag || ""));
+        if (t.kind === "project")
+            return daemon.fileTo(t.files, t.project, t.subdir, options);
+        return daemon.upload(t.files, t.target, options);
+    }
+
+    function onJobProgress(job, json) {
+        let data = null;
+        try {
+            data = JSON.parse(String(json));
+        } catch (e) {
+            return;
+        }
+        if (!data)
+            return;
+        daemon.note({ ev: "job_progress", job: String(data.job || job || ""),
+                      percent: Drop.progressPercent(data) });
+        if (String(data.job || job) !== String(daemon.transfer.job || ""))
+            return;
+        const next = {};
+        for (const key in daemon.transfer)
+            next[key] = daemon.transfer[key];
+        next.percent = Drop.progressPercent(data);
+        next.file = String(data.file || "");
+        daemon.transfer = next;
+    }
+
+    function onJobDone(job, json) {
+        let data = null;
+        try {
+            data = JSON.parse(String(json));
+        } catch (e) {
+            data = null;
+        }
+        const finished = data || {};
+        const files = Array.isArray(finished.files) ? finished.files : [];
+        const copied = {};
+        for (const key in daemon.copiedTo)
+            copied[key] = daemon.copiedTo[key];
+        files.forEach(function (file) {
+            if (file && file.from && file.to)
+                copied[String(file.from)] = String(file.to);
+        });
+        daemon.copiedTo = copied;
+        daemon.note({ ev: "job_done", job: String(job || ""),
+                      ok: finished.ok !== false, files: files.length });
+        if (String(job || "") !== String(daemon.transfer.job || ""))
+            return;
+        const next = {};
+        for (const key in daemon.transfer)
+            next[key] = daemon.transfer[key];
+        next.state = finished.ok === false ? "error" : "done";
+        next.percent = finished.ok === false ? next.percent : 100;
+        next.done = files;
+        next.message = finished.ok === false ? String(finished.error || "") : "";
+        daemon.transfer = next;
+        daemon.loadStorage();
+    }
+
+    function shareLink(path) {
+        const file = String(path === undefined || path === null ? "" : path);
+        if (file === "")
+            return;
+        daemon.call("org.coucou.Storage1", "ShareLink", [file], function (url) {
+            const link = String(url === undefined || url === null ? "" : url);
+            daemon.note({ ev: "share_link", chars: link.length });
+            daemon.shareLinkReady(link, file);
+        }, function (error, message) {
+            daemon.interfaceFailed("storage", error, message, "Storage1.ShareLink");
+            daemon.note({ ev: "share_link_error", error: String(error || "?") });
+        });
+    }
+
+    function reveal(path) {
+        if (String(path || "") === "")
+            return;
+        daemon.call("org.coucou.Storage1", "Reveal", [String(path)], function () {
+        }, function (error, message) {
+            daemon.interfaceFailed("storage", error, message, "Storage1.Reveal");
+        });
+    }
+
+    /** Copy dropped files into a session's prompt (not submitted). */
+    function dropFiles(sessionId, paths) {
+        const id = String(sessionId || "");
+        const files = (paths || []).map(String).filter(function (p) { return p !== ""; });
+        if (id === "" || files.length === 0)
+            return false;
+        daemon.call("org.coucou.Sessions1", "DropFiles", [id, files], function () {
+            daemon.note({ ev: "drop_files", session: id, files: files.length });
+        }, function (error, message) {
+            daemon.fail("drop_files", error);
+            daemon.note({ ev: "drop_files_error", error: String(error || "?") });
+        });
+        return true;
+    }
+
+    // ── Voice (Voice1) ───────────────────────────────────────────────────────
+    function loadVoice() {
+        if (!daemon.registered || daemon.voiceState === "absent")
+            return;
+        daemon.call("org.coucou.Voice1", "Status", [], function (json) {
+            const data = daemon.parseObject(json);
+            if (data === null)
+                return;
+            daemon.voiceStatus = data;
+            daemon.voiceState = "ok";
+            daemon.note({ ev: "voice", hex: String(data.hex || ""),
+                          state: Voice.stateOf(data), meetings: daemon.meetings.length });
+        }, function (error, message) {
+            daemon.interfaceFailed("voice", error, message, "Voice1.Status");
+        });
+        daemon.voiceHistory(false);
+        daemon.voiceMeetings();
+    }
+
+    function parseObject(json) {
+        let data = null;
+        try {
+            data = JSON.parse(String(json));
+        } catch (e) {
+            return null;
+        }
+        return data && typeof data === "object" ? data : null;
+    }
+
+    /**
+     * Dictations without their text unless the user expands one: `withText`
+     * is only turned on by that click, and text is kept in memory only.
+     */
+    function voiceHistory(withText) {
+        daemon.call("org.coucou.Voice1", "History", ["", 20, withText === true],
+                    function (json) {
+            const list = daemon.parseArray(json);
+            if (list === null)
+                return;
+            if (withText === true) {
+                const texts = {};
+                list.forEach(function (entry) {
+                    if (entry && typeof entry.text === "string")
+                        texts[Voice.dictationKey(entry)] = entry.text;
+                });
+                daemon.dictationText = texts;
+            }
+            daemon.dictations = list.map(Voice.dictationRow);
+            daemon.voiceState = "ok";
+            daemon.note({ ev: "voice_history", count: list.length, text: withText === true });
+        }, function (error, message) {
+            daemon.interfaceFailed("voice", error, message, "Voice1.History");
+        });
+    }
+
+    function voiceMeetings() {
+        daemon.call("org.coucou.Voice1", "Meetings", ["", 20], function (json) {
+            const list = daemon.parseArray(json);
+            if (list === null)
+                return;
+            daemon.meetings = list.map(Voice.meetingRow);
+            daemon.voiceState = "ok";
+            daemon.note({ ev: "voice_meetings", count: list.length });
+        }, function (error, message) {
+            daemon.interfaceFailed("voice", error, message, "Voice1.Meetings");
+        });
+    }
+
+    /** Microphone click: start where the user is looking; the second click stops. */
+    function toggleDictation(target) {
+        if (!daemon.voiceAvailable)
+            return;
+        const phase = Voice.stateOf(daemon.voiceStatus);
+        if (phase === "recording") {
+            daemon.stopDictation();
+            return;
+        }
+        if (phase === "transcribing")
+            return;
+        if (!Voice.hexRunning(daemon.voiceStatus)) {
+            daemon.voiceNotice = "hex-missing";
+            daemon.note({ ev: "dictation", state: "unavailable", target: "none" });
+            return;
+        }
+        const where = String(target || "");
+        if (where === "") {
+            daemon.voiceNotice = "no-target";
+            return;
+        }
+        daemon.voiceNotice = "";
+        daemon.voiceError = "";
+        daemon.call("org.coucou.Voice1", "StartDictation", [where], function () {
+            daemon.note({ ev: "dictation", state: "recording",
+                          target: Voice.targetKind(where) });
+        }, function (error, message) {
+            if (daemon.isUnknownInterface(error, message)) {
+                daemon.interfaceFailed("voice", error, message, "Voice1.StartDictation");
+                return;
+            }
+            daemon.voiceError = String(message || error || "");
+            daemon.note({ ev: "dictation_error", error: String(error || "?") });
+        });
+    }
+
+    function stopDictation() {
+        daemon.call("org.coucou.Voice1", "StopDictation", [], function (result) {
+            let data = null;
+            try {
+                data = JSON.parse(String(result));
+            } catch (e) {
+                data = null;
+            }
+            const ok = data ? data.ok === true : false;
+            const delivered = data ? String(data.delivered || "") : "";
+            daemon.note({ ev: "dictation", state: "stopped", ok: ok,
+                          delivered: delivered });
+            daemon.voiceError = ok ? "" : (data && data.error ? String(data.error) : "");
+            // A chat dictation starts a chat turn; read it, never copy its text.
+            if (delivered === "chat")
+                daemon.chatHistory();
+            daemon.loadVoice();
+        }, function (error, message) {
+            daemon.voiceError = String(message || error || "");
+            daemon.note({ ev: "dictation_error", error: String(error || "?") });
+        });
+    }
+
+    function cancelDictation() {
+        daemon.call("org.coucou.Voice1", "CancelDictation", [], function () {
+            daemon.note({ ev: "dictation", state: "cancelled" });
+            daemon.loadVoice();
+        }, function (error) {
+            daemon.note({ ev: "dictation_error", error: String(error || "?") });
+        });
+    }
+
+    function onVoiceState(json) {
+        const data = daemon.parseObject(json);
+        if (data === null)
+            return;
+        daemon.voiceStatus = data;
+        daemon.voiceState = "ok";
+        daemon.note({ ev: "voice_state", state: Voice.stateOf(data),
+                      hex: String(data.hex || "") });
+        // When a dictation ends without the widget asking (a shortcut), the chat
+        // may have gained a turn.
+        if (Voice.stateOf(data) === "idle" && daemon.chatState === "ok")
+            daemon.chatHistory();
+    }
+
+    function meetingToProject(meetingId, projectId) {
+        const meeting = String(meetingId || "");
+        const project = String(projectId || "");
+        if (meeting === "" || project === "")
+            return false;
+        daemon.call("org.coucou.Voice1", "MeetingToProject", [meeting, project],
+                    function (job) {
+            daemon.note({ ev: "meeting_saved", job: String(job || ""), project: project });
+            daemon.loadStorage();
+        }, function (error, message) {
+            daemon.interfaceFailed("voice", error, message, "Voice1.MeetingToProject");
+            daemon.voiceError = String(message || error || "");
+        });
+        return true;
+    }
+
+    function openHex() {
+        daemon.call("org.coucou.Voice1", "OpenHex", [""], function () {
+            daemon.note({ ev: "voice", action: "open_hex" });
+        }, function (error, message) {
+            daemon.interfaceFailed("voice", error, message, "Voice1.OpenHex");
+        });
+    }
+
     // ── Starting the service ─────────────────────────────────────────────────
     // executable engine the old widget used.
     P5Support.DataSource {
@@ -707,5 +1415,37 @@ Item {
         iface: "org.coucou.Harnesses1"
         enabled: daemon.registered
         onChanged: function () { daemon.loadHarnesses() }
+    }
+
+    Watcher {
+        id: chatWatch
+        service: daemon.service
+        path: daemon.objectPath
+        iface: "org.coucou.Chat1"
+        enabled: daemon.registered
+        onChatDelta: function (turn, text) { daemon.onChatDelta(turn, text) }
+        onChatDone: function (turn, json) { daemon.onChatDone(turn, json) }
+        onChatFailed: function (turn, error) { daemon.onChatFailed(turn, error) }
+    }
+
+    Watcher {
+        id: storageWatch
+        service: daemon.service
+        path: daemon.objectPath
+        iface: "org.coucou.Storage1"
+        enabled: daemon.registered
+        // Storage1.Changed has no arguments: it means "read them again".
+        onChanged: function () { daemon.loadStorage() }
+        onJobProgress: function (job, json) { daemon.onJobProgress(job, json) }
+        onJobDone: function (job, json) { daemon.onJobDone(job, json) }
+    }
+
+    Watcher {
+        id: voiceWatch
+        service: daemon.service
+        path: daemon.objectPath
+        iface: "org.coucou.Voice1"
+        enabled: daemon.registered
+        onStateChanged: function (json) { daemon.onVoiceState(json) }
     }
 }

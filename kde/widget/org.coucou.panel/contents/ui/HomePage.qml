@@ -11,6 +11,7 @@ import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
 import "../code/logic.js" as Logic
 import "../code/anim.js" as Anim
+import "../code/drop.js" as Drop
 
 Item {
     id: home
@@ -77,6 +78,123 @@ Item {
             wrapMode: Text.Wrap
         }
 
+        // Storage: the providers and the few newest files, with the three
+        // things one does with a result (open, reveal, share). A daemon that
+        // does not serve Storage1 shows no card at all.
+        Rectangle {
+            id: storageCard
+            Layout.fillWidth: true
+            visible: home.daemon !== null && home.daemon.storageAvailable
+            implicitHeight: storageColumn.implicitHeight + Kirigami.Units.smallSpacing * 2
+            radius: Kirigami.Units.smallSpacing
+            color: Kirigami.Theme.alternateBackgroundColor
+
+            ColumnLayout {
+                id: storageColumn
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Kirigami.Units.smallSpacing
+                spacing: Kirigami.Units.smallSpacing / 2
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Kirigami.Units.smallSpacing
+
+                    PlasmaComponents.Label {
+                        text: i18n("Storage")
+                        font.bold: true
+                    }
+                    Item { Layout.fillWidth: true }
+                    PlasmaComponents.ToolButton {
+                        icon.name: "view-refresh"
+                        text: i18n("Refresh")
+                        display: PlasmaComponents.AbstractButton.IconOnly
+                        onClicked: home.daemon.loadStorage()
+                    }
+                }
+
+                Repeater {
+                    model: home.daemon !== null ? home.daemon.storageProviders : []
+
+                    RowLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: Kirigami.Units.smallSpacing
+
+                        StateDot {
+                            token: Drop.providerToken(String(modelData.state || ""))
+                        }
+                        PlasmaComponents.Label {
+                            text: String(modelData.label || modelData.id || "")
+                            font.bold: true
+                        }
+                        PlasmaComponents.Label {
+                            Layout.fillWidth: true
+                            text: Drop.providerNote(modelData)
+                            opacity: 0.7
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+
+                PlasmaComponents.Label {
+                    Layout.fillWidth: true
+                    visible: home.daemon !== null && home.daemon.storageAvailable
+                             && home.daemon.storageProviders.length === 0
+                    text: i18n("No cloud storage found")
+                    opacity: 0.6
+                }
+
+                PlasmaComponents.Label {
+                    Layout.fillWidth: true
+                    visible: home.daemon !== null && home.daemon.recentFiles.length > 0
+                    text: i18n("Recent files")
+                    opacity: 0.7
+                }
+
+                Repeater {
+                    model: home.daemon !== null ? home.daemon.recentFiles : []
+
+                    RowLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: Kirigami.Units.smallSpacing
+
+                        PlasmaComponents.Label {
+                            Layout.fillWidth: true
+                            text: Drop.basename(String(modelData.path || ""))
+                            elide: Text.ElideMiddle
+                        }
+                        PlasmaComponents.Label {
+                            text: Drop.sizeText(modelData.size)
+                            opacity: 0.55
+                        }
+                        PlasmaComponents.ToolButton {
+                            icon.name: "document-open"
+                            text: i18n("Open")
+                            display: PlasmaComponents.AbstractButton.IconOnly
+                            onClicked: Qt.openUrlExternally("file://" + encodeURI(String(modelData.path || "")))
+                        }
+                        PlasmaComponents.ToolButton {
+                            icon.name: "system-file-manager"
+                            text: i18n("Show in folder")
+                            display: PlasmaComponents.AbstractButton.IconOnly
+                            onClicked: home.daemon.reveal(String(modelData.path || ""))
+                        }
+                        PlasmaComponents.ToolButton {
+                            icon.name: "insert-link"
+                            text: i18n("Copy share link")
+                            display: PlasmaComponents.AbstractButton.IconOnly
+                            visible: Drop.looksShared(String(modelData.path || ""))
+                                     || home.daemon.copiedTo[String(modelData.path || "")] !== undefined
+                            onClicked: home.daemon.shareLink(String(modelData.path || ""))
+                        }
+                    }
+                }
+            }
+        }
+
         ListView {
             id: tree
             Layout.fillWidth: true
@@ -102,6 +220,35 @@ Item {
                                                         rowDelegate.session,
                                                         Anim.localUnit(rowDelegate.session.id))
                                                   : ""
+                // The project a workspace maps to, and its newest results: the
+                // moment a session's workspace is a project the card shows what
+                // that project produced, without opening another page.
+                readonly property var project: {
+                    if (!rowDelegate.isWorkspace || home.daemon === null
+                            || rowDelegate.workspace === null)
+                        return null;
+                    // A session may name its project outright; otherwise the
+                    // workspace label (herdr's) is the project's own label.
+                    const sessions = rowDelegate.workspace.sessions || [];
+                    for (let i = 0; i < sessions.length; ++i) {
+                        const id = sessions[i] && sessions[i].project
+                                 ? String(sessions[i].project) : "";
+                        if (id !== "") {
+                            const bySession = Drop.projectById(home.daemon.storageProjects, id);
+                            if (bySession)
+                                return bySession;
+                        }
+                    }
+                    return Drop.projectForWorkspace(
+                        home.daemon.storageProjects,
+                        String(rowDelegate.workspace.label || ""));
+                }
+                readonly property var projectResults: {
+                    if (!rowDelegate.project || home.daemon === null)
+                        return [];
+                    const files = home.daemon.projectRecents[String(rowDelegate.project.id)] || [];
+                    return Drop.recentFiles(files, 2);
+                }
 
                 // ── A machine ────────────────────────────────────────────────
                 Item {
@@ -140,28 +287,98 @@ Item {
                 // ── A workspace ──────────────────────────────────────────────
                 Item {
                     width: rowDelegate.width
-                    height: visible ? workspaceRow.implicitHeight : 0
+                    height: visible ? workspaceCol.implicitHeight : 0
                     visible: rowDelegate.isWorkspace
                     opacity: rowDelegate.machine && rowDelegate.machine.reachable === false ? 0.6 : 1
 
-                    RowLayout {
-                        id: workspaceRow
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.leftMargin: Kirigami.Units.gridUnit
-                        spacing: Kirigami.Units.smallSpacing
+                    Column {
+                        id: workspaceCol
+                        width: parent.width
 
-                        PlasmaComponents.Label {
-                            text: rowDelegate.workspace ? String(rowDelegate.workspace.label) : ""
-                            font.bold: true
-                            opacity: 0.85
+                        RowLayout {
+                            id: workspaceRow
+                            x: Kirigami.Units.gridUnit
+                            width: parent.width - x
+                            spacing: Kirigami.Units.smallSpacing
+
+                            PlasmaComponents.Label {
+                                text: rowDelegate.workspace ? String(rowDelegate.workspace.label) : ""
+                                font.bold: true
+                                opacity: 0.85
+                            }
+                            PlasmaComponents.Label {
+                                visible: rowDelegate.workspace && rowDelegate.workspace.focused
+                                text: i18n("focused")
+                                opacity: 0.6
+                            }
+                            Item { Layout.fillWidth: true }
                         }
-                        PlasmaComponents.Label {
-                            visible: rowDelegate.workspace && rowDelegate.workspace.focused
-                            text: i18n("focused")
-                            opacity: 0.6
+
+                        // The project's newest results, when this workspace is
+                        // one of its folders.
+                        Item {
+                            width: parent.width
+                            height: rowDelegate.projectResults.length > 0
+                                    ? resultsColumn.implicitHeight : 0
+                            visible: rowDelegate.projectResults.length > 0
+
+                            Column {
+                                id: resultsColumn
+                                x: Kirigami.Units.gridUnit * 1.5
+                                width: parent.width - x
+
+                                PlasmaComponents.Label {
+                                    text: i18n("Recent results")
+                                    opacity: 0.6
+                                }
+
+                                Repeater {
+                                    model: rowDelegate.projectResults
+
+                                    Item {
+                                        required property var modelData
+                                        width: resultsColumn.width
+                                        height: resultRow.implicitHeight
+
+                                        RowLayout {
+                                            id: resultRow
+                                            width: parent.width
+                                            spacing: Kirigami.Units.smallSpacing
+
+                                            Kirigami.Icon {
+                                                source: "text-x-generic"
+                                                implicitWidth: Kirigami.Units.iconSizes.small
+                                                implicitHeight: implicitWidth
+                                                opacity: 0.65
+                                            }
+                                            PlasmaComponents.Label {
+                                                Layout.fillWidth: true
+                                                text: Drop.basename(String(modelData.path || ""))
+                                                elide: Text.ElideMiddle
+                                            }
+                                            PlasmaComponents.Label {
+                                                text: Drop.sizeText(modelData.size)
+                                                opacity: 0.55
+                                            }
+                                            PlasmaComponents.ToolButton {
+                                                icon.name: "document-open"
+                                                text: i18n("Open")
+                                                display: PlasmaComponents.AbstractButton.IconOnly
+                                                onClicked: Qt.openUrlExternally(
+                                                               "file://" + encodeURI(String(modelData.path || "")))
+                                            }
+                                            PlasmaComponents.ToolButton {
+                                                icon.name: "system-file-manager"
+                                                text: i18n("Show in folder")
+                                                display: PlasmaComponents.AbstractButton.IconOnly
+                                                onClicked: home.daemon.reveal(
+                                                               String(modelData.path || ""))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        Item { Layout.fillWidth: true }
                     }
                 }
 

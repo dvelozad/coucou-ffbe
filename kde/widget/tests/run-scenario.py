@@ -49,7 +49,8 @@ QML_ERROR = re.compile(
 BINDING_LOOP = re.compile(r"Binding loop")
 
 SCENARIO_SECONDS = {"calm": 12, "busy": 12, "approval": 16, "question": 14,
-                    "burst": 12, "restart": 15}
+                    "burst": 12, "restart": 15,
+                    "chat": 16, "storage": 16, "voice": 16}
 
 
 def which_wayland():
@@ -369,8 +370,72 @@ class Runner:
                 problems.append("the card stayed in the popup after Resolved")
             facts["cardClosed"] = hidden is not None
         else:
-            # Let the scenario run its course (calm/busy/burst/restart).
+            # Let the scenario run its course (calm/busy/burst/chat/storage/
+            # voice/restart).
             time.sleep(max(2, self.seconds - 4))
+
+        if self.scenario == "chat":
+            models = [n for n in self.notes() if n.get("ev") == "chat_models"]
+            histories = [n for n in self.notes() if n.get("ev") == "chat_history"]
+            deltas = [n for n in self.notes() if n.get("ev") == "chat_delta"]
+            dones = [n for n in self.notes() if n.get("ev") == "chat_done"]
+            facts["chatModels"] = models[-1].get("count") if models else 0
+            facts["chatTurns"] = histories[-1].get("turns") if histories else 0
+            facts["chatDeltas"] = len(deltas)
+            facts["chatDones"] = len(dones)
+            if not models:
+                problems.append("the widget never read Chat1.Models")
+            if not histories:
+                problems.append("the widget never read Chat1.History")
+            if not deltas:
+                problems.append("no chat Delta arrived")
+            if not dones:
+                problems.append("no chat Done arrived")
+            if dones and not (dones[-1].get("chars") or 0) > 0:
+                problems.append("the finished answer carried no text")
+
+        if self.scenario == "storage":
+            status = [n for n in self.notes() if n.get("ev") == "storage"]
+            projects = [n for n in self.notes() if n.get("ev") == "storage_projects"]
+            recent = [n for n in self.notes() if n.get("ev") == "storage_recent"]
+            progress = [n for n in self.notes() if n.get("ev") == "job_progress"]
+            jobs = [n for n in self.notes() if n.get("ev") == "job_done"]
+            facts["storageProviders"] = status[-1].get("providers") if status else 0
+            facts["storageProjects"] = projects[-1].get("count") if projects else 0
+            facts["storageRecent"] = recent[-1].get("count") if recent else 0
+            facts["jobProgress"] = len(progress)
+            facts["jobDone"] = len(jobs)
+            if not status:
+                problems.append("the widget never read Storage1.Status")
+            if not projects:
+                problems.append("the widget never read Storage1.Projects")
+            if not recent:
+                problems.append("the widget never read Storage1.Recent")
+            if not progress:
+                problems.append("no Storage1.JobProgress arrived")
+            if not jobs:
+                problems.append("no Storage1.JobDone arrived")
+
+        if self.scenario == "voice":
+            status = [n for n in self.notes() if n.get("ev") == "voice"
+                      and "hex" in n]
+            history = [n for n in self.notes() if n.get("ev") == "voice_history"]
+            meetings = [n for n in self.notes() if n.get("ev") == "voice_meetings"]
+            states = [n for n in self.notes() if n.get("ev") == "voice_state"]
+            facts["voiceHex"] = status[-1].get("hex") if status else None
+            facts["dictations"] = history[-1].get("count") if history else 0
+            facts["meetings"] = meetings[-1].get("count") if meetings else 0
+            facts["voiceStates"] = sorted({str(n.get("state")) for n in states})
+            if not status:
+                problems.append("the widget never read Voice1.Status")
+            if not history:
+                problems.append("the widget never read Voice1.History")
+            if not meetings:
+                problems.append("the widget never read Voice1.Meetings")
+            if "recording" not in facts["voiceStates"]:
+                problems.append("no Voice1.StateChanged(recording) arrived")
+            if "idle" not in facts["voiceStates"]:
+                problems.append("no Voice1.StateChanged(idle) arrived")
 
         if self.scenario == "restart":
             downs = [n for n in self.notes() if n.get("ev") == "name_down"]
@@ -458,7 +523,8 @@ class Runner:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", default="approval",
-                        choices=["calm", "busy", "approval", "question", "burst", "restart"])
+                        choices=["calm", "busy", "approval", "question", "burst", "restart",
+                                   "chat", "storage", "voice"])
     parser.add_argument("--seconds", type=float, default=None)
     parser.add_argument("--out", default=os.path.join("/tmp", "opencode", "coucou-widget-tests"))
     parser.add_argument("--queue", action="store_true",

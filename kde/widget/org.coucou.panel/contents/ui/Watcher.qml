@@ -18,6 +18,14 @@ DBus.SignalWatcher {
     signal resolved(string request, string outcome, string by)
     signal reaction(string mood)
     signal settingsChanged(string json)
+    // Contract 1.1. Storage1.Changed carries no arguments, so it reuses the
+    // `changed` signal with empty strings; Chat1 and Voice1 bring their own.
+    signal chatDelta(string turn, string text)
+    signal chatDone(string turn, string json)
+    signal chatFailed(string turn, string error)
+    signal jobProgress(string job, string json)
+    signal jobDone(string job, string json)
+    signal stateChanged(string json)
 
     // D-Bus `s` arguments arrive wrapped as objects with a `value` property.
     function plain(a) {
@@ -46,5 +54,23 @@ DBus.SignalWatcher {
     }
     property var dbusSettingsChanged: function (json) {
         watcher.settingsChanged(watcher.plain(json))
+    }
+    property var dbusDelta: function (turn, text) {
+        watcher.chatDelta(watcher.plain(turn), watcher.plain(text))
+    }
+    property var dbusDone: function (turn, json) {
+        watcher.chatDone(watcher.plain(turn), watcher.plain(json))
+    }
+    property var dbusFailed: function (turn, error) {
+        watcher.chatFailed(watcher.plain(turn), watcher.plain(error))
+    }
+    property var dbusJobProgress: function (job, json) {
+        watcher.jobProgress(watcher.plain(job), watcher.plain(json))
+    }
+    property var dbusJobDone: function (job, json) {
+        watcher.jobDone(watcher.plain(job), watcher.plain(json))
+    }
+    property var dbusStateChanged: function (json) {
+        watcher.stateChanged(watcher.plain(json))
     }
 }

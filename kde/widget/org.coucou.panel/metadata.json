@@ -3,7 +3,7 @@
   "KPlugin": {
     "Id": "org.coucou.panel",
     "Name": "Coucou",
-    "Description": "Coucou's sessions and approvals in the panel: the companion, the session tree, the approval card.",
+    "Description": "Coucou in the panel: the companion, the session tree, approvals, chat, drop, storage and voice.",
     "Icon": "utilities-terminal",
     "Category": "System Information",
     "License": "MIT",

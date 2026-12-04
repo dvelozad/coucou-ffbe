@@ -14,7 +14,7 @@ out=${1:-/tmp/opencode/coucou-widget-tests}
 mkdir -p "$out" || exit 1
 
 status=0
-for scenario in calm busy approval queue question burst restart; do
+for scenario in calm busy approval queue question burst restart chat storage voice; do
     echo "== $scenario"
     case "$scenario" in
         queue)

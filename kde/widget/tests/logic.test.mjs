@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 
 const src = readFileSync(new URL("../org.coucou.panel/contents/code/logic.js", import.meta.url), "utf8")
   .replace(".pragma library", "");
-const names = ["acceptsContract", "visibleSessions", "sessionById", "flattenTree", "groupMachines",
+const names = ["acceptsContract", "interfaceMissing", "visibleSessions", "sessionById", "flattenTree", "groupMachines",
   "machineOrder", "groupWorkspaces", "sortSessions", "stateOrder", "summary", "panelMode", "panelCount",
   "overallState", "moodFor", "dotFor", "isAsleep", "lastStep", "agoText", "sortRequests", "requestById",
   "queueIndex", "clickAllowed", "clickEvidence", "pointerName", "optionsOf", "answersJson", "launchRequest",
@@ -49,6 +49,16 @@ const snapshot = {
   ],
   pending: []
 };
+
+test("a missing 1.1 interface is recognised by either error spelling", () => {
+  assert.equal(L.interfaceMissing("org.freedesktop.DBus.Error.UnknownInterface", ""), true);
+  assert.equal(L.interfaceMissing(
+    "org.freedesktop.DBus.Error.UnknownMethod",
+    "No such interface \u201corg.coucou.Chat1\u201d on object at path /org/coucou/Daemon"), true);
+  assert.equal(L.interfaceMissing("org.freedesktop.DBus.Error.UnknownMethod", "No such method"), false);
+  assert.equal(L.interfaceMissing("org.coucou.Error.Refused", "no"), false);
+  assert.equal(L.interfaceMissing("", ""), false);
+});
 
 test("the contract major version is what the widget checks", () => {
   assert.equal(L.acceptsContract("1.0"), true);

@@ -26,6 +26,8 @@ import org.kde.kirigami as Kirigami
 import org.kde.notification
 import "../code/logic.js" as Logic
 import "../code/anim.js" as Anim
+import "../code/drop.js" as Drop
+import "../code/voice.js" as Voice
 
 PlasmoidItem {
     id: root
@@ -44,6 +46,18 @@ PlasmoidItem {
     property var alertedFor: ({})
     property int lastUnseen: 0
     property bool summaryReady: false
+
+    // Files from a real drag: they open the drop sheet, they are never sent
+    // anywhere until the user picks a destination and confirms it.
+    property var droppedFiles: []
+    // The last share link, shown with its "anyone with the link" notice.
+    property string shareUrl: ""
+    property string sharePath: ""
+    property bool shareNotice: false
+
+    // Where a dictation would go from the page the user is on.
+    readonly property string dictationTarget: Voice.targetFor(root.page, root.detailId)
+    readonly property string voicePhase: Voice.stateOf(daemon.voiceStatus)
 
     // full | calm | off: people who find motion distracting can have less of it.
     readonly property string animationLevel: Anim.levelName(Plasmoid.configuration.animation)
@@ -215,6 +229,48 @@ PlasmoidItem {
             sounds.play(String(kind));
     }
 
+    /** Files dragged onto the panel or the popup: show the sheet, send nothing. */
+    function takeDrop(urls) {
+        const paths = Drop.pathsFromUrls(urls);
+        if (paths.length === 0)
+            return;
+        root.addDroppedFiles(paths);
+        root.page = "drop";
+        root.expanded = true;
+        daemon.note({ ev: "drop", files: paths.length });
+    }
+
+    function addDroppedFiles(paths) {
+        const merged = root.droppedFiles.slice();
+        (paths || []).forEach(function (path) {
+            const clean = Drop.pathFromUrl(path);
+            if (clean !== "" && merged.indexOf(clean) < 0)
+                merged.push(clean);
+        });
+        root.droppedFiles = merged;
+    }
+
+    /** The clipboard belongs to QML, not the daemon. */
+    function copyText(text) {
+        clipboard.text = String(text === undefined || text === null ? "" : text);
+        clipboard.selectAll();
+        clipboard.copy();
+    }
+
+    // Off screen; it owns the selection for a copy.
+    TextEdit {
+        id: clipboard
+        visible: false
+        width: 1
+        height: 1
+    }
+
+    Timer {
+        id: shareTimer
+        interval: 6000
+        onTriggered: root.shareNotice = false
+    }
+
     Connections {
         target: daemon
 
@@ -231,6 +287,22 @@ PlasmoidItem {
 
         function onRequestArrived(request) {
             root.handleRequest(request);
+        }
+
+        function onShareLinkReady(url, path) {
+            root.shareUrl = String(url);
+            root.sharePath = String(path);
+            root.copyText(root.shareUrl);
+            root.shareNotice = true;
+            shareTimer.restart();
+        }
+
+        function onChatReplied() {
+            sounds.play("done");
+        }
+
+        function onChatReplyFailed() {
+            sounds.play("error");
         }
 
         // The cards that are on screen, as ids: the scenario tests use this to
@@ -319,6 +391,15 @@ PlasmoidItem {
         Layout.minimumWidth: compactRow.implicitWidth + Kirigami.Units.smallSpacing * 2
         hoverEnabled: true
         onClicked: root.expanded = !root.expanded
+
+        // A file dropped on the panel icon opens the sheet; nothing is copied
+        // or sent before the user chooses where it goes.
+        DropArea {
+            anchors.fill: parent
+            onDropped: function (drop) {
+                root.takeDrop(drop.urls);
+            }
+        }
 
         RowLayout {
             id: compactRow
@@ -469,9 +550,12 @@ PlasmoidItem {
                     checked: root.page === "home"
                     onClicked: root.page = "home"
                 }
+                // Hidden when the daemon says it does not serve Chat1: no
+                // button that opens a page the daemon cannot fill.
                 PlasmaComponents.ToolButton {
                     text: i18n("Chat")
                     icon.name: "comment"
+                    visible: daemon.chatState === "ok"
                     display: PlasmaComponents.AbstractButton.TextBesideIcon
                     checkable: true
                     autoExclusive: true
@@ -495,6 +579,32 @@ PlasmoidItem {
                     autoExclusive: true
                     checked: root.page === "new"
                     onClicked: root.page = "new"
+                }
+
+                // Dictation into the chat or the session that is open; the
+                // button is only live where the text has somewhere to land.
+                PlasmaComponents.ToolButton {
+                    id: micButton
+                    visible: daemon.voiceAvailable
+                    icon.name: root.voicePhase === "idle" ? "audio-input-microphone"
+                                                         : "media-playback-stop"
+                    text: root.voicePhase !== "idle" ? i18n("Stop dictation")
+                          : (root.dictationTarget === ""
+                             ? i18n("Open a chat or a session to dictate into it")
+                             : i18n("Dictate"))
+                    display: PlasmaComponents.AbstractButton.IconOnly
+                    // While transcribing there is nothing to stop; the result
+                    // arrives on its own.
+                    enabled: root.voicePhase === "recording"
+                             || (root.voicePhase !== "transcribing"
+                                 && root.dictationTarget !== "")
+                    onClicked: daemon.toggleDictation(root.dictationTarget)
+                }
+                PlasmaComponents.Label {
+                    visible: daemon.voiceAvailable && root.voicePhase !== "idle"
+                    text: root.voicePhase === "recording" ? i18n("Recording…")
+                                                          : i18n("Transcribing…")
+                    color: Kirigami.Theme.negativeTextColor
                 }
 
                 Item { Layout.fillWidth: true }
@@ -531,11 +641,62 @@ PlasmoidItem {
                     display: PlasmaComponents.AbstractButton.IconOnly
                     onClicked: Plasmoid.internalAction("configure").trigger()
                 }
+                PlasmaComponents.ToolButton {
+                    icon.name: "application-menu"
+                    text: i18n("More")
+                    visible: daemon.voiceAvailable
+                    display: PlasmaComponents.AbstractButton.IconOnly
+                    onClicked: moreMenu.open()
+                }
             }
         }
 
-        contentItem: ColumnLayout {
+        contentItem: Item {
+            // A file dragged anywhere on the popup body opens the sheet.
+            DropArea {
+                anchors.fill: parent
+                onDropped: function (drop) {
+                    root.takeDrop(drop.urls);
+                }
+            }
+
+            ColumnLayout {
+            anchors.fill: parent
             spacing: 0
+
+            // A share link exists only after the user clicked; say plainly that
+            // it can be opened by others, and show it so it can be copied again.
+            Notice {
+                Layout.fillWidth: true
+                visible: root.shareNotice
+                kind: "info"
+                text: i18n("Link copied. Anyone with the link may be able to open this file.")
+                actionText: i18n("Copy again")
+                onActionTriggered: root.copyText(root.shareUrl)
+            }
+
+            Notice {
+                Layout.fillWidth: true
+                visible: daemon.voiceNotice === "hex-missing"
+                kind: "warning"
+                text: i18n("Hex is not running, so dictation is unavailable.")
+                actionText: i18n("Open Hex")
+                onActionTriggered: daemon.openHex()
+            }
+
+            Notice {
+                Layout.fillWidth: true
+                visible: daemon.voiceNotice === "no-target"
+                kind: "info"
+                text: i18n("Open a chat or a session first; the dictation goes there.")
+            }
+
+            Notice {
+                Layout.fillWidth: true
+                visible: daemon.voiceError !== ""
+                kind: "error"
+                text: daemon.voiceError
+            }
 
             // Every waiting request has its own card, oldest first. All of them
             // are on screen, so each can say Shown and each is answered on its
@@ -617,6 +778,12 @@ PlasmoidItem {
                     active: root.page === "drop"
                     sourceComponent: dropPage
                 }
+                Loader {
+                    anchors.fill: parent
+                    active: root.page === "voice"
+                    sourceComponent: voicePage
+                }
+            }
             }
         }
     }
@@ -656,17 +823,45 @@ PlasmoidItem {
 
     Component {
         id: chatPage
-        PlaceholderPage {
-            title: i18n("Chat")
-            iconName: "comment"
+        ChatPage {
+            daemon: daemon
+            onSounded: function (kind) { sounds.play(String(kind)) }
         }
     }
 
     Component {
         id: dropPage
-        PlaceholderPage {
-            title: i18n("Drop")
-            iconName: "document-send"
+        DropSheet {
+            daemon: daemon
+            files: root.droppedFiles
+            onPicked: function (paths) { root.addDroppedFiles(paths) }
+            onFilesEdited: function (paths) { root.droppedFiles = paths }
+            onOpenChat: root.page = "chat"
+            onSounded: function (kind) { sounds.play(String(kind)) }
+        }
+    }
+
+    Component {
+        id: voicePage
+        VoicePage {
+            daemon: daemon
+            onBack: root.page = "home"
+        }
+    }
+
+    // The header's overflow menu: the Voice section lives here, out of the
+    // row of primary pages.
+    Controls.Menu {
+        id: moreMenu
+        width: Kirigami.Units.gridUnit * 14
+        x: Math.max(0, Math.round(root.width - width - Kirigami.Units.gridUnit))
+        y: Kirigami.Units.gridUnit * 2.6
+
+        Controls.MenuItem {
+            text: i18n("Voice")
+            icon.name: "audio-input-microphone"
+            enabled: daemon.voiceAvailable
+            onTriggered: root.page = "voice"
         }
     }
 
@@ -685,5 +880,16 @@ PlasmoidItem {
         } else {
             daemon.wantsTree = false;
         }
+    }
+
+    onPageChanged: {
+        if (!daemon.registered)
+            return;
+        if (root.page === "chat" && daemon.chatState !== "absent")
+            daemon.chatHistory();
+        else if (root.page === "drop" && daemon.storageState !== "absent")
+            daemon.loadStorage();
+        else if (root.page === "voice" && daemon.voiceState !== "absent")
+            daemon.loadVoice();
     }
 }

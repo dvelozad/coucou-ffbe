@@ -23,7 +23,10 @@ on a card (or the card's focused Y/N keys).
 | `contents/ui/HomePage.qml` | machine → workspace → session tree |
 | `contents/ui/SessionDetail.qml` | steps, screen tail (4 s), reply, answer keys, diffs |
 | `contents/ui/NewSessionPage.qml` | harness/machine/workspace/project/folder/prompt → Launch |
-| `contents/ui/PlaceholderPage.qml` | Chat and Drop, "Phase 3" |
+| `contents/ui/ChatPage.qml` | the conversation, streamed; model picker; plain text + monospace code blocks; copy per answer |
+| `contents/ui/DropSheet.qml` | a dropped file's five destinations, refusals with their confirmation, jobs, share links |
+| `contents/ui/VoicePage.qml` | Hex's state, recent dictations (text hidden until expanded), meetings → a project |
+| `contents/ui/Notice.qml` | a small info/warning/error band with at most one action |
 | `contents/ui/Companion.qml`, `LeaderSprite.qml` | the FFBE sprite, its reactions, fade and anchor |
 | `contents/ui/SessionSprite.qml` | a session row's unit, animated only while it works |
 | `contents/ui/DesktopCompanion.qml` | the layer-shell companion that walks on the desktop |
@@ -33,9 +36,13 @@ on a card (or the card's focused Y/N keys).
 | `contents/ui/Sounds.qml` | the four `coucou-lab` sounds, honouring `muted` |
 | `contents/code/logic.js` | grouping, queue order, guard, evidence, sprite maths |
 | `contents/code/anim.js` | sheet choice, frame placement, pokes, the walk planner, settings names |
+| `contents/code/chat.js` | streamed-answer assembly, code-block splitting, model grouping, the input box |
+| `contents/code/drop.js` | drop routing, TransferOptions and refusals, provider states, project mapping |
+| `contents/code/voice.js` | dictation target, Hex's state, meeting formatting |
 | `coucou-panel.notifyrc` | the KNotification event (must be installed, see below) |
-| `../tests/logic.test.mjs`, `anim.test.mjs` | `node --test` for the two pure modules |
-| `../tests/run-scenario.py`, `scenarios.sh` | scripted runs against the mock |
+| `../tests/logic.test.mjs`, `anim.test.mjs`, `chat.test.mjs`, `drop.test.mjs`, `voice.test.mjs` | `node --test` for the pure modules |
+| `../tests/page-probe.py` | a scratch copy with a startup page or one action, for pages a click cannot reach here |
+| `../tests/run-scenario.py`, `scenarios.sh` | scripted runs against the mock, all ten scenarios |
 | `../tests/companion-run.py` | a measured run: idle CPU, desktop companion, QML errors |
 
 ## What the data layer does
@@ -154,6 +161,74 @@ the daemon as `SetSettings({"companion": dir})`; a daemon that refuses the key
   (`org.kde.notification`) with a single **Open** action is sent. Allow and Deny
   do not exist in a notification.
 
+## Chat
+
+The Chat page replaces the Phase 3 placeholder. `Daemon.loadChat()` reads
+`Chat1.Models` and `Chat1.History` when the daemon appears and when the page
+opens; the model button lists them grouped (your subscriptions, your plans, API
+keys, local models) and an unavailable model stays in the list greyed out with
+its `why`. Enter sends, Shift+Enter starts a new line, Send is disabled while an
+answer streams, Stop calls `Chat1.Stop`, New chat calls `Chat1.Reset`. `Delta`
+appends to the turn, `Done` replaces its text with the final one, `Failed` marks
+it with the reason. A turn the widget has never seen (a dictation, another
+surface) triggers one `History` read rather than one per chunk.
+
+Assistant output is drawn as plain text plus monospace code blocks split by
+`chat.js`; model output is never interpreted as HTML. Every answer has a copy
+button and all text is selectable. Attachments arrive from the drop sheet and
+show as chips with a remove button.
+
+## Drop and storage
+
+A file dragged onto the panel icon or anywhere on the popup opens the drop sheet
+with that file; the Drop tab opens it empty with a file picker. The five
+destinations are `Sessions1.DropFiles` (send to a session), attach to the chat,
+`Storage1.FileTo` (project + optional subfolder), `Storage1.Upload` (a provider
+path such as `gdrive:Shared/results`) and `Storage1.ShareLink`. Each destination
+is offered only when the daemon serves it.
+
+`FileTo`/`Upload` return a job; `JobProgress` drives a progress bar and `JobDone`
+shows the destination paths. A `Refused` error is shown with the daemon's own
+sentence and, when the refusal is about size or raw data, one "Send anyway"
+button that resends the same request with `confirmLarge` or `confirmRaw`. A
+case-only name clash has no such button, because Dropbox would silently make a
+conflict copy.
+
+A share link is created only by an explicit click, copied to the clipboard, and
+shown with the notice that anyone with the link may be able to open the file.
+The button is enabled for a file already in Dropbox or for a path a `FileTo` put
+there.
+
+The Home page has a Storage card: each provider's state (Dropbox up to date,
+Drive mounted or not) and the five newest files with Open, Show in folder and
+Copy share link. A workspace whose label matches a project also shows that
+project's two newest results inline.
+
+## Voice
+
+The microphone button in the header dictates into the chat when the Chat page is
+open and into the selected session when its detail page is open; a second click
+stops. It is disabled where the text would have nowhere to go. The header shows
+`Recording…` / `Transcribing…`, and a `Voice1.StateChanged` drives both. If Hex
+is not running the click explains that and offers Open Hex; nothing is
+recorded.
+
+The Voice section (header More → Voice) shows Hex's state, model and shortcut,
+the recent dictations and the meetings. A dictation's text is fetched
+(`History(..., withText)` only on the first expansion) and shown only in the
+row the user opened; it is never logged. A meeting can be saved to a project
+(`Voice1.MeetingToProject`, a storage job), and Open Hex settings calls
+`Voice1.OpenHex("")`.
+
+## Degrading without a 1.1 daemon
+
+`Chat1`, `Storage1` and `Voice1` answer `UnknownInterface` on a daemon that does
+not serve contract 1.1 (GDBus in practice says `UnknownMethod` with "No such
+interface", which `logic.interfaceMissing` accepts too). The widget then marks
+that interface absent: the Chat button and the More menu (Voice) disappear, the
+microphone and the Storage card are not shown, and the Drop sheet offers only
+the destinations that exist. Nothing opens a page the daemon cannot fill.
+
 ## Running it without touching the panel
 
 `plasmawindowed` with a private bus and a throwaway home: the mock owns
@@ -211,7 +286,10 @@ it installs a scratch copy of the package with one added line,
 `preferredRepresentation: compactRepresentation`; pass it with `--package`.
 
 `scenarios.sh` runs `calm`, `busy`, `approval`, `queue` (two requests at once),
-`question`, `burst` and `restart`. Each run installs the package into a
+`question`, `burst`, `restart`, `chat`, `storage` and `voice`. The three 1.1
+scenarios assert the model/turn counts, a streamed `Delta` and its `Done`, the
+storage providers/projects/recent files and a job's progress and completion, and
+Hex's recording → transcribing → idle states. Each run installs the package into a
 throwaway home, starts the mock and `plasmawindowed`, and asserts from the two
 stderr logs that the widget registered, heartbeated within 5 s per token, called
 `Shown` within 800 ms, recovered after a restart, and produced no QML error.
@@ -230,12 +308,22 @@ nothing (the guard), a click after 600 ms must send a decision whose evidence
 says `pointer: "mouse"` and `msSinceShown` over 600, Deny and Reply in terminal
 must fire, and Answer must stay disabled until every question is answered.
 
-Three pieces are not covered by a scenario script and were probed with a scratch
+Four pieces are not covered by a scenario script and were probed with a scratch
 copy of the package (kept out of the tree): the session page (patch `page` to
 `"detail"` and `detailId` to a fixture id: the 4 s `ReadScreen` was observed),
-the launch form (page `"new"`: `Harnesses1.List` arrives, no QML error), and the
+the launch form (page `"new"`: `Harnesses1.List` arrives, no QML error), the
 compact panel representation (`preferredRepresentation: compactRepresentation`,
-so `plasmawindowed` instantiates it: the Mog sheet loads, no QML error).
+so `plasmawindowed` instantiates it: the Mog sheet loads, no QML error), and
+the three 1.1 pages.
+
+`page-probe.py` automates that scratch copy: it can start on any page and run
+up to three JavaScript snippets, then report every QML warning. It was used for
+the Chat page (streaming), the Drop sheet (a `FileTo`, an `Upload`, a share
+link, both refusals and the "Send anyway" retry), the Voice page (dictation into
+the chat and into a session, `History` with text, `MeetingToProject`, `OpenHex`),
+chat's model/send/stop/reset calls, the missing-Hex path, and a copy of the mock
+that serves contract 1.0 only (all three interfaces marked absent, no QML
+error).
 
 ## Known limits
 
@@ -245,7 +333,15 @@ so `plasmawindowed` instantiates it: the Mog sheet loads, no QML error).
   found …` and shows nothing; with it the event is delivered (checked with a
   notification daemon on the private bus). Installing it belongs to
   `kde/integration/`.
-- **Chat and Drop are placeholders** saying Phase 3, as briefed.
+- **The chat and drop views have not been clicked through in a real session.**
+  They were opened and driven through a scratch copy (`page-probe.py`), and
+  their pure parts are unit-tested, but selecting a file in the portal file
+  dialog and dragging a real file onto the panel were not exercised here: the
+  private test bus has no working portal backend, and injecting input into the
+  user's session is out of bounds.
+- **A transfer's result is one at a time.** The drop sheet tracks the most
+  recent transfer; two simultaneous drops would show the second's progress.
+  Files dropped are never copied by the widget itself, only by the daemon.
 - **Sounds start muted.** The config default is `muted = true`, so a fresh
   widget makes no noise; the header's sound button turns it on. The four WAVs
   are read from `~/.local/share/coucou-lab/sounds`; missing files simply do not
