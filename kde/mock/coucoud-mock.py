@@ -47,7 +47,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DBUS_DIR = os.path.normpath(os.path.join(HERE, "..", "dbus"))
 DEFAULT_FIXTURE = os.path.join(HERE, "fixtures", "default.json")
 
-CONTRACT = "1.7"
+CONTRACT = "1.8"
 DEFAULT_NAME = "org.coucou.Daemon"
 OBJECT_PATH = "/org/coucou/Daemon"
 
@@ -57,6 +57,8 @@ CLICK_GUARD = 0.6
 # Approvals1.xml: a presenter keeps its token alive with a Heartbeat every 5 s.
 PRESENTER_TIMEOUT = 5.0
 MAX_STEPS = 20
+# CONTRACT.md 1.8: a persona is a paragraph, not a document.
+MAX_PERSONA = 2000
 
 # Contract 1.6: a typed answer is one field, a plan is Markdown a person reads.
 MAX_ANSWER_TEXT = 2000
@@ -99,6 +101,9 @@ CALLER_CHECKED = {
     ("org.coucou.Chat1", "Send"),
     ("org.coucou.Chat1", "Reset"),
     ("org.coucou.Chat1", "SetModel"),
+    # Added in 1.8.
+    ("org.coucou.Chat1", "Regenerate"),
+    ("org.coucou.Chat1", "SetPersona"),
     ("org.coucou.Storage1", "SetProject"),
     ("org.coucou.Storage1", "FileTo"),
     ("org.coucou.Storage1", "Upload"),
@@ -776,9 +781,11 @@ class Chat:
     turns so History, Reset and the in-flight assistant turn agree.
     """
 
-    def __init__(self, models, current, turns):
+    def __init__(self, models, current, turns, models_of=None, persona=""):
         self.models = copy.deepcopy(models)
         self.current = current
+        self.models_of_map = copy.deepcopy(models_of or {})
+        self.persona = persona
         self.conversations = {"": copy.deepcopy(turns)}
         self.seq = 0
         for turn in self.conversations[""]:
@@ -795,6 +802,23 @@ class Chat:
 
     def model(self, model_id):
         return next((m for m in self.models if m.get("id") == model_id), None)
+
+    def models_of(self, provider):
+        """The rows of one provider (contract 1.8), `current` on the chosen one.
+
+        A provider the fixture does not describe still lists the rows of its own
+        `models` entries, so a fixture written for 1.1 keeps working; a provider
+        nowhere at all is None (the bus layer answers NotFound).
+        """
+        rows = self.models_of_map.get(provider)
+        if rows is None:
+            source = [m for m in self.models if m.get("provider") == provider]
+            if not source:
+                return None
+            rows = [{"id": m["id"], "label": m.get("label") or m["id"]}
+                    for m in source]
+        return [{"id": row["id"], "label": row["label"],
+                 "current": row["id"] == self.current} for row in rows]
 
     def next_id(self):
         self.seq += 1
@@ -869,6 +893,23 @@ def load_fixture(path):
         die("fixture chat.current is not one of chat.models")
     if not isinstance(chat.get("answer"), str) or not chat["answer"]:
         die("fixture chat.answer must be a non-empty string")
+    # Contract 1.8: the models inside a provider, and the persona.
+    models_of = chat.get("modelsOf")
+    if models_of is not None:
+        if not isinstance(models_of, dict):
+            die("fixture chat.modelsOf must be an object")
+        for provider, rows in models_of.items():
+            if not isinstance(rows, list) or not rows:
+                die("fixture chat.modelsOf.%s must be a non-empty list" % provider)
+            for row in rows:
+                if (not isinstance(row, dict) or not isinstance(row.get("id"), str)
+                        or not row["id"].startswith(provider + ":")
+                        or not isinstance(row.get("label"), str)):
+                    die("every chat.modelsOf row needs a string id <provider>:<model> and a label")
+    if chat.get("persona") is not None:
+        if not isinstance(chat["persona"], str) or len(chat["persona"]) > MAX_PERSONA:
+            die("fixture chat.persona must be a string of at most %d characters"
+                % MAX_PERSONA)
     storage = data.get("storage")
     if not isinstance(storage, dict) or not isinstance(storage.get("providers"), list):
         die("fixture has no storage.providers list (contract 1.1)")
@@ -959,7 +1000,9 @@ class Mock:
 
         chat_fixture = fixture["chat"]
         self.chat = Chat(chat_fixture["models"], chat_fixture["current"],
-                         chat_fixture.get("turns") or [])
+                         chat_fixture.get("turns") or [],
+                         chat_fixture.get("modelsOf") or {},
+                         chat_fixture.get("persona") or "")
         self.chat_answer = chat_fixture["answer"]
         self.chat_prompts = list(chat_fixture.get("prompts") or [])
         self.chat_fail = bool(getattr(args, "chat_fail", False))
@@ -1430,17 +1473,20 @@ class Mock:
         self.start_chat_turn("", prompt, [], None)
         self.after(9.0, self.chat_cycle)
 
-    def start_chat_turn(self, conversation, text, attachments, model):
+    def start_chat_turn(self, conversation, text, attachments, model,
+                        append_user=True):
         """Append the user turn, then stream the canned answer as the next one.
 
         The assistant turn is in History from the start with `done: false`, so a
         view that refreshes while text arrives shows the same turn it is
-        appending to.
+        appending to. `append_user=False` answers a question already in the
+        conversation (Regenerate).
         """
         model_id = (model or {}).get("id") or self.chat.current
-        self.chat.add_turn(conversation, {
-            "id": self.chat.next_id(), "role": "user", "text": text,
-            "attachments": list(attachments or [])})
+        if append_user:
+            self.chat.add_turn(conversation, {
+                "id": self.chat.next_id(), "role": "user", "text": text,
+                "attachments": list(attachments or [])})
         if self.chat_fail:
             turn = self.chat.next_id()
             self.after(0.05, lambda: self.emit(
@@ -1864,6 +1910,10 @@ class Mock:
                         "model": args[3]}
             if interface == "org.coucou.Chat1" and member == "Reset":
                 return {"conversationChars": len(str(args[0]))}
+            if interface == "org.coucou.Chat1" and member == "Regenerate":
+                return {"conversationChars": len(str(args[0]))}
+            if interface == "org.coucou.Chat1" and member == "SetPersona":
+                return {"personaChars": len(str(args[0]))}
             if interface == "org.coucou.Storage1" and member == "Recent":
                 return {"project": args[0], "limit": args[1]}
             if interface == "org.coucou.Storage1" and member == "SetProject":
@@ -2332,6 +2382,41 @@ class Mock:
     # -- Chat1 --------------------------------------------------------------
     def h_Chat1_Models(self, params, invocation, caller):
         self.return_json(invocation, self.chat.models_json())
+
+    def h_Chat1_ModelsOf(self, params, invocation, caller):
+        provider = _str_arg(params.unpack()[0], "provider")
+        rows = self.chat.models_of(provider)
+        if rows is None:
+            raise MockError("NotFound", "no models for provider %s" % provider)
+        self.return_json(invocation, rows)
+
+    def h_Chat1_Regenerate(self, params, invocation, caller):
+        conversation = _str_arg(params.unpack()[0], "conversation")
+        if conversation in self.busy:
+            raise MockError("Refused", "a turn is already streaming in %s"
+                            % (conversation or "the main conversation"))
+        turns = self.chat.turns(conversation)
+        question = next((i for i in range(len(turns) - 1, -1, -1)
+                         if turns[i].get("role") == "user"), None)
+        if question is None:
+            raise MockError("Invalid", "there is nothing to regenerate")
+        user = turns[question]
+        del turns[question + 1:]
+        turn = self.start_chat_turn(conversation, user.get("text") or "",
+                                    user.get("attachments") or [], None,
+                                    append_user=False)
+        invocation.return_value(GLib.Variant("(s)", (turn,)))
+
+    def h_Chat1_Persona(self, params, invocation, caller):
+        invocation.return_value(GLib.Variant("(s)", (self.chat.persona,)))
+
+    def h_Chat1_SetPersona(self, params, invocation, caller):
+        text = _str_arg(params.unpack()[0], "text")
+        if len(text) > MAX_PERSONA:
+            raise MockError("Invalid", "the persona is longer than %d characters"
+                            % MAX_PERSONA)
+        self.chat.persona = text.strip()
+        invocation.return_value(None)
 
     def h_Chat1_History(self, params, invocation, caller):
         conversation = _str_arg(params.unpack()[0], "conversation")

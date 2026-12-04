@@ -1,6 +1,6 @@
 // A page's button in the popup's header: a drawn mark, no words. The page on
 // show is gold with a bar under it; the name is in the tooltip and for screen
-// readers. Marks: home | chat | drop | new.
+// readers. Marks: home | chat | drop | new | lab.
 import QtQuick
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
@@ -72,6 +72,23 @@ Item {
                 c.moveTo(7.5, 10); c.lineTo(12, 14.5); c.lineTo(16.5, 10);
                 c.moveTo(3.5, 14.5); c.lineTo(3.5, 19); c.arcTo(3.5, 20.5, 5, 20.5, 1.5);
                 c.lineTo(19, 20.5); c.arcTo(20.5, 20.5, 20.5, 19, 1.5); c.lineTo(20.5, 14.5);
+                c.stroke();
+            } else if (art.mark === "lab") {
+                // Mission Control: a flag with a star, its pole planted.
+                c.moveTo(6, 21); c.lineTo(6, 3);
+                c.moveTo(6.5, 4); c.lineTo(16, 4); c.lineTo(13.5, 8);
+                c.lineTo(16, 12); c.lineTo(6.5, 12); c.closePath();
+                c.stroke();
+                // A five-point star beside the flag.
+                const cx = 17, cy = 17, r = 4;
+                c.beginPath();
+                for (let i = 0; i < 5; ++i) {
+                    const outer = -Math.PI / 2 + i * 2 * Math.PI / 5;
+                    const inner = outer + Math.PI / 5;
+                    c.lineTo(cx + Math.cos(outer) * r, cy + Math.sin(outer) * r);
+                    c.lineTo(cx + Math.cos(inner) * r * 0.45, cy + Math.sin(inner) * r * 0.45);
+                }
+                c.closePath();
                 c.stroke();
             } else {
                 // A crystal with a plus in it: summon a session.

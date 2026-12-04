@@ -53,11 +53,12 @@ const MAX_CONVERSATIONS: usize = 64;
 /// Signals kept for a test to read (and for a developer looking at a debug
 /// build). Deltas are small; Done repeats the answer once.
 const MAX_SIGNALS: usize = 256;
+/// The persona is a paragraph a person wrote, not a document.
+pub const MAX_PERSONA: usize = 2000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
-    /// A turn id or conversation this daemon does not know.
-    #[allow(dead_code)]
+    /// A provider or conversation this daemon does not know.
     NotFound(String),
     Invalid(String),
     Unavailable(String),
@@ -84,11 +85,21 @@ struct Conversation {
     turns: Vec<Turn>,
     active: Option<Active>,
     last_used: u64,
+    /// The ChatModel id the last turn of this conversation used, so
+    /// `Regenerate` re-asks with the same model. Absent for a conversation
+    /// loaded from disk, whose turns record only the provider's model name.
+    model: Option<String>,
 }
 
 impl Conversation {
     fn new() -> Conversation {
-        Conversation { chat: Arc::new(UpstreamChat::default()), turns: Vec::new(), active: None, last_used: 0 }
+        Conversation {
+            chat: Arc::new(UpstreamChat::default()),
+            turns: Vec::new(),
+            active: None,
+            last_used: 0,
+            model: None,
+        }
     }
 }
 
@@ -165,6 +176,49 @@ impl Chat {
         self.backend.models(self.env.as_ref(), &settings, &registry, &current).await
     }
 
+    /// What one provider can run (contract 1.8): the models of `Models` for that
+    /// provider, each `{ id, label, current }`. An unknown provider is
+    /// `NotFound`, never an empty list: a caller must be able to tell a typo
+    /// from a provider with nothing to offer.
+    pub async fn models_of(&self, provider: &str) -> Result<Vec<models::ModelRow>, Failure> {
+        if !models::known_provider(provider) {
+            return Err(Failure::NotFound("no such chat provider".into()));
+        }
+        let settings = self.env.settings();
+        let registry = self.registry();
+        let current = self.effective_model(&settings, &registry);
+        let rows = self
+            .backend
+            .models_of(self.env.as_ref(), &settings, &registry, &current, provider)
+            .await;
+        if rows.is_empty() {
+            return Err(Failure::NotFound("that provider has no models here".into()));
+        }
+        Ok(rows)
+    }
+
+    /// The persona every provider is given, empty when unset.
+    pub fn persona(&self) -> String {
+        self.store.load_persona()
+    }
+
+    /// `SetPersona`: remembers a paragraph a provider is told before the
+    /// conversation's first question. Control characters other than a line
+    /// break and a tab are dropped (a persona is text, not a terminal stream),
+    /// and the result is bounded so a mistaken paste cannot become a prompt.
+    pub fn set_persona(&self, text: &str) -> Result<(), Failure> {
+        if text.chars().count() > MAX_PERSONA {
+            return Err(Failure::Invalid(format!("the persona is longer than {MAX_PERSONA} characters")));
+        }
+        let clean: String = text
+            .chars()
+            .filter(|c| matches!(c, '\n' | '\t') || !c.is_control())
+            .collect();
+        self.store
+            .save_persona(clean.trim())
+            .map_err(|error| Failure::Unavailable(format!("the persona could not be saved: {}", error.kind())))
+    }
+
     /// The saved conversations, newest first (see `Store::list`).
     pub fn conversations(&self) -> String {
         serde_json::Value::Array(self.store.list()).to_string()
@@ -237,7 +291,8 @@ impl Chat {
         };
         let (_, route) = models::resolve(&chosen, &registry)
             .ok_or_else(|| Failure::Invalid(format!("unknown model {:?}", short(&chosen))))?;
-        let model_name = underlying_model(&settings, &route);
+        let model_name = underlying_model(&settings, &route, models::model_part(&chosen).unwrap_or("default"));
+        let persona = self.store.load_persona();
         let paths: Vec<String> = attachments.iter().map(|attachment| attachment.path.clone()).collect();
 
         self.ensure(conversation)?;
@@ -263,6 +318,7 @@ impl Chat {
             state.turns.push(Turn::assistant(answer_turn.clone(), model_name.clone()));
             let (cancel, cancel_rx) = watch::channel(false);
             state.active = Some(Active { turn: answer_turn.clone(), cancel });
+            state.model = Some(chosen.clone());
             // The user's message is on disk before the provider is asked, so a
             // daemon crash mid-answer leaves the question, not silence. It is
             // written under the same lock that built it: a finishing turn and a
@@ -276,7 +332,82 @@ impl Chat {
         let workdir = self.store.runs_dir();
         let answer_turn = turn.clone();
         tokio::spawn(async move {
-            app.drive(conversation, turn, route, settings, text, attachments, first, model_name, workdir, cancel)
+            app.drive(conversation, turn, route, settings, text, attachments, first, model_name, persona, workdir, cancel)
+                .await;
+        });
+        Ok(answer_turn)
+    }
+
+    /// `Regenerate`: drop the last answer and ask the last question again, with
+    /// the model this conversation is using. Refused while a turn is streaming,
+    /// like `Send`, so two answers can never race into one conversation.
+    ///
+    /// The question stays in place: its text and attachments are read from the
+    /// saved turn, so regenerating a restored conversation works the same way.
+    pub async fn regenerate(self: &Arc<Self>, conversation: &str) -> Result<String, Failure> {
+        if !store::valid_conversation(conversation) {
+            return Err(Failure::Invalid("conversation id is not valid".into()));
+        }
+        self.ensure(conversation)?;
+        let settings = self.env.settings();
+        let registry = self.registry();
+        let persona = self.store.load_persona();
+
+        let (turn, route, model_name, text, attachments, first, cancel_rx) = {
+            let mut inner = self.lock();
+            inner.used += 1;
+            let used = inner.used;
+            let state = inner
+                .conversations
+                .get_mut(conversation)
+                .ok_or_else(|| Failure::Unavailable("the conversation could not be opened".into()))?;
+            state.last_used = used;
+            if state.active.is_some() {
+                return Err(Failure::Unavailable("a turn is already running in this conversation".into()));
+            }
+            let question = state
+                .turns
+                .iter()
+                .rposition(|turn| turn.role == "user")
+                .ok_or_else(|| Failure::Invalid("there is nothing to regenerate".into()))?;
+            // Everything read and checked before the turns change: a refused
+            // regenerate (a file that is gone, a model this build no longer
+            // knows) must leave the answer where it was.
+            let last = state.turns[question].clone();
+            let text = last.text.clone();
+            let attachments = attach::validate(&last.attachments).map_err(|error| {
+                Failure::Invalid(format!("the files of that turn cannot be read again: {error}"))
+            })?;
+            let chosen = state.model.clone().unwrap_or_else(|| self.effective_model(&settings, &registry));
+            let (_, route) = models::resolve(&chosen, &registry)
+                .ok_or_else(|| Failure::Invalid(format!("unknown model {:?}", short(&chosen))))?;
+            let model_name = underlying_model(&settings, &route, models::model_part(&chosen).unwrap_or("default"));
+            // "First" is judged on the turns that stay: the answer about to be
+            // dropped must not make the regenerated question look like a
+            // continuation.
+            let first = !state.turns[..=question]
+                .iter()
+                .any(|turn| turn.role == "assistant" && turn.done == Some(true));
+            // The provider's own history must lose the dropped answer as well:
+            // rebuild it from the turns that are still there.
+            state.turns.truncate(question + 1);
+            state.chat.reset();
+            replay(&state.chat, &state.turns, &persona);
+            let answer_turn = self.next_id();
+            let (cancel, cancel_rx) = watch::channel(false);
+            state.turns.push(Turn::assistant(answer_turn.clone(), model_name.clone()));
+            state.active = Some(Active { turn: answer_turn.clone(), cancel });
+            state.model = Some(chosen);
+            self.save(&inner, conversation);
+            (answer_turn, route, model_name, text, attachments, first, cancel_rx)
+        };
+
+        let app = Arc::clone(self);
+        let conversation = conversation.to_string();
+        let workdir = self.store.runs_dir();
+        let answer_turn = turn.clone();
+        tokio::spawn(async move {
+            app.drive(conversation, turn, route, settings, text, attachments, first, model_name, persona, workdir, cancel_rx)
                 .await;
         });
         Ok(answer_turn)
@@ -310,7 +441,7 @@ impl Chat {
         let mut state = Conversation::new();
         if let Some(turns) = loaded {
             self.bump_ids(&turns);
-            replay(&state.chat, &turns);
+            replay(&state.chat, &turns, &self.store.load_persona());
             state.turns = turns;
         }
         inner.used += 1;
@@ -333,6 +464,7 @@ impl Chat {
         attachments: Vec<attach::Attachment>,
         first: bool,
         model: String,
+        persona: String,
         workdir: PathBuf,
         mut cancel: watch::Receiver<bool>,
     ) {
@@ -353,6 +485,7 @@ impl Chat {
                 attachments: &attachments,
                 first,
                 model: &model,
+                persona: &persona,
                 workdir: &workdir,
                 on_delta: Box::new(move |chunk| {
                     let _ = tx.send(chunk);
@@ -573,36 +706,65 @@ enum Appended {
     TooLong,
 }
 
-/// The model name a provider really uses, for `Done` and the stored turn. A
-/// CLI other than Claude Code picks its own model, which upstream reports as "".
-fn underlying_model(settings: &Settings, route: &Route) -> String {
+/// The model name a provider really uses, for `Done` and the stored turn.
+/// `part` is the model the id named; `default` means the provider's own choice:
+/// the user's model setting for an API, the model picked in Settings → Local
+/// models for a server, and for a harness no `--model` at all (so "" is what
+/// this build knows about it).
+fn underlying_model(settings: &Settings, route: &Route, part: &str) -> String {
+    let chosen = |provider: &str| {
+        if part == "default" {
+            coucou_core::chat::model_for(settings, provider)
+        } else {
+            part.to_string()
+        }
+    };
     match route {
-        Route::Anthropic => coucou_core::chat::model_for(settings, "anthropic"),
-        Route::OpenAi(provider) => coucou_core::chat::model_for(settings, provider),
-        Route::Subscription("anthropic") => coucou_core::chat::model_for(settings, "anthropic"),
+        Route::Anthropic => chosen("anthropic"),
+        Route::OpenAi(provider) => chosen(provider),
+        // The CLI picks its own model, which upstream reports as "".
         Route::Subscription(_) => String::new(),
-        Route::Local(provider) => coucou_core::chat::model_for(settings, provider),
-        Route::Harness(_) => coucou_core::chat::model_for(settings, "anthropic"),
+        Route::Local(provider) => chosen(provider),
+        Route::Harness(_) => {
+            if part == "default" {
+                String::new()
+            } else {
+                part.to_string()
+            }
+        }
     }
 }
 
 /// Rebuilds upstream's provider history from a saved conversation: only pairs
 /// that completed, so the model sees what it actually answered and a failed
 /// turn is not silently attributed to it.
-fn replay(chat: &UpstreamChat, turns: &[Turn]) {
+///
+/// The persona is put on the first question, exactly as a fresh conversation
+/// gets it. Without this, a restored conversation would lose it: the stored
+/// turns hold only what the user typed, and a API provider's history is rebuilt
+/// from them.
+fn replay(chat: &UpstreamChat, turns: &[Turn], persona: &str) {
+    let persona = persona.trim();
+    let mut prefixed = false;
     let mut at = 0;
     while at + 1 < turns.len() {
         let user = &turns[at];
         let assistant = &turns[at + 1];
         if user.role == "user" && assistant.role == "assistant" && assistant.done == Some(true) {
+            let question = if !prefixed && !persona.is_empty() {
+                prefixed = true;
+                format!("{persona}\n\n{}", user.text)
+            } else {
+                user.text.clone()
+            };
             // "history" is not a provider: the next real `begin` converts these
             // plain turns into its own format.
             let turn = chat.begin("history");
             chat.commit(
                 &turn,
-                json!({ "role": "user", "content": user.text }),
+                json!({ "role": "user", "content": question }),
                 json!({ "role": "assistant", "content": assistant.text }),
-                &user.text,
+                &question,
                 &assistant.text,
             );
             at += 2;

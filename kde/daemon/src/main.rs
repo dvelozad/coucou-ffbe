@@ -12,6 +12,7 @@ mod harnesses;
 mod herdr;
 mod lab;
 mod math;
+mod recap;
 mod registry;
 mod remote;
 mod screen;
@@ -22,7 +23,7 @@ mod voice;
 
 use std::sync::Arc;
 
-pub const CONTRACT: &str = "1.7";
+pub const CONTRACT: &str = "1.8";
 /// Overridden by COUCOUD_BUS_NAME, so tests and a second build never collide.
 pub const BUS_NAME: &str = "org.coucou.Daemon";
 pub const OBJECT_PATH: &str = "/org/coucou/Daemon";
@@ -41,6 +42,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let conn = dbus::connect().await?;
     caller::init(&conn);
     herdr::start(registry.clone(), &conn).await?;
+    // Before approvals: it listens to Approvals1's own signals and to the
+    // registry changes of the feeds already started.
+    recap::start(registry.clone(), &conn).await?;
     approvals::start(registry.clone(), &conn).await?;
     harnesses::start(&conn).await?;
     chat::start(&conn).await?;

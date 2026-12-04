@@ -46,7 +46,17 @@ impl Drop for Temp {
 }
 
 fn chat(reply: Reply, env: Fixed, temp: &Temp) -> (Arc<Chat>, Arc<Fake>) {
-    let fake = Arc::new(Fake { reply, availability: Availability::default(), seen: Mutex::new(Vec::new()) });
+    chat_with(reply, Availability::default(), env, temp)
+}
+
+/// The same, with an availability the test decides (what a probe would find).
+fn chat_with(
+    reply: Reply,
+    availability: Availability,
+    env: Fixed,
+    temp: &Temp,
+) -> (Arc<Chat>, Arc<Fake>) {
+    let fake = Arc::new(Fake { reply, availability, seen: Mutex::new(Vec::new()) });
     let backend: Arc<dyn Backend> = fake.clone();
     let chat = Arc::new(Chat::new(
         backend,
@@ -498,6 +508,326 @@ fn the_default_model_follows_the_upstream_switch_and_key_presence() {
 
     openai.chat_provider = "ollama".into();
     assert_eq!(models::default_model_id(&openai, &with_key), "ollama:default");
+}
+
+// ── Models within a provider (contract 1.8) ─────────────────────────────────
+
+fn ids(rows: &[models::ModelRow]) -> Vec<&str> {
+    rows.iter().map(|row| row.id.as_str()).collect()
+}
+
+#[tokio::test]
+async fn models_of_lists_a_harness_default_and_the_aliases_it_takes() {
+    let temp = Temp::new();
+    let (chat, _) = chat(Reply::Whole("x".into()), env(), &temp);
+    let rows = chat.models_of("claude-code").await.expect("a harness");
+    assert_eq!(
+        ids(&rows),
+        ["claude-code:default", "claude-code:opus", "claude-code:sonnet", "claude-code:haiku"]
+    );
+    assert_eq!(rows[0].label, "Default (the harness's own)");
+    // No API key in this environment, so the default model is the harness and
+    // its default row is the current one.
+    assert_eq!(rows.iter().filter(|row| row.current).count(), 1);
+    assert!(rows[0].current);
+
+    // The contract's shape, field by field.
+    let value = serde_json::to_value(&rows).expect("JSON");
+    for row in value.as_array().expect("array") {
+        let keys: Vec<&str> = row.as_object().expect("object").keys().map(String::as_str).collect();
+        assert_eq!(keys, ["id", "label", "current"]);
+    }
+}
+
+#[tokio::test]
+async fn models_of_lists_what_each_kind_of_provider_can_run() {
+    let temp = Temp::new();
+    let (chat, _) = chat(Reply::Whole("x".into()), env(), &temp);
+
+    let rows = chat.models_of("anthropic").await.expect("the API");
+    let anthropic = ids(&rows);
+    assert_eq!(anthropic[0], "anthropic:default");
+    for id in ["anthropic:claude-opus-5", "anthropic:claude-sonnet-5", "anthropic:claude-haiku-4-5"] {
+        assert!(anthropic.contains(&id), "{id} is not in {anthropic:?}");
+    }
+
+    // The API default and the CLI's own choice, nothing invented.
+    assert_eq!(ids(&chat.models_of("openai").await.expect("openai")), ["openai:default", "openai:subscription"]);
+    assert_eq!(ids(&chat.models_of("cursor").await.expect("cursor")), ["cursor:subscription"]);
+    // A server that has not answered has nothing to list beyond its default.
+    assert_eq!(ids(&chat.models_of("ollama").await.expect("ollama")), ["ollama:default"]);
+
+    match chat.models_of("nonsense").await {
+        Err(Failure::NotFound(_)) => {}
+        other => panic!("an unknown provider must be NotFound, got {other:?}"),
+    }
+    match chat.models_of("").await {
+        Err(Failure::NotFound(_)) => {}
+        other => panic!("an empty provider must be NotFound, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn models_of_lists_the_models_the_server_reported() {
+    let temp = Temp::new();
+    let mut availability = Availability::default();
+    availability.local.insert("ollama".into(), LocalState::Reachable);
+    availability
+        .local_models
+        .insert("ollama".into(), vec!["llama3.2".into(), "qwen2.5:7b".into()]);
+    let (chat, _) = chat_with(Reply::Whole("x".into()), availability, env(), &temp);
+    assert_eq!(
+        ids(&chat.models_of("ollama").await.expect("ollama")),
+        ["ollama:default", "ollama:llama3.2", "ollama:qwen2.5:7b"]
+    );
+}
+
+#[tokio::test]
+async fn a_server_with_more_models_than_the_cap_still_shows_the_one_in_use() {
+    let temp = Temp::new();
+    let mut availability = Availability::default();
+    availability.local.insert("ollama".into(), LocalState::Reachable);
+    let models: Vec<String> = (0..models::MAX_MODELS_OF + 5).map(|n| format!("m{n}")).collect();
+    availability.local_models.insert("ollama".into(), models.clone());
+    let (chat, _) = chat_with(Reply::Whole("x".into()), availability, env(), &temp);
+    // The last model is the chosen one, past the cap.
+    chat.set_model(&format!("ollama:{}", models.last().expect("a model"))).expect("a model");
+    let rows = chat.models_of("ollama").await.expect("ollama");
+    assert!(rows.len() <= models::MAX_MODELS_OF + 1, "{} rows", rows.len());
+    let current: Vec<&models::ModelRow> = rows.iter().filter(|row| row.current).collect();
+    assert_eq!(current.len(), 1);
+    assert_eq!(current[0].id, format!("ollama:{}", models.last().expect("a model")));
+}
+
+#[test]
+fn a_model_part_is_checked_by_its_characters_and_length() {
+    for good in ["default", "claude-opus-5", "llama3.2:latest", "openai/gpt-4o", "claude-3-5-sonnet@20240620", "us.anthropic.claude[1m]"] {
+        assert!(models::valid_model(good), "{good}");
+    }
+    for bad in ["", "has space", "quote\"", "semi;colon", "a\nb", "tab\there"] {
+        assert!(!models::valid_model(bad), "{bad}");
+    }
+    assert!(models::valid_model(&"x".repeat(models::MAX_MODEL)));
+    assert!(!models::valid_model(&"x".repeat(models::MAX_MODEL + 1)));
+}
+
+#[tokio::test]
+async fn send_and_set_model_accept_a_model_inside_a_provider() {
+    let temp = Temp::new();
+    let (chat, fake) = chat(Reply::Whole("x".into()), env(), &temp);
+
+    let turn = chat.send("", "hi".into(), vec![], "claude-code:opus").await.expect("a harness alias");
+    assert!(matches!(terminal(&chat, &turn).await, Signal::Done { .. }));
+    assert_eq!(fake.seen()[0].model, "opus", "the alias reaches the harness's --model");
+
+    chat.set_model("anthropic:claude-haiku-4-5").expect("an API model");
+    let turn = chat.send("", "again".into(), vec![], "").await.expect("the current model");
+    assert!(matches!(terminal(&chat, &turn).await, Signal::Done { .. }));
+    assert_eq!(fake.seen()[1].model, "claude-haiku-4-5");
+
+    // The harness default asks for no model at all: the harness's own.
+    let turn = chat.send("", "and again".into(), vec![], "claude-code:default").await.expect("the default");
+    assert!(matches!(terminal(&chat, &turn).await, Signal::Done { .. }));
+    assert_eq!(fake.seen()[2].model, "", "default means the harness picks");
+
+    for bad in ["anthropic:", "anthropic:has space", "nonsense:default", "claude-code:quo\"te", "claude-code:semi;colon"] {
+        assert!(
+            matches!(chat.send("", "x".into(), vec![], bad).await, Err(Failure::Invalid(_))),
+            "{bad} must be refused"
+        );
+        assert!(matches!(chat.set_model(bad), Err(Failure::Invalid(_))), "{bad} must be refused");
+    }
+}
+
+#[tokio::test]
+async fn the_catalogue_shows_a_model_choice_no_row_lists() {
+    let temp = Temp::new();
+    let (chat, _) = chat(Reply::Whole("x".into()), env(), &temp);
+    chat.set_model("openai:gpt-5").expect("a model the table does not list");
+    let models = chat.models().await;
+    let current: Vec<&models::ChatModel> = models.iter().filter(|model| model.current).collect();
+    assert_eq!(current.len(), 1);
+    assert_eq!(current[0].id, "openai:gpt-5");
+    assert_eq!(current[0].kind, "api", "it takes its provider's kind");
+}
+
+// ── Regenerate (contract 1.8) ───────────────────────────────────────────────
+
+#[tokio::test]
+async fn regenerate_drops_the_last_answer_and_asks_the_same_question_again() {
+    let temp = Temp::new();
+    let (chat, fake) = chat(Reply::Whole("first answer".into()), env(), &temp);
+    let first = chat.send("", "the question".into(), vec![], "").await.expect("a turn");
+    assert!(matches!(terminal(&chat, &first).await, Signal::Done { .. }));
+
+    let again = chat.regenerate("").await.expect("regenerate");
+    assert_ne!(again, first);
+    assert!(matches!(terminal(&chat, &again).await, Signal::Done { .. }));
+
+    let history = history_json(&chat, "");
+    let turns = history["turns"].as_array().expect("turns");
+    assert_eq!(turns.len(), 2, "one question and the new answer");
+    assert_eq!(turns[0]["text"], "the question");
+    assert_eq!(turns[1]["id"], again.as_str());
+    assert_eq!(turns[1]["text"], "first answer");
+    assert_eq!(turns[1]["done"], true);
+
+    // The provider was asked the same question twice; the second time the old
+    // answer was gone from its own history, so the turn starts over.
+    assert_eq!(fake.seen().len(), 2);
+    assert_eq!(fake.seen()[1].text, "the question");
+    assert!(fake.seen()[1].first);
+}
+
+#[tokio::test]
+async fn regenerate_works_on_a_conversation_loaded_from_disk() {
+    let temp = Temp::new();
+    let (first, _) = chat(Reply::Whole("old".into()), env(), &temp);
+    let turn = first.send("", "question".into(), vec![], "").await.expect("a turn");
+    assert!(matches!(terminal(&first, &turn).await, Signal::Done { .. }));
+
+    // A new daemon: the conversation comes back from its file, and the
+    // regenerate must find the question there.
+    let (second, fake) = chat(Reply::Whole("new".into()), env(), &temp);
+    let again = second.regenerate("").await.expect("regenerate a restored conversation");
+    assert!(matches!(terminal(&second, &again).await, Signal::Done { .. }));
+    let history = history_json(&second, "");
+    assert_eq!(history["turns"].as_array().map(Vec::len), Some(2));
+    assert_eq!(history["turns"][0]["text"], "question");
+    assert_eq!(history["turns"][1]["text"], "new");
+    assert_eq!(fake.seen()[0].text, "question");
+}
+
+#[tokio::test]
+async fn regenerate_uses_this_conversations_model_not_the_latest_choice() {
+    let temp = Temp::new();
+    let (chat, fake) = chat(Reply::Whole("a".into()), env(), &temp);
+    let turn = chat.send("", "q".into(), vec![], "anthropic:haiku").await.expect("a turn");
+    assert!(matches!(terminal(&chat, &turn).await, Signal::Done { .. }));
+    chat.set_model("openrouter:default").expect("another model");
+    let again = chat.regenerate("").await.expect("regenerate");
+    assert!(matches!(terminal(&chat, &again).await, Signal::Done { .. }));
+    assert_eq!(fake.seen()[1].model, "haiku", "the conversation's model, not the new choice");
+}
+
+#[tokio::test]
+async fn regenerate_is_refused_while_streaming_and_without_a_question() {
+    let temp = Temp::new();
+    let (busy, _) = chat(Reply::Hang, env(), &temp);
+    let turn = busy.send("", "hi".into(), vec![], "").await.expect("a turn");
+    first_delta(&busy, &turn).await;
+    match busy.regenerate("").await {
+        Err(Failure::Unavailable(_)) => {}
+        other => panic!("a streaming conversation must refuse Regenerate, got {other:?}"),
+    }
+    busy.stop(&turn).await;
+    assert_eq!(terminals(&busy), 1);
+
+    let empty = Temp::new();
+    let (fresh, _) = chat(Reply::Whole("x".into()), env(), &empty);
+    match fresh.regenerate("").await {
+        Err(Failure::Invalid(_)) => {}
+        other => panic!("nothing to regenerate must be Invalid, got {other:?}"),
+    }
+    match fresh.regenerate("bad/id").await {
+        Err(Failure::Invalid(_)) => {}
+        other => panic!("a bad conversation id must be Invalid, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn regenerate_refuses_when_the_questions_files_are_gone() {
+    let temp = Temp::new();
+    let file = temp.path().join("plot.png");
+    std::fs::write(&file, b"png").expect("write");
+    let (chat, _) = chat(Reply::Whole("x".into()), env(), &temp);
+    let paths = vec![file.to_string_lossy().into_owned()];
+    let turn = chat.send("", "look".into(), paths, "").await.expect("a turn");
+    assert!(matches!(terminal(&chat, &turn).await, Signal::Done { .. }));
+
+    std::fs::remove_file(&file).expect("remove");
+    match chat.regenerate("").await {
+        Err(Failure::Invalid(message)) => assert!(message.contains("cannot be read"), "{message}"),
+        other => panic!("a missing attachment must be refused, got {other:?}"),
+    }
+    // The question is still there, with its answer: a refused regenerate
+    // changes nothing.
+    assert_eq!(history_json(&chat, "")["turns"].as_array().map(Vec::len), Some(2));
+}
+
+// ── Persona (contract 1.8) ──────────────────────────────────────────────────
+
+#[tokio::test]
+async fn the_persona_is_bounded_cleaned_saved_and_read_back() {
+    let temp = Temp::new();
+    let (chat, _) = chat(Reply::Whole("x".into()), env(), &temp);
+    assert_eq!(chat.persona(), "");
+
+    chat.set_persona("  Answer in French.\nBe brief.\u{7}  ").expect("a persona");
+    let persona = "Answer in French.\nBe brief.";
+    assert_eq!(chat.persona(), persona, "trimmed, and the control character is gone");
+
+    // The model choice and the persona live in one file and must not clobber
+    // each other.
+    chat.set_model("openrouter:default").expect("a model");
+    assert_eq!(chat.persona(), persona);
+    let path = temp.path().join(".config/coucou/chat.json");
+    let text = std::fs::read_to_string(&path).expect("chat.json");
+    assert!(text.contains("openrouter:default"), "{text}");
+    assert!(text.contains("Answer in French."), "{text}");
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(&path).expect("metadata").permissions().mode() & 0o777, 0o600);
+
+    match chat.set_persona(&"x".repeat(super::MAX_PERSONA + 1)) {
+        Err(Failure::Invalid(_)) => {}
+        other => panic!("an over-long persona must be Invalid, got {other:?}"),
+    }
+    assert_eq!(chat.persona(), persona, "a refused persona leaves the old one");
+    // Exactly the limit is accepted.
+    chat.set_persona(&"y".repeat(super::MAX_PERSONA)).expect("2000 characters");
+    assert_eq!(chat.persona().chars().count(), super::MAX_PERSONA);
+}
+
+#[test]
+fn a_persona_reaches_the_provider_on_the_first_question_only() {
+    // The daemon hands every turn the persona and the `first` flag; the provider
+    // path (`provider::with_persona`) puts it on the first question alone, and
+    // `harness::system_prompt` puts it on the flag of every print-mode run.
+    assert_eq!(super::provider::with_persona(true, "Be brief.", "why?".into()), "Be brief.\n\nwhy?");
+    assert_eq!(super::provider::with_persona(false, "Be brief.", "why?".into()), "why?");
+    assert_eq!(super::provider::with_persona(true, "  ", "why?".into()), "why?");
+}
+
+#[test]
+fn a_restored_conversation_carries_the_persona_in_its_first_question() {
+    // A provider's history is rebuilt from the stored turns, which hold only
+    // what the user typed: without this the persona would be lost on restart.
+    let mut answer = Turn::assistant("t-2".into(), "m".into());
+    answer.text = "hello".into();
+    answer.done = Some(true);
+    let turns = vec![Turn::user("t-1".into(), "hi".into(), vec![]), answer];
+    let upstream = coucou_core::chat::Chat::default();
+    super::replay(&upstream, &turns, "Be brief.");
+    let turn = upstream.begin("anthropic");
+    assert_eq!(turn.history[0]["role"], "user");
+    assert_eq!(turn.history[0]["content"], "Be brief.\n\nhi");
+    assert_eq!(turn.history[1]["content"], "hello");
+    assert!(!turn.first, "the replayed pair makes the next turn a continuation");
+}
+
+#[tokio::test]
+async fn the_persona_is_handed_to_every_turn_with_its_first_flag() {
+    let temp = Temp::new();
+    let (chat, fake) = chat(Reply::Whole("x".into()), env(), &temp);
+    chat.set_persona("Be brief.").expect("a persona");
+    for text in ["one", "two"] {
+        let turn = chat.send("", text.into(), vec![], "").await.expect("a turn");
+        assert!(matches!(terminal(&chat, &turn).await, Signal::Done { .. }));
+    }
+    assert_eq!(fake.seen()[0].persona, "Be brief.");
+    assert!(fake.seen()[0].first);
+    assert_eq!(fake.seen()[1].persona, "Be brief.");
+    assert!(!fake.seen()[1].first, "the provider path applies it on the first only");
 }
 
 // ── The live check (the coordinator decides whether to run it) ───────────────

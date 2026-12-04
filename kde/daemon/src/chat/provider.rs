@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use coucou_core::settings::Settings;
 
-use crate::chat::models::{self, Availability, ChatModel, LocalState, Route};
+use crate::chat::models::{self, Availability, ChatModel, LocalState, ModelRow, Route};
 use crate::chat::{attach, harness};
 use crate::harnesses::Registry;
 
@@ -70,6 +70,9 @@ pub struct Outgoing<'a> {
     pub first: bool,
     /// The underlying model name (claude-opus-5, gpt-4o, "" for a CLI's own).
     pub model: &'a str,
+    /// The user's persona, empty when unset: the first turn of a provider's
+    /// history carries it (a harness gets it on its system-prompt flag).
+    pub persona: &'a str,
     pub workdir: &'a Path,
     /// Incremental text, in order. A provider that cannot stream calls it once
     /// with the whole answer.
@@ -85,17 +88,25 @@ pub trait Backend: Send + Sync {
         current: &'a str,
     ) -> BoxFuture<'a, Vec<ChatModel>>;
 
+    /// What one provider can run (contract 1.8): the same catalogue knowledge
+    /// `models` uses, narrowed to one provider and without the `ChatModel` row
+    /// fields a chat header does not need.
+    fn models_of<'a>(
+        &'a self,
+        env: &'a dyn Environment,
+        settings: &'a Settings,
+        registry: &'a Registry,
+        current: &'a str,
+        provider: &'a str,
+    ) -> BoxFuture<'a, Vec<ModelRow>>;
+
     fn send<'a>(&'a self, outgoing: Outgoing<'a>) -> BoxFuture<'a, Result<String, String>>;
 }
 
 /// The availability of everything the catalogue lists, from the injected
 /// environment plus a probe of the model servers.
-pub fn availability(
-    env: &dyn Environment,
-    registry: &Registry,
-    local: BTreeMap<String, LocalState>,
-) -> Availability {
-    let mut availability = Availability { local, ..Availability::default() };
+pub fn availability(env: &dyn Environment, registry: &Registry, local: LocalProbe) -> Availability {
+    let mut availability = Availability { local: local.states, local_models: local.models, ..Availability::default() };
     for (_, _, key) in models::API {
         if env.key_present(key) {
             availability.keys.insert(key.to_string());
@@ -132,30 +143,55 @@ impl Backend for Real {
         })
     }
 
+    fn models_of<'a>(
+        &'a self,
+        env: &'a dyn Environment,
+        settings: &'a Settings,
+        registry: &'a Registry,
+        current: &'a str,
+        provider: &'a str,
+    ) -> BoxFuture<'a, Vec<ModelRow>> {
+        Box::pin(async move {
+            let local = probe_local(settings).await;
+            models::models_of(&availability(env, registry, local), registry, settings, current, provider)
+        })
+    }
+
     fn send<'a>(&'a self, outgoing: Outgoing<'a>) -> BoxFuture<'a, Result<String, String>> {
         Box::pin(run(outgoing))
     }
 }
 
+/// What one probe round found: each server's state and, when it answered, the
+/// models it listed. `Models` and `ModelsOf` both need it, and one probe serves
+/// both so a picker call costs no request `Models` does not already make.
+pub struct LocalProbe {
+    pub states: BTreeMap<String, LocalState>,
+    pub models: BTreeMap<String, Vec<String>>,
+}
+
 /// A model server is reachable when its own `/v1/models` answers. Two seconds
 /// is enough for a server on this machine or the local network, and a server
 /// that is down must not make `Models` wait for three timeouts in a row.
-async fn probe_local(settings: &Settings) -> BTreeMap<String, LocalState> {
+async fn probe_local(settings: &Settings) -> LocalProbe {
     let (ollama, lmstudio, custom) = tokio::join!(
         probe_server("ollama", settings.ollama_url.clone(), true),
         probe_server("lmstudio", settings.lmstudio_url.clone(), true),
         probe_server("custom", settings.custom_url.clone(), false),
     );
-    BTreeMap::from([
-        ("ollama".to_string(), ollama),
-        ("lmstudio".to_string(), lmstudio),
-        ("custom".to_string(), custom),
-    ])
+    let mut probe = LocalProbe { states: BTreeMap::new(), models: BTreeMap::new() };
+    for (id, (state, models)) in [("ollama", ollama), ("lmstudio", lmstudio), ("custom", custom)] {
+        probe.states.insert(id.to_string(), state);
+        if !models.is_empty() {
+            probe.models.insert(id.to_string(), models);
+        }
+    }
+    probe
 }
 
-async fn probe_server(id: &'static str, typed: String, default_address: bool) -> LocalState {
+async fn probe_server(id: &'static str, typed: String, default_address: bool) -> (LocalState, Vec<String>) {
     if typed.trim().is_empty() && !default_address {
-        return LocalState::NotConnected;
+        return (LocalState::NotConnected, Vec::new());
     }
     match tokio::time::timeout(
         Duration::from_secs(2),
@@ -163,16 +199,30 @@ async fn probe_server(id: &'static str, typed: String, default_address: bool) ->
     )
     .await
     {
-        Ok(Ok(_)) => LocalState::Reachable,
-        _ => LocalState::Unreachable,
+        Ok(Ok(connected)) => (LocalState::Reachable, connected.models),
+        _ => (LocalState::Unreachable, Vec::new()),
+    }
+}
+
+/// The user's question with the persona on top. Only the first turn of a
+/// provider's history carries it: it stays there, so repeating it every turn
+/// would be noise and could push the last message out of a small window. A
+/// harness takes it as its system-prompt flag instead (`harness::run`).
+pub(crate) fn with_persona(first: bool, persona: &str, query: String) -> String {
+    let persona = persona.trim();
+    if first && !persona.is_empty() {
+        format!("{persona}\n\n{query}")
+    } else {
+        query
     }
 }
 
 async fn run(outgoing: Outgoing<'_>) -> Result<String, String> {
-    let Outgoing { chat, settings, route, text, attachments, first, model, workdir, mut on_delta } = outgoing;
+    let Outgoing { chat, settings, route, text, attachments, first, model, persona, workdir, mut on_delta } = outgoing;
     match route {
         Route::Anthropic => {
             let (query, context) = attach::for_upstream(first, text, attachments);
+            let query = with_persona(first, persona, query);
             let reply = coucou_core::claude::send(chat, model, query, context).await?;
             on_delta(reply.text.clone());
             Ok(reply.text)
@@ -181,12 +231,14 @@ async fn run(outgoing: Outgoing<'_>) -> Result<String, String> {
             let provider = coucou_core::openai_compat::provider(provider)
                 .ok_or_else(|| "unknown provider".to_string())?;
             let (query, context) = attach::for_upstream(first, text, attachments);
+            let query = with_persona(first, persona, query);
             let reply = coucou_core::openai_compat::send(chat, provider, model, query, context).await?;
             on_delta(reply.text.clone());
             Ok(reply.text)
         }
         Route::Subscription(provider) => {
             let (query, context) = attach::for_upstream(first, text, attachments);
+            let query = with_persona(first, persona, query);
             let reply = coucou_core::cli_relay::send(chat, provider, model, query, context).await?;
             on_delta(reply.text.clone());
             Ok(reply.text)
@@ -195,6 +247,7 @@ async fn run(outgoing: Outgoing<'_>) -> Result<String, String> {
             let server = coucou_core::local_chat::server(settings, provider)
                 .ok_or_else(|| "unknown local provider".to_string())?;
             let (query, context) = attach::for_upstream(first, text, attachments);
+            let query = with_persona(first, persona, query);
             // local_chat hands back the text visible so far, not a chunk. The
             // UI appends Delta text, so only the new suffix is sent; when the
             // filter retracts an open <think block we cannot retract on the
@@ -222,7 +275,7 @@ async fn run(outgoing: Outgoing<'_>) -> Result<String, String> {
             Ok(reply.text)
         }
         Route::Harness(target) => {
-            harness::run(target, chat, text, attachments, model, workdir, &mut *on_delta).await
+            harness::run(target, chat, text, attachments, model, persona, workdir, &mut *on_delta).await
         }
     }
 }
@@ -275,6 +328,7 @@ pub struct Seen {
     pub text: String,
     pub first: bool,
     pub model: String,
+    pub persona: String,
 }
 
 #[cfg(test)]
@@ -310,13 +364,31 @@ impl Backend for Fake {
         Box::pin(async move { models::catalogue(&self.availability, registry, current) })
     }
 
+    fn models_of<'a>(
+        &'a self,
+        _env: &'a dyn Environment,
+        settings: &'a Settings,
+        registry: &'a Registry,
+        current: &'a str,
+        provider: &'a str,
+    ) -> BoxFuture<'a, Vec<ModelRow>> {
+        Box::pin(async move {
+            models::models_of(&self.availability, registry, settings, current, provider)
+        })
+    }
+
     fn send<'a>(&'a self, outgoing: Outgoing<'a>) -> BoxFuture<'a, Result<String, String>> {
         Box::pin(async move {
-            let Outgoing { text, first, model, mut on_delta, .. } = outgoing;
+            let Outgoing { text, first, model, persona, mut on_delta, .. } = outgoing;
             self.seen
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .push(Seen { text: text.to_string(), first, model: model.to_string() });
+                .push(Seen {
+                    text: text.to_string(),
+                    first,
+                    model: model.to_string(),
+                    persona: persona.to_string(),
+                });
             match &self.reply {
                 Reply::Whole(answer) => {
                     on_delta(answer.clone());

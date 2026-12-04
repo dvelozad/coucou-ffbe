@@ -705,6 +705,15 @@ PlasmoidItem {
                     badge: daemon.summary ? Number(daemon.summary.waiting || 0) : 0
                     onChosen: root.page = "home"
                 }
+                NavButton {
+                    mark: "lab"
+                    name: i18n("Mission Control")
+                    // Hidden once the daemon says it does not serve Lab1;
+                    // shown before the first read, which is what finds out.
+                    visible: daemon.labState !== "absent"
+                    current: root.page === "lab"
+                    onChosen: root.page = "lab"
+                }
                 // Hidden when the daemon says it does not serve Chat1: no
                 // button that opens a page the daemon cannot fill.
                 NavButton {
@@ -924,7 +933,8 @@ PlasmoidItem {
                                            : root.page === "detail" ? detailLoader.item
                                            : root.page === "new" ? newLoader.item
                                            : root.page === "chat" ? chatLoader.item
-                                           : root.page === "drop" ? dropLoader.item : voiceLoader.item
+                                           : root.page === "drop" ? dropLoader.item
+                                           : root.page === "lab" ? labLoader.item : voiceLoader.item
                 readonly property real wants: pageHost.shown && pageHost.shown.wantedHeight !== undefined
                                               ? Number(pageHost.shown.wantedHeight) : 0
                 // A page that only changed its mind about its height waits a moment
@@ -988,6 +998,12 @@ PlasmoidItem {
                     anchors.fill: parent
                     active: root.page === "voice"
                     sourceComponent: voicePage
+                }
+                Loader {
+                    id: labLoader
+                    anchors.fill: parent
+                    active: root.page === "lab"
+                    sourceComponent: labPage
                 }
                 }
             }
@@ -1085,6 +1101,13 @@ PlasmoidItem {
         VoicePage {
             daemon: daemon
             onBack: root.page = "home"
+        }
+    }
+
+    Component {
+        id: labPage
+        LabPage {
+            daemon: daemon
         }
     }
 

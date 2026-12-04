@@ -1,0 +1,20 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- Bus name org.coucou.Daemon, object /org/coucou/Daemon.
+     Added in 1.8 (CONTRACT.md, "Added in 1.8: history and recap"). -->
+<node>
+  <interface name="org.coucou.Recap1">
+    <!-- The history over a range: "today", "week", "month" or "all". A JSON
+         Stats object; an unknown range is org.coucou.Error.Invalid. -->
+    <method name="Stats">
+      <arg name="range" type="s" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- The recap of the week `offset` weeks ago (0 = this one): the same
+         numbers plus two or three plain facts, as JSON. -->
+    <method name="Week">
+      <arg name="offset" type="i" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+  </interface>
+</node>

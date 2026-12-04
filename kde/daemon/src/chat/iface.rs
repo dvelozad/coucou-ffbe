@@ -52,6 +52,49 @@ impl Chat1 {
         serde_json::to_string(&self.app.models().await).unwrap_or_else(|_| "[]".to_string())
     }
 
+    /// What one provider can run (contract 1.8): a JSON array of
+    /// [{ id, label, current }]. `provider` is a ChatModel's `provider` field;
+    /// an unknown one is org.coucou.Error.NotFound.
+    #[zbus(name = "ModelsOf")]
+    async fn models_of(&self, provider: String) -> Result<String, BusError> {
+        let rows = self.app.models_of(&provider).await?;
+        Ok(serde_json::to_string(&rows).unwrap_or_else(|_| "[]".to_string()))
+    }
+
+    /// The persona every provider is given (contract 1.8): the text itself,
+    /// empty when the user set none.
+    #[zbus(name = "Persona")]
+    async fn persona(&self) -> String {
+        self.app.persona()
+    }
+
+    /// Remember the persona. Caller-checked.
+    #[zbus(name = "SetPersona")]
+    async fn set_persona(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        text: String,
+    ) -> Result<(), BusError> {
+        if !crate::caller::allowed(&header, "Chat1.SetPersona").await {
+            return Err(BusError::Refused("only Coucou's own windows may set the chat persona".into()));
+        }
+        Ok(self.app.set_persona(&text)?)
+    }
+
+    /// Drop the last answer and answer the last question again (contract 1.8).
+    /// Returns the new turn id; the answer streams like Send's. Caller-checked.
+    #[zbus(name = "Regenerate")]
+    async fn regenerate(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        conversation: String,
+    ) -> Result<String, BusError> {
+        if !crate::caller::allowed(&header, "Chat1.Regenerate").await {
+            return Err(BusError::Refused("only Coucou's own windows may regenerate an answer".into()));
+        }
+        Ok(self.app.regenerate(&conversation).await?)
+    }
+
     /// The saved conversations, newest first (contract 1.6):
     /// [{ id, title, turns, updatedAt }].
     #[zbus(name = "Conversations")]

@@ -1,4 +1,4 @@
-# The coucoud D-Bus contract, version 1.7
+# The coucoud D-Bus contract, version 1.8
 
 Every UI (Plasma widget, Coucou window, KRunner runner, `coucouctl`) talks to the
 daemon only through this contract. It is **frozen** for Phase 1: a change is
@@ -619,3 +619,182 @@ sections are appended: the merge adds `org.coucou.Usage1` (1.6) there.
 `ContractVersion` reports `1.7` once a daemon serves this interface. The
 interface list at the top of this file is not amended in this section, because
 sections are appended: the merge adds `org.coucou.Lab1` (1.7) there.
+
+## Added in 1.8: history and recap
+
+`org.coucou.Recap1` serves what the daemon remembers of the work the agents
+did, and a weekly recap. It is data for any UI: nothing here draws, and nothing
+leaves the machine.
+
+### The history file
+
+The daemon appends one JSON object per event to
+`~/.local/share/coucou/kde-history.jsonl` (0600; rotated to `<name>.1` once the
+file would pass 5 MB, one old file kept). A line holds counts and names only:
+never a prompt, a command, a path beyond the project's name, or any text an
+agent wrote.
+
+```json
+{ "kind": "finish", "at": 1796400000, "harness": "claude",
+  "machine": "local", "project": "coucou", "durationSecs": 3600 }
+{ "kind": "error", "at": 1796400100, "harness": "codex",
+  "machine": "local", "project": "side", "durationSecs": 120 }
+{ "kind": "decision", "at": 1796400200, "outcome": "allow",
+  "harness": "claude", "machine": "local", "project": "coucou" }
+{ "kind": "question", "at": 1796400300, "outcome": "answered",
+  "harness": "claude", "machine": "local", "project": "coucou" }
+```
+
+- `finish` is a working episode ending (`Done`, an interrupt, or the session
+  disappearing); `error` is one ending on an error. `durationSecs` is how long
+  it worked. A session silent for two hours is closed at its last event.
+- `decision` is an approval resolved: `outcome` is `allow`, `deny`, `rule`,
+  `terminal`, `expired` or `gone` (`Resolved`'s vocabulary). A `plan` request is
+  a decision too.
+- `question` is a question answered (`answered` only; a question that went back
+  to the terminal is not an answer).
+- `project` is the project register's id, else the working folder's last
+  component. `machine` is the registry's machine id; a UI finds its label in
+  the Sessions snapshot.
+
+### Stats
+
+`Recap1.Stats(range) -> s`, `range` one of `"today"`, `"week"`, `"month"`,
+`"all"` (local midnight and Monday–Sunday weeks). An unknown range is
+`org.coucou.Error.Invalid`. The object:
+
+```json
+{ "range": "week", "from": "2026-11-30", "to": "2026-12-04",
+  "totals": { "sessions": 12, "errors": 1, "workedSeconds": 24840,
+              "hoursWorked": 6.9,
+              "approvals": { "allow": 9, "deny": 1, "rule": 2,
+                             "terminal": 0, "expired": 0, "gone": 0 },
+              "questions": 3 },
+  "byHarness": [ { "harness": "claude", "sessions": 8, "errors": 0,
+                   "workedSeconds": 18000 } ],
+  "byMachine": [ { "machine": "local", "label": "This computer",
+                   "sessions": 10, "errors": 1, "workedSeconds": 20000 } ],
+  "byProject": [ { "project": "coucou", "sessions": 7, "errors": 0,
+                   "workedSeconds": 15000 } ],
+  "byDay": [ { "date": "2026-11-30", "sessions": 3, "errors": 0 } ],
+  "busiestHour": 14,
+  "longestSession": { "seconds": 7200, "harness": "claude",
+                      "machine": "local", "project": "coucou" } }
+```
+
+- `sessions` counts finishes; `errors` counts errors; `workedSeconds` is the sum
+  of both durations, and `hoursWorked` the same to one decimal.
+- `approvals` counts every decision outcome; `questions` counts answered
+  questions.
+- `byHarness`, `byMachine` and `byProject` hold the finishes and errors of
+  each key, busiest first (ties by name). A key with only approvals is absent.
+  `byMachine` carries the machine's label.
+- `byDay` is one bar per local day from `from` through `to`, zeros included, for
+  a bar chart. For `all` the first day is the earliest event's.
+- `busiestHour` is the local hour (0–23) with the most finishes and errors,
+  the earliest on a tie; null when there are none. `longestSession` is the
+  longest of them, null when there are none.
+- `from` and `to` are local dates. `week` runs from Monday to today; `month`
+  from the first to today; `today` is one day; `all` starts at its first event.
+
+### Week
+
+`Recap1.Week(offset) -> s`: the week `offset` weeks before the current one
+(0 = this week; 0–520, else `org.coucou.Error.Invalid`). The whole Monday–Sunday
+week is counted, so an offset of 0 includes its remaining days as zeros.
+
+```json
+{ "weekStart": "2026-11-23", "weekEnd": "2026-11-29", "offset": 1,
+  "stats": { … the Stats object, range "week" … },
+  "facts": [ "Most of the work was on PCKR258",
+             "12 approvals, all allowed",
+             "9 sessions, 6 h 48 min with agents" ] }
+```
+
+`facts` are two or three plain sentences chosen by rule, each a fixed template
+with numbers — never generated text: the busiest machine when there were
+sessions; the approvals when there were any ("all allowed", "all in the
+terminal", or allowed/denied/terminal counts); and the session count with the
+time worked. An empty week says only `"No activity this week."`.
+
+`ContractVersion` reports `1.8` once a daemon serves this interface; the
+interface list at the top of this file is amended by the merge, as sections are
+appended.
+
+## Added in 1.8: chat models, regenerate, persona
+
+Additive: `ContractVersion` reports `1.8`, and a UI that only reads `Models`,
+`Send` and `History` keeps working exactly as before.
+
+### A model inside a provider
+
+`Chat1.ModelsOf(provider)` returns the models one provider can run:
+
+```json
+[ { "id": "claude-code:default", "label": "Default (the harness's own)", "current": true },
+  { "id": "claude-code:opus",    "label": "Opus", "current": false },
+  { "id": "claude-code:sonnet",  "label": "Sonnet", "current": false },
+  { "id": "claude-code:haiku",   "label": "Haiku", "current": false } ]
+```
+
+- `provider` is a `ChatModel`'s `provider` field (`claude-code`, `fcc-claude`,
+  `claude-omni`, `anthropic`, `openai`, `google`, `openrouter`, `cursor`,
+  `copilot`, `ollama`, `lmstudio`, `custom`). Another string is
+  `org.coucou.Error.NotFound`, never an empty list: a UI must be able to tell a
+  typo from a provider with nothing to offer.
+- Every `id` is `<provider>:<model>` and is what `Send(model)` and `SetModel`
+  take. The model part is 1–100 characters of letters, digits and `. _ : / @ -`
+  `[ ]`; anything else is `org.coucou.Error.Invalid`.
+- Where the list comes from, without a request the daemon does not already make:
+  a harness lists its own default and the aliases Claude Code takes (`opus`,
+  `sonnet`, `haiku`); Anthropic lists its default and the three ids the Claude
+  Code picker already offers, which the API accepts unchanged; OpenAI and Google
+  list the API default and `:subscription` (the CLI's own choice); OpenRouter
+  its default; Cursor and Copilot `:subscription` only; a local server its
+  default and the models its last probe listed. A provider with nothing
+  knowable still lists its default.
+- `default` means the provider's own choice: for a harness, no `--model` at all
+  (the harness picks); for an API, the model in the user's settings; for a
+  local server, the model picked in Settings → Local models. A named model is
+  passed on: a harness gets `--model <model>`, an API or server its request's
+  model.
+- `current` marks the model in use. At most one row in a list carries it; none
+  does when the conversation is on another provider.
+
+### Regenerate
+
+`Chat1.Regenerate(conversation) -> turn` drops the last assistant turn and
+answers the last user turn again with the conversation's current model (the
+model its last turn used, not whatever was chosen since). It returns the new
+turn id at once and the answer streams as `Delta`, then `Done` or `Failed`, like
+`Send`'s.
+
+- The question stays where it was, with its files: they must still be readable,
+  or the call is `org.coucou.Error.Invalid` and **nothing changes** (the answer
+  stays).
+- `org.coucou.Error.Unavailable` while a turn is streaming in that conversation.
+- `org.coucou.Error.Invalid` when the conversation has no question to redo.
+- Caller-checked, like `Send`.
+
+### Persona
+
+`Chat1.Persona() -> s` is the persona every provider is given, `""` when unset;
+`Chat1.SetPersona(text)` remembers one (2000 characters at most, control
+characters other than a line break and a tab dropped, surrounding whitespace
+trimmed, the rest as typed). Caller-checked. It lives in
+`~/.config/coucou/chat.json` beside the model choice, and is never logged and
+never put in a signal.
+
+It is given in the way each provider takes one:
+
+- a **harness** gets it appended to the `--system-prompt` it runs with, on every
+  print-mode run (each run is a new process);
+- an **API, subscription or local** provider gets it on top of the first
+  question of the conversation it keeps, because that is the one place this
+  daemon can add a system-level instruction without editing upstream's request
+  builder.
+
+The persona is fixed when that history is built: a new conversation, a
+`Regenerate`, or a restored conversation after a restart carry the persona in
+force at that moment. Changing it does not rewrite a history a provider already
+holds; the next conversation does.

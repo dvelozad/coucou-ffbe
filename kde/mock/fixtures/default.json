@@ -859,7 +859,20 @@
       "Show me yesterday's results again.",
       "What changed in the storage card?",
       "Draft a one-line note for the report."
-    ]
+    ],
+    "modelsOf": {
+      "claude-code": [
+        { "id": "claude-code:default", "label": "Default (the harness's own)" },
+        { "id": "claude-code:opus", "label": "Opus" },
+        { "id": "claude-code:sonnet", "label": "Sonnet" },
+        { "id": "claude-code:haiku", "label": "Haiku" }
+      ],
+      "anthropic": [
+        { "id": "anthropic:default", "label": "Default" },
+        { "id": "anthropic:haiku", "label": "Claude Haiku" }
+      ]
+    },
+    "persona": ""
   },
   "storage": {
     "providers": [

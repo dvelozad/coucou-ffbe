@@ -28,12 +28,14 @@ use crate::chat::models::HarnessTarget;
 /// relay does.
 const TIMEOUT: Duration = Duration::from_secs(180);
 
+#[allow(clippy::too_many_arguments)]
 pub async fn run(
     target: &HarnessTarget,
     chat: &Chat,
     text: &str,
     attachments: &[Attachment],
     model: &str,
+    persona: &str,
     workdir: &Path,
     on_delta: &mut (dyn FnMut(String) + Send),
 ) -> Result<String, String> {
@@ -54,7 +56,7 @@ pub async fn run(
     let prompt = attach::harness_prompt(&turn.history, text, attachments);
     let plain = attach::plain(text, attachments);
     let web = attachments.is_empty();
-    let system = coucou_core::chat::system_prompt(web);
+    let system = system_prompt(web, persona);
     let tools: &[&str] = if web { &["WebSearch", "WebFetch"] } else { &["Read"] };
 
     let mut cmd = tokio::process::Command::new(&exe);
@@ -121,6 +123,17 @@ pub async fn run(
     Ok(answer)
 }
 
+/// The value of `--system-prompt`: upstream's prompt, then the user's persona.
+/// A print-mode run is a fresh process every turn, so the persona rides on the
+/// flag every time; the harness has no other way to take one.
+fn system_prompt(web: bool, persona: &str) -> String {
+    let base = coucou_core::chat::system_prompt(web);
+    match persona.trim() {
+        "" => base,
+        persona => format!("{base}\n\n{persona}"),
+    }
+}
+
 /// The text of `--output-format json`, or why there is none. The last JSON
 /// object wins: some wrappers print a line before it.
 fn parse(stdout: &[u8]) -> Result<String, String> {
@@ -143,4 +156,19 @@ fn parse(stdout: &[u8]) -> Result<String, String> {
         return Err("the harness gave no answer".to_string());
     }
     Ok(result.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_persona_is_appended_to_the_system_prompt_and_nothing_is_added_without_one() {
+        let plain = system_prompt(true, "");
+        assert_eq!(plain, coucou_core::chat::system_prompt(true));
+        assert_eq!(system_prompt(true, "   \n"), plain, "whitespace is not a persona");
+        let with = system_prompt(true, "Answer in French.\nBe brief.");
+        assert!(with.starts_with(&plain));
+        assert!(with.ends_with("\n\nAnswer in French.\nBe brief."));
+    }
 }

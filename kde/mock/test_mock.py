@@ -200,15 +200,15 @@ class ContractShapeTest(BusTestCase):
     def test_version_status_and_snapshot(self):
         mock = self.spawn()
         self.assertEqual(mock.property("org.coucou.Daemon1", "ContractVersion"),
-                         "1.7")
+                         "1.8")
 
         status = mock.json_call("org.coucou.Daemon1", "Status")
-        self.assertEqual(status["contract"], "1.7")
+        self.assertEqual(status["contract"], "1.8")
         self.assertEqual(len(status["herdr"]["machines"]), 3)
         self.assertEqual(status["presenters"], 0)
 
         snapshot = mock.json_call("org.coucou.Sessions1", "Snapshot")
-        self.assertEqual(snapshot["contract"], "1.7")
+        self.assertEqual(snapshot["contract"], "1.8")
         self.assertIsInstance(snapshot["revision"], int)
         for key in ("machines", "projects", "sessions", "pending"):
             self.assertIsInstance(snapshot[key], list)
@@ -691,6 +691,90 @@ class ChatBusTest(BusTestCase):
         (other,) = mock.call("org.coucou.Chat1", "Send", "(ssass)",
                              ("side", "Elsewhere.", [], ""))
         self.assertTrue(other)
+
+    def test_models_of_lists_the_models_inside_a_provider(self):
+        mock = self.spawn()
+        rows = mock.json_call("org.coucou.Chat1", "ModelsOf", "(s)",
+                              ("claude-code",))
+        self.assertEqual([row["id"] for row in rows],
+                         ["claude-code:default", "claude-code:opus",
+                          "claude-code:sonnet", "claude-code:haiku"])
+        for row in rows:
+            self.assertEqual(set(row), {"id", "label", "current"})
+        self.assertEqual([row["id"] for row in rows if row["current"]],
+                         ["claude-code:default"])
+        anthropic = mock.json_call("org.coucou.Chat1", "ModelsOf", "(s)",
+                                   ("anthropic",))
+        self.assertIn("anthropic:haiku", [row["id"] for row in anthropic])
+        self.assertEqual([row["id"] for row in anthropic if row["current"]], [])
+        self.assertDbusError("org.coucou.Error.NotFound", mock.json_call,
+                             "org.coucou.Chat1", "ModelsOf", "(s)",
+                             ("not-a-provider",))
+
+    def test_regenerate_answers_the_last_question_again(self):
+        mock = self.spawn()
+        done = self.subscribe(mock, "org.coucou.Chat1", "Done")
+        (first,) = mock.call("org.coucou.Chat1", "Send", "(ssass)",
+                             ("", "Ask me something.", [], ""))
+        self.assertTrue(wait_until(lambda: len(done.items) >= 1, 6.0),
+                        "no Done\n" + mock.tail())
+        before = mock.json_call("org.coucou.Chat1", "History", "(s)", ("",))
+        question = [t for t in before["turns"] if t["role"] == "user"][-1]
+        answer = [t for t in before["turns"] if t["role"] == "assistant"][-1]
+
+        (again,) = mock.call("org.coucou.Chat1", "Regenerate", "(s)", ("",))
+        self.assertNotEqual(again, first)
+        self.assertTrue(wait_until(lambda: len(done.items) >= 2, 6.0),
+                        "Regenerate did not stream\n" + mock.tail())
+        self.assertEqual(done.items[-1][0], again)
+
+        after = mock.json_call("org.coucou.Chat1", "History", "(s)", ("",))
+        ids = [t["id"] for t in after["turns"]]
+        self.assertIn(question["id"], ids, "the question stays where it was")
+        self.assertNotIn(answer["id"], ids, "the old answer is gone")
+        self.assertIn(again, ids)
+        self.assertEqual(len(after["turns"]), len(before["turns"]),
+                         "one answer replaces the other")
+
+    def test_regenerate_refuses_a_streaming_turn_and_an_empty_one(self):
+        mock = self.spawn()
+        done = self.subscribe(mock, "org.coucou.Chat1", "Done")
+        self.assertDbusError("org.coucou.Error.Invalid", mock.call,
+                             "org.coucou.Chat1", "Regenerate", "(s)",
+                             ("nothing-here",))
+        mock.call("org.coucou.Chat1", "Send", "(ssass)", ("", "Busy.", [], ""))
+        self.assertDbusError("org.coucou.Error.Refused", mock.call,
+                             "org.coucou.Chat1", "Regenerate", "(s)", ("",))
+        self.assertTrue(wait_until(lambda: len(done.items) >= 1, 6.0))
+        # Once the answer is in, it is allowed.
+        mock.call("org.coucou.Chat1", "Regenerate", "(s)", ("",))
+        self.assertTrue(wait_until(lambda: len(done.items) >= 2, 6.0))
+
+    def test_persona_is_read_set_bounded_and_never_logged(self):
+        mock = self.spawn()
+        (empty,) = mock.call("org.coucou.Chat1", "Persona", "()", ())
+        self.assertEqual(empty, "")
+        mock.call("org.coucou.Chat1", "SetPersona", "(s)", ("  Answer briefly.  ",))
+        (text,) = mock.call("org.coucou.Chat1", "Persona", "()", ())
+        self.assertEqual(text, "Answer briefly.")
+        self.assertDbusError("org.coucou.Error.Invalid", mock.call,
+                             "org.coucou.Chat1", "SetPersona", "(s)",
+                             ("x" * 2001,))
+        (still,) = mock.call("org.coucou.Chat1", "Persona", "()", ())
+        self.assertEqual(still, "Answer briefly.")
+        self.assertIn("personaChars", mock.tail())
+        self.assertNotIn("Answer briefly", mock.tail(),
+                         "the log must carry the length, never the text")
+
+    def test_persona_and_regenerate_are_caller_checked(self):
+        mock = self.spawn("--allow", "/nonexistent/plasmashell")
+        self.assertDbusError("org.coucou.Error.Refused", mock.call,
+                             "org.coucou.Chat1", "SetPersona", "(s)", ("x",))
+        self.assertDbusError("org.coucou.Error.Refused", mock.call,
+                             "org.coucou.Chat1", "Regenerate", "(s)", ("",))
+        # Reading is not caller-checked.
+        (text,) = mock.call("org.coucou.Chat1", "Persona", "()", ())
+        self.assertEqual(text, "")
 
     def test_send_is_caller_checked(self):
         mock = self.spawn("--allow", "/nonexistent/plasmashell")

@@ -339,6 +339,8 @@ Item {
         daemon.meetings = [];
         daemon.voiceNotice = "";
         daemon.voiceError = "";
+        daemon.lab = null;
+        daemon.labState = "unknown";
         daemon.touch();
     }
 
@@ -556,6 +558,45 @@ Item {
         let data = null;
         try { data = JSON.parse(String(json)); } catch (e) { data = null; }
         daemon.usagePlans = data && Array.isArray(data.plans) ? data.plans : [];
+    }
+
+    // ── Contract 1.7: Mission Control (Lab1) ────────────────────────────────
+    // The dashboard's last snapshot, or null before it answers. Its sections
+    // stay while the dashboard is away and `reachable` says whether the last
+    // poll got an answer. Folded sections live here, not in the page, so
+    // switching pages and coming back keeps them while the popup lives.
+    property var lab: null
+    property string labState: "unknown"
+    property var labFolded: ({})
+
+    /** Ask for the last snapshot; this is also what keeps the daemon polling. */
+    function loadLab() {
+        if (!daemon.registered || daemon.labState === "absent")
+            return;
+        daemon.call("org.coucou.Lab1", "Snapshot", [], function (json) {
+            daemon.applyLab(json);
+            daemon.labState = "ok";
+            daemon.note({ ev: "lab", reachable: daemon.lab !== null && daemon.lab.reachable === true });
+        }, function (error, message) {
+            if (daemon.isUnknownInterface(error, message)) {
+                daemon.labState = "absent";
+                daemon.lab = null;
+                daemon.note({ ev: "interface", name: "lab", available: false });
+                return;
+            }
+            // A failed read is not the popup's error band: Mission Control's
+            // own reachability is what the page shows, from the last snapshot.
+            daemon.note({ ev: "lab_error", error: String(error || "?") });
+        });
+    }
+
+    function applyLab(json) {
+        let data = null;
+        try { data = JSON.parse(String(json)); } catch (e) { data = null; }
+        if (!data || typeof data !== "object")
+            return;
+        daemon.lab = data;
+        daemon.labState = "ok";
     }
 
     function handBack(requestId) {
@@ -1627,6 +1668,17 @@ Item {
         enabled: daemon.registered
         // Usage1.Changed(json): the whole snapshot; the first one is Snapshot.
         onChanged: function (id, json) { daemon.applyUsage(json) }
+    }
+
+    Watcher {
+        id: labWatch
+        service: daemon.service
+        path: daemon.objectPath
+        iface: "org.coucou.Lab1"
+        enabled: daemon.registered
+        // Lab1.Changed(json) carries one string: the watcher hands it over as
+        // the second argument (the first is the id of two-argument signals).
+        onChanged: function (id, json) { daemon.applyLab(json) }
     }
 
     Watcher {

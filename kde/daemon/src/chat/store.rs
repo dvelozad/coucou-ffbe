@@ -1,9 +1,9 @@
 //! Where the chat keeps what must survive a daemon restart:
 //!
 //! * `chat.json` in the daemon's config dir (`~/.config/coucou/chat.json`), the
-//!   model choice only. The companion's settings store owns `kde.json` and
-//!   refuses keys it does not know, so the chat gets its own small file rather
-//!   than widening that one.
+//!   model choice and the persona. The companion's settings store owns
+//!   `kde.json` and refuses keys it does not know, so the chat gets its own
+//!   small file rather than widening that one.
 //! * `kde-chat/<conversation>.json` under the daemon's data dir
 //!   (`~/.local/share/coucou/kde-chat/`), the conversation text, 0600.
 //!
@@ -14,6 +14,7 @@
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -67,12 +68,26 @@ fn file_name(conversation: &str) -> String {
     }
 }
 
+/// `chat.json`: everything the chat keeps between runs that is not a
+/// conversation. Both keys are optional, so an older file that only held a
+/// model keeps working and a hand-edited one never fails as a whole.
+#[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
+struct Prefs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    persona: String,
+}
+
 /// The two directories, or none when there is nowhere to write (a test, or a
 /// process without HOME: then the chat lives in memory only).
 #[derive(Clone, Debug, Default)]
 pub struct Store {
     settings: Option<PathBuf>,
     data: Option<PathBuf>,
+    /// One writer at a time: the model and the persona share a file and both
+    /// saves are read-modify-write.
+    settings_lock: Arc<Mutex<()>>,
 }
 
 impl Store {
@@ -82,6 +97,7 @@ impl Store {
         Store {
             settings: config.map(|dir| dir.join("coucou").join("chat.json")),
             data: data.map(|dir| dir.join("coucou").join("kde-chat")),
+            settings_lock: Arc::new(Mutex::new(())),
         }
     }
 
@@ -91,6 +107,7 @@ impl Store {
         Store {
             settings: Some(home.join(".config").join("coucou").join("chat.json")),
             data: Some(home.join(".local").join("share").join("coucou").join("kde-chat")),
+            settings_lock: Arc::new(Mutex::new(())),
         }
     }
 
@@ -101,16 +118,39 @@ impl Store {
 
     /// The model the user last chose, if a file holds one.
     pub fn load_model(&self) -> Option<String> {
-        let path = self.settings.as_deref()?;
-        let text = read_text(path, MAX_SETTINGS).ok()?;
-        let value: Value = serde_json::from_str(&text).ok()?;
-        value.get("model")?.as_str().map(str::to_string)
+        self.prefs().model
+    }
+
+    /// The persona every provider is given, empty when the user set none.
+    pub fn load_persona(&self) -> String {
+        self.prefs().persona
     }
 
     /// Remembers the model choice; a failure is reported so a UI can say so.
     pub fn save_model(&self, model: &str) -> std::io::Result<()> {
+        let _guard = self.settings_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut prefs = self.prefs();
+        prefs.model = Some(model.to_string());
+        self.save_prefs(&prefs)
+    }
+
+    /// Remembers the persona, leaving the model choice alone.
+    pub fn save_persona(&self, persona: &str) -> std::io::Result<()> {
+        let _guard = self.settings_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut prefs = self.prefs();
+        prefs.persona = persona.to_string();
+        self.save_prefs(&prefs)
+    }
+
+    fn prefs(&self) -> Prefs {
+        let Some(path) = self.settings.as_deref() else { return Prefs::default() };
+        let Ok(text) = read_text(path, MAX_SETTINGS) else { return Prefs::default() };
+        serde_json::from_str(&text).unwrap_or_default()
+    }
+
+    fn save_prefs(&self, prefs: &Prefs) -> std::io::Result<()> {
         let Some(path) = self.settings.as_deref() else { return Ok(()) };
-        let text = serde_json::to_string(&json!({ "model": model })).unwrap_or_else(|_| "{}".to_string());
+        let text = serde_json::to_string(prefs).unwrap_or_else(|_| "{}".to_string());
         write_atomic(path, &text)
     }
 

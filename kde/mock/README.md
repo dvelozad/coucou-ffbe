@@ -3,15 +3,15 @@
 `coucoud-mock.py` serves the frozen D-Bus contract (`kde/dbus/CONTRACT.md`) so
 the Plasma widget and the Coucou window can be written before `coucoud` is
 complete. It owns `org.coucou.Daemon` (or `--name`), object
-`/org/coucou/Daemon`, and every interface of contract 1.1:
+`/org/coucou/Daemon`, and every interface of the contract (1.8):
 
 | Interface | What it serves |
 |---|---|
-| `org.coucou.Daemon1` | `Status`, `ContractVersion` (`1.1`), `GetSettings`, `SetSettings`, `SettingsChanged`, `Companion`, `Reaction` |
+| `org.coucou.Daemon1` | `Status`, `ContractVersion` (`1.8`), `GetSettings`, `SetSettings`, `SettingsChanged`, `Companion`, `Reaction` |
 | `org.coucou.Sessions1` | `Snapshot`, `Get`, `ReadScreen`, `Focus`, `Reply`, `SendKeys`, `DropFiles`, `Launch`, `Resume`, `History`, `MarkSeen`, `Changed`, `Removed`, `TopologyChanged` |
 | `org.coucou.Approvals1` | `Pending`, `RegisterPresenter`, `Heartbeat`, `UnregisterPresenter`, `Shown`, `Decide`, `Answer`, `HandBack`, `Requested`, `Resolved` |
 | `org.coucou.Harnesses1` | `List`, `PreviewInstall`, `ApplyInstall`, `PreviewRemove`, `ApplyRemove`, `Changed` |
-| `org.coucou.Chat1` | `Models`, `History`, `Send`, `Stop`, `Reset`, `SetModel`, `Delta`, `Done`, `Failed` |
+| `org.coucou.Chat1` | `Models`, `ModelsOf`, `History`, `Send`, `Regenerate`, `Stop`, `Reset`, `SetModel`, `Persona`, `SetPersona`, `Delta`, `Done`, `Failed` |
 | `org.coucou.Storage1` | `Status`, `Projects`, `SetProject`, `Recent`, `FileTo`, `Upload`, `ShareLink`, `Reveal`, `JobProgress`, `JobDone`, `Changed` |
 | `org.coucou.Voice1` | `Status`, `StartDictation`, `StopDictation`, `CancelDictation`, `History`, `Meetings`, `RecordMeeting`, `StopMeeting`, `MeetingToProject`, `OpenHex`, `StateChanged` |
 

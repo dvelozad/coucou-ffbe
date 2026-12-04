@@ -39,6 +39,55 @@ pub const LOCAL: [(&str, &str); 3] = [
     ("custom", "OpenAI-compatible server"),
 ];
 
+/// The model part of a `<provider>:<model>` id: letters, digits and the
+/// punctuation model ids actually use (`llama3.2:latest`, `openai/gpt-4o`,
+/// `claude-3-5-sonnet@20240620`, `us.anthropic.claude[...]`). At most this many
+/// characters.
+pub const MAX_MODEL: usize = 100;
+/// A picker, not a catalogue: a model server can list hundreds and 40 is more
+/// than anyone scrolls in a chat header.
+pub const MAX_MODELS_OF: usize = 40;
+
+/// The provider prefixes `ModelsOf` accepts: the `provider` field of a ChatModel
+/// row. `openai` and `google` each own two rows (API and subscription); their
+/// models are listed together, with `:subscription` naming the CLI's own choice.
+pub const PROVIDERS: [&str; 12] = [
+    "claude-code",
+    "fcc-claude",
+    "claude-omni",
+    "anthropic",
+    "openai",
+    "google",
+    "openrouter",
+    "cursor",
+    "copilot",
+    "ollama",
+    "lmstudio",
+    "custom",
+];
+
+/// Whether `provider` is one this build knows, so a caller's string never
+/// becomes a lookup elsewhere.
+pub fn known_provider(provider: &str) -> bool {
+    PROVIDERS.contains(&provider)
+}
+
+/// A model part as the contract allows it: 1–100 characters, no control, no
+/// whitespace, no quotes or slashes into a path.
+pub fn valid_model(model: &str) -> bool {
+    !model.is_empty()
+        && model.chars().count() <= MAX_MODEL
+        && model
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '@' | '-' | '[' | ']'))
+}
+
+/// The model part of an id, or None when the id is not `<provider>:<model>`.
+pub fn model_part(id: &str) -> Option<&str> {
+    id.split_once(':').map(|(_, model)| model)
+}
+
+
 /// How reachable a model server was when the list was built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocalState {
@@ -58,6 +107,8 @@ pub struct Availability {
     /// Harness registry ids whose launch command exists.
     pub harnesses: BTreeSet<String>,
     pub local: BTreeMap<String, LocalState>,
+    /// The models each reachable server listed, from the same probe.
+    pub local_models: BTreeMap<String, Vec<String>>,
 }
 
 /// One row of `Models`. The field names are the contract's.
@@ -117,27 +168,33 @@ fn harness_names(entry_id: &str) -> (String, String) {
 }
 
 /// The route a persisted or chosen model id names, or None when this build does
-/// not know it.
+/// not know it. `<provider>:<model>`: the provider decides the route, the model
+/// part is passed on (a harness takes it as `--model`, an API as its model).
+/// `default` (and `subscription`) mean "the provider's own choice".
 pub fn resolve(model: &str, registry: &Registry) -> Option<(String, Route)> {
     if model.is_empty() || model.len() > 128 {
         return None;
     }
     let (provider, variant) = model.split_once(':')?;
-    let route = match (provider, variant) {
-        ("anthropic", "default") => Route::Anthropic,
-        ("openai", "default") => Route::OpenAi("openai"),
-        ("google", "default") => Route::OpenAi("google"),
-        ("openrouter", "default") => Route::OpenAi("openrouter"),
-        ("openai", "subscription") => Route::Subscription("openai"),
-        ("google", "subscription") => Route::Subscription("google"),
-        ("cursor", "subscription") => Route::Subscription("cursor"),
-        ("copilot", "subscription") => Route::Subscription("copilot"),
-        ("ollama", "default") => Route::Local("ollama"),
-        ("lmstudio", "default") => Route::Local("lmstudio"),
-        ("custom", "default") => Route::Local("custom"),
-        ("claude-code", "default") => Route::Harness(target(registry, "claude")?),
-        ("fcc-claude", "default") => Route::Harness(target(registry, "fcc-claude")?),
-        ("claude-omni", "default") => Route::Harness(target(registry, "claude-omni")?),
+    if !valid_model(variant) {
+        return None;
+    }
+    let subscription = variant == "subscription";
+    let route = match provider {
+        "anthropic" => Route::Anthropic,
+        "openai" if subscription => Route::Subscription("openai"),
+        "openai" => Route::OpenAi("openai"),
+        "google" if subscription => Route::Subscription("google"),
+        "google" => Route::OpenAi("google"),
+        "openrouter" => Route::OpenAi("openrouter"),
+        "cursor" if subscription => Route::Subscription("cursor"),
+        "copilot" if subscription => Route::Subscription("copilot"),
+        "ollama" => Route::Local("ollama"),
+        "lmstudio" => Route::Local("lmstudio"),
+        "custom" => Route::Local("custom"),
+        "claude-code" => Route::Harness(target(registry, "claude")?),
+        "fcc-claude" => Route::Harness(target(registry, "fcc-claude")?),
+        "claude-omni" => Route::Harness(target(registry, "claude-omni")?),
         _ => return None,
     };
     Some((model.to_string(), route))
@@ -225,6 +282,29 @@ pub fn catalogue(avail: &Availability, registry: &Registry, current: &str) -> Ve
 
     // Exactly one current: the chosen model, else the first available one, else
     // the first row, so a UI always has something selected.
+    //
+    // A chosen id no row lists (a model typed by hand, or one a server stopped
+    // listing) still has to be the current one: marking a different row would
+    // tell the UI it is running a model it is not. It is added with its
+    // provider's own availability.
+    if !out.iter().any(|model| model.id == current) {
+        if let Some((_, route)) = resolve(current, registry) {
+            let provider = current.split_once(':').map(|(provider, _)| provider).unwrap_or_default();
+            let (kind, available, why) = match out.iter().find(|model| model.provider == provider) {
+                Some(row) => (row.kind.clone(), row.available, row.why.clone()),
+                None => (route_kind(&route).to_string(), false, "not installed".to_string()),
+            };
+            out.push(ChatModel {
+                id: current.to_string(),
+                provider: provider.to_string(),
+                label: current.to_string(),
+                kind,
+                available,
+                why,
+                current: false,
+            });
+        }
+    }
     let chosen = out.iter().position(|model| model.id == current);
     let index = chosen.or_else(|| out.iter().position(|model| model.available)).unwrap_or(0);
     if let Some(model) = out.get_mut(index) {
@@ -232,6 +312,131 @@ pub fn catalogue(avail: &Availability, registry: &Registry, current: &str) -> Ve
     }
     out
 }
+
+/// The contract's `kind` for a route, for a row that no provider table made.
+fn route_kind(route: &Route) -> &'static str {
+    match route {
+        Route::Anthropic | Route::OpenAi(_) => "api",
+        Route::Subscription(_) => "subscription",
+        Route::Local(_) => "local",
+        Route::Harness(_) => "harness",
+    }
+}
+
+/// One row of `ModelsOf`: a model a provider can run, as the contract names it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ModelRow {
+    /// `<provider>:<model>` — the same shape `Models`, `Send` and `SetModel` use.
+    pub id: String,
+    pub label: String,
+    pub current: bool,
+}
+
+/// What one provider can run, from what is knowable without a request nobody
+/// makes otherwise (see `kde/work/chatx.REPORT.md`):
+///
+/// * a harness: its own default and the aliases Claude Code takes (`opus`,
+///   `sonnet`, `haiku`);
+/// * Anthropic: the default and the ids the Claude Code relay's picker lists,
+///   which the API accepts unchanged;
+/// * OpenAI and Google: the API default and the subscription's own choice (the
+///   CLI picks its model); OpenRouter: its default;
+/// * Cursor and Copilot: their CLI's own choice only;
+/// * a model server: the default and the models its last probe listed.
+///
+/// A provider with nothing knowable still gets its default. The registry decides
+/// whether a harness exists: an absent one lists nothing and the caller answers
+/// `NotFound`.
+pub fn models_of(
+    availability: &Availability,
+    registry: &Registry,
+    settings: &Settings,
+    current: &str,
+    provider: &str,
+) -> Vec<ModelRow> {
+    let mut rows = Rows { provider, current, rows: Vec::with_capacity(4) };
+    if let Some(entry) = harness_entry(provider) {
+        if target(registry, entry).is_none() {
+            return Vec::new();
+        }
+        rows.add("default", "Default (the harness's own)");
+        for (alias, label) in [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")] {
+            rows.add(alias, label);
+        }
+        return rows.rows;
+    }
+    match provider {
+        "anthropic" => {
+            rows.add("default", default_label(settings, "anthropic"));
+            for model in coucou_core::claude_code::models() {
+                rows.add(&model.id, model.label);
+            }
+        }
+        "openai" | "google" => {
+            rows.add("default", default_label(settings, provider));
+            rows.add("subscription", cli_label(provider));
+        }
+        "openrouter" => rows.add("default", default_label(settings, "openrouter")),
+        "cursor" | "copilot" => rows.add("subscription", cli_label(provider)),
+        "ollama" | "lmstudio" | "custom" => {
+            rows.add("default", default_label(settings, provider));
+            for model in availability.local_models.get(provider).map(Vec::as_slice).unwrap_or_default() {
+                rows.add(model, model.clone());
+            }
+        }
+        _ => {}
+    }
+    rows.rows
+}
+
+/// The registry entry a harness provider prefix names, if it is a harness.
+fn harness_entry(provider: &str) -> Option<&'static str> {
+    match provider {
+        "claude-code" => Some("claude"),
+        "fcc-claude" => Some("fcc-claude"),
+        "claude-omni" => Some("claude-omni"),
+        _ => None,
+    }
+}
+
+/// "Default", with the model it means when this build knows it.
+fn default_label(settings: &Settings, provider: &str) -> String {
+    let model = coucou_core::chat::model_for(settings, provider);
+    if model.is_empty() { "Default".to_string() } else { format!("Default ({model})") }
+}
+
+/// The label upstream uses for "the model chosen in the tool".
+fn cli_label(provider: &str) -> String {
+    coucou_core::cli_relay::models(provider)
+        .into_iter()
+        .next()
+        .map(|model| model.label)
+        .unwrap_or_else(|| "Default".to_string())
+}
+
+/// The rows of one provider, each id built once and no duplicates.
+struct Rows<'a> {
+    provider: &'a str,
+    current: &'a str,
+    rows: Vec<ModelRow>,
+}
+
+impl Rows<'_> {
+    fn add(&mut self, part: &str, label: impl Into<String>) {
+        let id = format!("{}:{}", self.provider, part);
+        if self.rows.iter().any(|row| row.id == id) {
+            return;
+        }
+        let current = id == self.current;
+        // A server with more models than the cap must still show the one in
+        // use, or the list would say nothing is selected.
+        if !current && self.rows.len() >= MAX_MODELS_OF {
+            return;
+        }
+        self.rows.push(ModelRow { id, label: label.into(), current });
+    }
+}
+
 
 /// Which model id `Send(model: "")` should use when the user has not chosen one.
 ///
