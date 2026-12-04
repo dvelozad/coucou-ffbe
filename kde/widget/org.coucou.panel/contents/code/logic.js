@@ -101,8 +101,9 @@ function machineOrder(a, b) {
 
 function groupWorkspaces(machine, sessions) {
     var order = ((machine && machine.workspaces) || []).map(function (w) { return String(w.id); });
-    var byWorkspace = {}, labels = {}, focused = {};
+    var byWorkspace = {}, labels = {}, focused = {}, tabs = {};
     ((machine && machine.workspaces) || []).forEach(function (w) {
+        tabs[String(w.id)] = w.tabs || [];
         labels[String(w.id)] = String(w.label || w.id);
         focused[String(w.id)] = !!w.focused;
     });
@@ -120,6 +121,8 @@ function groupWorkspaces(machine, sessions) {
             id: id,
             label: id === "" ? "Other" : (labels[id] || id),
             focused: !!focused[id],
+            // herdr's tabs of this space, in its order: [{ id, label }].
+            tabs: tabs[id] || [],
             sessions: sortSessions(byWorkspace[id])
         };
     });

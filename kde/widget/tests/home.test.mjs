@@ -1,0 +1,40 @@
+// Home's outline: herdr's spaces and tabs (contents/code/home.js).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const src = readFileSync(new URL("../org.coucou.panel/contents/code/home.js", import.meta.url), "utf8").replace(".pragma library", "");
+const H = new Function(`${src}; return { outline, tabName, battles };`)();
+
+const s = (id, state, tab) => ({ id, state, seen: true, pane: tab ? { tab } : null });
+const group = { workspaces: [
+    { workspace: { id: "w1", label: "EMAIL", focused: true, tabs: [{ id: "w1:t1", label: "DASHBOARD" }, { id: "w1:t2", label: "2" }] },
+      sessions: [s("a", "idle", "w1:t2"), s("b", "blocked", "w1:t1"), s("c", "working", "w1:t1"), s("d", "idle", "w1:t1")] },
+    { workspace: { id: "w2", label: "PHD", tabs: [{ id: "w2:t1", label: "main" }] }, sessions: [s("e", "idle", "w2:t1")] },
+    { workspace: { id: "", label: "Other", tabs: [] }, sessions: [s("f", "done", null)] },
+] };
+
+test("spaces, then their tabs in herdr's order, then sessions by urgency", () => {
+    const rows = H.outline(group, {});
+    assert.deepEqual(rows.map(r => r.kind + ":" + (r.label || r.key)),
+        ["space:EMAIL", "tab:DASHBOARD", "session:b", "session:c", "session:d", "tab:Tab 2", "session:a",
+         "space:PHD", "session:e", "space:Other", "session:f"]);
+    assert.deepEqual([rows[0].total, rows[0].working, rows[0].waiting, rows[0].focused], [4, 1, 1, true]);
+    assert.equal(rows[7].tab, "main");          // a single tab is named on the space's line
+    assert.equal(rows[9].tab, "");
+    assert.equal(new Set(rows.map(r => r.key)).size, rows.length);
+});
+
+test("a folded space keeps its line and its counts", () => {
+    const rows = H.outline(group, { "space:w1": true });
+    assert.deepEqual(rows.map(r => r.kind), ["space", "space", "session", "space", "session"]);
+    assert.equal(rows[0].folded, true);
+    assert.equal(rows[0].waiting, 1);
+});
+
+test("tab names", () => {
+    assert.equal(H.tabName("DASHBOARD", "w1:t1"), "DASHBOARD");
+    assert.equal(H.tabName("3", "w1:t3"), "Tab 3");
+    assert.equal(H.tabName("", "w1:t4"), "Tab 4");
+    assert.equal(H.tabName("", ""), "");
+});

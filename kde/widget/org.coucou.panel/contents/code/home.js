@@ -97,3 +97,60 @@ function machineCounts(group) {
     });
     return { live: live, waiting: waiting, total: group ? group.count : 0 };
 }
+
+/**
+ * One machine as herdr lays it out: its spaces, their tabs, the sessions in
+ * each. A flat list of rows for one column:
+ *   { kind: "space", key, label, focused, total, working, waiting, folded, tab }
+ *   { kind: "tab", key, label, total }
+ *   { kind: "session", key, session, workspace, tab }
+ * Spaces and tabs keep herdr's order; sessions inside a tab put the ones that
+ * need a person first. A space with a single tab names it on its own line
+ * (`tab`) instead of a tab row. `folded` is { spaceKey: true }.
+ */
+function outline(group, folded) {
+    var rows = [];
+    ((group && group.workspaces) || []).forEach(function (w) {
+        var space = w.workspace, key = "space:" + String(space.id);
+        var labels = {}, order = [];
+        (space.tabs || []).forEach(function (t) { labels[String(t.id)] = String(t.label || ""); order.push(String(t.id)); });
+        var byTab = {};
+        w.sessions.forEach(function (s) {
+            var id = String((s.pane && s.pane.tab) || "");
+            if (!byTab[id]) byTab[id] = [];
+            byTab[id].push(s);
+        });
+        var tabs = order.filter(function (id) { return byTab[id] !== undefined; });
+        Object.keys(byTab).forEach(function (id) { if (tabs.indexOf(id) < 0) tabs.push(id); });
+        var working = 0, waiting = 0;
+        w.sessions.forEach(function (s) {
+            if (s.state === "working") working += 1;
+            if (s.state === "blocked" || s.state === "error") waiting += 1;
+        });
+        var closed = !!(folded && folded[key]);
+        var single = tabs.length === 1;
+        rows.push({ kind: "space", key: key, label: String(space.label || ""), focused: space.focused === true,
+                    total: w.sessions.length, working: working, waiting: waiting, folded: closed,
+                    tab: single ? tabName(labels[tabs[0]], tabs[0]) : "" });
+        if (closed) return;
+        tabs.forEach(function (id) {
+            var name = tabName(labels[id], id);
+            if (!single)
+                rows.push({ kind: "tab", key: "tab:" + String(space.id) + "/" + id, label: name, total: byTab[id].length });
+            battles({ workspaces: [{ workspace: space, sessions: byTab[id] }] }).forEach(function (b) {
+                rows.push({ kind: "session", key: String(b.session.id), session: b.session,
+                            workspace: String(space.label || ""), tab: name });
+            });
+        });
+    });
+    return rows;
+}
+
+/** A tab's name: its label, or "Tab 2" from its id when herdr gave it only a number or nothing. */
+function tabName(label, id) {
+    var text = String(label || "").trim();
+    if (text !== "" && !/^\d+$/.test(text)) return text;
+    var m = /t(\d+)$/.exec(String(id || ""));
+    if (text !== "") return "Tab " + text;
+    return m ? "Tab " + m[1] : "";
+}

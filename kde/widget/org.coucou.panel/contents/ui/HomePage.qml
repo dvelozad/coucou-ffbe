@@ -1,7 +1,8 @@
 // i18n is injected by Plasma, so it is not declared in this file.
 // qmllint disable unqualified
 // Home: the sessions as battles. Tabs in the game's style choose the machine;
-// under them, one column of battle strips, the ones that need a person first.
+// under them, one column laid out as herdr is: each space, its tabs, and a
+// battle strip per session (in a tab, the ones that need a person first).
 // A thin line at the bottom says how storage is doing.
 pragma ComponentBehavior: Bound
 
@@ -9,6 +10,7 @@ import QtQuick
 import QtQuick.Layouts
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
+import Qt.labs.qmlmodels
 import "../code/logic.js" as Logic
 import "../code/anim.js" as Anim
 import "../code/drop.js" as Drop
@@ -38,9 +40,17 @@ Item {
                 return home.machines[i];
         return home.machines.length > 0 ? home.machines[0] : null;
     }
-    readonly property var battles: Home.battles(home.current)
+    // Spaces the reader folded away: { "space:<id>": true }.
+    property var folded: ({})
+    readonly property var battles: Home.outline(home.current, home.folded)
 
-    // id -> { session, workspace }, replaced on every update.
+    function toggleSpace(key) {
+        const next = Object.assign({}, home.folded);
+        if (next[key]) delete next[key]; else next[key] = true;
+        home.folded = next;
+    }
+
+    // key -> the row (a space, a tab or a session), replaced on every update.
     property var byId: ({})
     property string shownMachine: ""
     onBattlesChanged: home.sync()
@@ -50,7 +60,7 @@ Item {
 
     function sync() {
         const map = {}, want = [];
-        home.battles.forEach(b => { const id = String(b.session.id); map[id] = b; want.push(id); });
+        home.battles.forEach(b => { map[b.key] = b; want.push(b.key); });
         home.byId = map;
         const machine = home.current ? String(home.current.machine.id) : "";
         let same = machine === home.shownMachine && ids.count === want.length;
@@ -69,7 +79,7 @@ Item {
             for (let j = i; j < ids.count; j++)
                 if (ids.get(j).sid === want[i]) { at = j; break; }
             if (at < 0)
-                ids.insert(i, { sid: want[i] });
+                ids.insert(i, { sid: want[i], kind: String(map[want[i]].kind) });
             else if (at !== i)
                 ids.move(at, i, 1);
         }
@@ -240,23 +250,186 @@ Item {
                 cacheBuffer: Kirigami.Units.gridUnit * 12
                 model: ListModel { id: ids }
 
-                delegate: BattleStrip {
-                    id: one
-                    required property string sid
-                    required property int index
-                    readonly property var entry: home.byId[one.sid] || null
-                    width: list.width
-                    session: one.entry ? one.entry.session : null
-                    workspaceLabel: one.entry ? one.entry.workspace : ""
-                    units: home.units
-                    unitDir: one.entry ? home.unitDirOf(one.entry.session) : ""
-                    level: home.animationLevel
-                    playing: home.playing
-                    dimmed: home.current !== null && home.current.machine.reachable === false
-                    order: index
-                    instant: !arriving.running
-                    backdrop: home.stripOpacity
-                    onOpened: home.openSession(one.sid)
+                delegate: DelegateChooser {
+                    role: "kind"
+
+                    // A herdr space: its name on a gold rule, how many are in it, and a fold.
+                    DelegateChoice {
+                        roleValue: "space"
+                        Item {
+                            id: space
+                            required property string sid
+                            readonly property var row: home.byId[space.sid] || ({})
+                            width: list.width
+                            height: Math.round(Kirigami.Units.gridUnit * 1.7)
+
+                            Row {
+                                id: spaceHead
+                                anchors.left: parent.left
+                                anchors.leftMargin: 2
+                                anchors.bottom: parent.bottom
+                                anchors.bottomMargin: 3
+                                spacing: Kirigami.Units.smallSpacing
+                                Canvas {
+                                    width: Math.round(Kirigami.Units.gridUnit * 0.5)
+                                    height: Math.round(Kirigami.Units.gridUnit * 0.55)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    rotation: space.row.folded ? 0 : 90
+                                    Behavior on rotation { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+                                    onPaint: {
+                                        const c = getContext("2d");
+                                        c.reset();
+                                        c.beginPath(); c.moveTo(0, 0); c.lineTo(width, height / 2); c.lineTo(0, height); c.closePath();
+                                        c.fillStyle = "#f5c542"; c.fill();
+                                    }
+                                }
+                                Text {
+                                    text: String(space.row.label || "")
+                                    color: Kirigami.Theme.textColor
+                                    font.family: Kirigami.Theme.defaultFont.family
+                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.78)
+                                    font.weight: Font.Bold
+                                    font.letterSpacing: 0.6
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                                // The space herdr is showing now.
+                                Rectangle {
+                                    visible: space.row.focused === true
+                                    width: 6; height: 6; radius: 3
+                                    color: "#f5c542"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                                Text {
+                                    visible: String(space.row.tab || "") !== ""
+                                    text: "›  " + String(space.row.tab || "")
+                                    color: Kirigami.Theme.textColor
+                                    opacity: 0.6
+                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.68)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                            }
+                            Rectangle {
+                                anchors.left: spaceHead.right
+                                anchors.right: spaceCounts.left
+                                anchors.margins: Kirigami.Units.smallSpacing * 1.5
+                                anchors.verticalCenter: spaceHead.verticalCenter
+                                height: 1
+                                gradient: Gradient {
+                                    orientation: Gradient.Horizontal
+                                    GradientStop { position: 0; color: Qt.alpha("#f5c542", 0.7) }
+                                    GradientStop { position: 1; color: Qt.alpha("#f5c542", 0.08) }
+                                }
+                            }
+                            Row {
+                                id: spaceCounts
+                                anchors.right: parent.right
+                                anchors.rightMargin: 2
+                                anchors.verticalCenter: spaceHead.verticalCenter
+                                spacing: Kirigami.Units.smallSpacing
+                                Text {
+                                    visible: Number(space.row.working || 0) > 0
+                                    text: i18n("%1 in battle", Number(space.row.working || 0))
+                                    color: "#7dffb0"
+                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.62)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                                Rectangle {
+                                    visible: Number(space.row.waiting || 0) > 0
+                                    width: Math.max(height, waitText.implicitWidth + 8)
+                                    height: Math.round(Kirigami.Units.gridUnit * 0.85)
+                                    radius: height / 2
+                                    color: "#e0484c"
+                                    border.color: "#ffffff"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    Text {
+                                        id: waitText
+                                        anchors.centerIn: parent
+                                        text: String(space.row.waiting || 0)
+                                        color: "white"
+                                        font.family: "monospace"
+                                        font.bold: true
+                                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.58)
+                                    }
+                                }
+                                Text {
+                                    text: String(space.row.total || 0)
+                                    color: Kirigami.Theme.textColor
+                                    opacity: 0.55
+                                    font.family: "monospace"
+                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.66)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                            }
+                            HoverHandler { cursorShape: Qt.PointingHandCursor }
+                            TapHandler { onTapped: home.toggleSpace(space.sid) }
+                            Accessible.role: Accessible.Button
+                            Accessible.name: String(space.row.label || "")
+                        }
+                    }
+
+                    // A tab inside a space that has several: a small plate, set in.
+                    DelegateChoice {
+                        roleValue: "tab"
+                        Item {
+                            id: tabRow
+                            required property string sid
+                            readonly property var row: home.byId[tabRow.sid] || ({})
+                            width: list.width
+                            height: Math.round(Kirigami.Units.gridUnit * 1.25)
+
+                            Rectangle {
+                                id: tabPlate
+                                x: Math.round(Kirigami.Units.gridUnit * 0.9)
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: tabText.implicitWidth + Kirigami.Units.largeSpacing
+                                height: Math.round(Kirigami.Units.gridUnit * 1.05)
+                                radius: 4
+                                color: Qt.alpha(Kirigami.Theme.textColor, 0.09)
+                                border.width: 1
+                                border.color: Qt.alpha(Kirigami.Theme.textColor, 0.18)
+                                Text {
+                                    id: tabText
+                                    anchors.centerIn: parent
+                                    text: String(tabRow.row.label || "") + "  " + String(tabRow.row.total || "")
+                                    color: Kirigami.Theme.textColor
+                                    opacity: 0.8
+                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.62)
+                                    font.weight: Font.DemiBold
+                                }
+                            }
+                            Rectangle {
+                                anchors.left: tabPlate.right
+                                anchors.right: parent.right
+                                anchors.leftMargin: Kirigami.Units.smallSpacing
+                                anchors.verticalCenter: parent.verticalCenter
+                                height: 1
+                                color: Qt.alpha(Kirigami.Theme.textColor, 0.1)
+                            }
+                        }
+                    }
+
+                    DelegateChoice {
+                        roleValue: "session"
+                        BattleStrip {
+                            id: one
+                            required property string sid
+                            required property int index
+                            readonly property var entry: home.byId[one.sid] || null
+                            width: list.width
+                            session: one.entry ? one.entry.session : null
+                            // The space and tab are the headers above; no need to repeat them.
+                            workspaceLabel: ""
+                            units: home.units
+                            unitDir: one.entry ? home.unitDirOf(one.entry.session) : ""
+                            level: home.animationLevel
+                            playing: home.playing
+                            dimmed: home.current !== null && home.current.machine.reachable === false
+                            order: index
+                            instant: !arriving.running
+                            backdrop: home.stripOpacity
+                            onOpened: home.openSession(one.sid)
+                        }
+                    }
                 }
 
                 PlasmaComponents.Label {
