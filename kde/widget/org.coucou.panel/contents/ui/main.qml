@@ -26,6 +26,7 @@ import org.kde.kirigami as Kirigami
 import org.kde.notification
 import "../code/logic.js" as Logic
 import "../code/anim.js" as Anim
+import "../code/actor.js" as Actor
 import "../code/drop.js" as Drop
 import "../code/voice.js" as Voice
 
@@ -514,33 +515,6 @@ PlasmoidItem {
             contentItem: RowLayout {
                 spacing: Kirigami.Units.smallSpacing
 
-                // The larger companion, at home in the header: click it to poke.
-                Companion {
-                    id: popupCompanion
-                    tag: "popup"
-                    Layout.preferredWidth: Kirigami.Units.gridUnit * 2.1
-                    Layout.preferredHeight: Kirigami.Units.gridUnit * 2.4
-                    Layout.alignment: Qt.AlignVCenter
-                    animations: root.panelArt ? root.panelArt.animations : null
-                    sheetBase: root.panelArt ? root.panelArt.base : ""
-                    state_: root.state_
-                    asleep: root.asleep
-                    level: root.animationLevel
-                    playing: root.animationsAllowed
-                    interactive: true
-                    onPoked: {
-                        sounds.play("slap");
-                        root.playMoodSound("poke");
-                    }
-                    onPokeDizzy: sounds.play("dizzy")
-                    Connections {
-                        target: root
-                        function onReaction(mood) {
-                            popupCompanion.react(String(mood));
-                        }
-                    }
-                }
-
                 PlasmaComponents.ToolButton {
                     text: i18n("Home")
                     icon.name: "go-home"
@@ -794,6 +768,11 @@ PlasmoidItem {
             daemon: daemon
             units: units
             animationLevel: root.animationLevel
+            playing: root.animationsAllowed && root.expanded
+            companionDir: root.companionDir
+            companionState: root.asleep ? "asleep" : Actor.stateFor(
+                root.state_ === "done" ? "done" : root.state_, null, root.state_ !== "done")
+            onCompanionPoked: { sounds.play("slap"); root.playMoodSound("poke"); }
             onOpenSession: function (sessionId) { root.openSession(sessionId) }
             onStartService: daemon.startService()
         }

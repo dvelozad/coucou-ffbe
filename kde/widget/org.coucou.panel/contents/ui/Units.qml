@@ -22,6 +22,18 @@ Item {
     property var party: null
     property bool partyAsked: false
 
+    /** { animations, base, name, sourceHeight } for a unit, loading it if needed; null until it arrives. */
+    function unitFor(dir) {
+        const key = String(dir || "");
+        if (key === "")
+            return null;
+        if (units.art[key] === undefined) {
+            units.load(key);
+            return null;
+        }
+        return units.art[key];
+    }
+
     function animationsFor(dir) {
         return dir !== "" && art[dir] !== undefined ? art[dir].animations : null;
     }
@@ -45,7 +57,10 @@ Item {
         next[dir] = {
             animations: manifest.animations,
             base: sheets,
-            name: String(manifest.name || dir)
+            name: String(manifest.name || dir),
+            // The unit's native height: every unit is drawn at one density, so
+            // a tall unit really is taller (Actor.qml).
+            sourceHeight: Number(manifest.sourceHeight) || 70
         };
         units.art = next;
         units.artRevision += 1;
