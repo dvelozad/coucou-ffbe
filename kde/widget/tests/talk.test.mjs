@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const src = readFileSync(new URL("../org.coucou.panel/contents/code/talk.js", import.meta.url), "utf8").replace(".pragma library", "");
-const Talk = new Function(`${src}; return { dot, moreText, lineRole, opens, diffLine };`)();
+const Talk = new Function(`${src}; return { dot, moreText, lineRole, opens, diffLine, chips };`)();
 
 test("a tool's dot follows its result", () => {
     assert.equal(Talk.dot({ result: "error" }), "error");
@@ -26,4 +26,13 @@ test("turns open with room, diffs sum", () => {
     assert.deepEqual(items.map((_, i) => Talk.opens(items, i)), [false, true, false, false, true]);
     assert.equal(Talk.diffLine([{ added: 2, removed: 1 }, { added: 3 }]), "2 files  +5 −1");
     assert.equal(Talk.diffLine([]), "");
+});
+
+test("status lines become chips", () => {
+    const c = Talk.chips({ provider: "FCC", model: "m", contextOf: "1M", cost: "$3", mode: "bypass permissions", agents: 1 }, 90);
+    assert.deepEqual(c.map(x => x.label), ["FCC", "context", "session", "mode", "agents"]);
+    assert.equal(c[1].value, "90% of 1M");
+    assert.equal(c[1].tone, "bad");
+    assert.equal(c[3].tone, "warn");
+    assert.deepEqual(Talk.chips({}, -1), []);
 });

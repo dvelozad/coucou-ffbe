@@ -311,6 +311,24 @@ or the log.
     { "kind": "note", "at": "…", "text": "Conversation compacted" } ] }
 ```
 
+The same object also carries what the session's screen says, for every harness
+and machine that has a herdr pane:
+
+```json
+{ "source": "screen",             // items came from the screen, not from files
+  "activity": { "text": "Compacting conversation… (5m 32s)", "kind": "working" },  // or null; kind: working | done
+  "status": { "provider": "FCC BIGMSI", "model": "deepseek-v4.1-flash",
+              "contextPct": 27, "contextOf": "1M", "cachePct": 0, "cost": "$1670.75",
+              "quotaPct": 44, "quotaLabel": "7d", "mode": "bypass permissions", "agents": 1 },
+  "draft": "what is typed in its input box" }
+```
+
+Every `status` field is optional: it holds what that harness's status lines
+show. Screen layouts known: Claude Code (and its wrappers, with or without the
+user's own status lines), Codex, OpenCode. A `user` item may carry `detail`
+(a slash command's answer). A `tool` item with an empty `tool` is a call the
+screen folded ("Ran 1 shell command").
+
 What is left out is what the harness's own terminal leaves out: thinking, side
 chains (sub-agents' inner turns), reminders, hook and command machinery. Read
 from the harness's transcript files, read-only; Claude Code's format for now

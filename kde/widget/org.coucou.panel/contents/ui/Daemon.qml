@@ -104,6 +104,10 @@ Item {
     property string transcriptSource: ""
     property string transcriptRaw: ""
     property var transcriptItems: []
+    // What it is doing now ({ text, kind }), its status lines and its input draft.
+    property var transcriptActivity: null
+    property var transcriptStatus: ({})
+    property string transcriptDraft: ""
     property string screenError: ""
 
     signal reaction(string mood)
@@ -559,12 +563,18 @@ Item {
             daemon.transcriptRaw = raw;
             daemon.transcriptSource = data && data.source ? String(data.source) : "none";
             daemon.transcriptItems = data && Array.isArray(data.items) ? data.items : [];
+            daemon.transcriptActivity = data && data.activity ? data.activity : null;
+            daemon.transcriptStatus = data && data.status ? data.status : ({});
+            daemon.transcriptDraft = data && data.draft ? String(data.draft) : "";
         }, function (error) {
             // An older daemon, or a session that left: the screen is shown instead.
             daemon.transcriptSession = sessionId;
             daemon.transcriptRaw = "";
             daemon.transcriptSource = "none";
             daemon.transcriptItems = [];
+            daemon.transcriptActivity = null;
+            daemon.transcriptStatus = ({});
+            daemon.transcriptDraft = "";
         });
     }
 

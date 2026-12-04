@@ -30,7 +30,15 @@ Item {
     readonly property var session: (daemon !== null && sessionId !== "" && daemon.byId[sessionId] !== undefined)
                                     ? daemon.byId[sessionId] : null
     readonly property bool mine: daemon !== null && daemon.transcriptSession === sessionId
-    readonly property bool talking: mine && daemon.transcriptSource === "transcript"
+    readonly property bool talking: mine && daemon.transcriptSource !== "none" && daemon.transcriptSource !== ""
+    readonly property var status: mine && daemon.transcriptStatus ? daemon.transcriptStatus : ({})
+    readonly property var activity: mine ? daemon.transcriptActivity : null
+    // How full the context is: the harness's own number, else its status line's.
+    readonly property real contextPct: {
+        if (session !== null && session.usage && session.usage.contextPct !== undefined && session.usage.contextPct !== null)
+            return Number(session.usage.contextPct);
+        return status.contextPct !== undefined ? Number(status.contextPct) : -1;
+    }
     readonly property var items: talking ? daemon.transcriptItems : []
     readonly property bool blocked: session !== null && session.state === "blocked"
 
@@ -108,9 +116,7 @@ Item {
                          ? detail.daemon.unitFor(detail.session, Anim.localUnit(detail.session.id)) : ""
                 level: detail.animationLevel
                 playing: detail.playing && detail.visible
-                foeHp: detail.session !== null && detail.session.usage
-                       && detail.session.usage.contextPct !== undefined && detail.session.usage.contextPct !== null
-                       ? 1 - Number(detail.session.usage.contextPct) / 100 : -1
+                foeHp: detail.contextPct >= 0 ? 1 - detail.contextPct / 100 : -1
             }
             // The way back, on the window's edge.
             FFWindow {
@@ -159,6 +165,48 @@ Item {
                 TapHandler { onTapped: if (detail.daemon && detail.sessionId !== "") detail.daemon.focusSession(detail.sessionId) }
                 Accessible.role: Accessible.Button
                 Accessible.name: goLabel.text
+            }
+        }
+
+        // What its status lines say, the same way for every harness.
+        Flow {
+            Layout.fillWidth: true
+            visible: chips.count > 0
+            spacing: Kirigami.Units.smallSpacing
+            Repeater {
+                id: chips
+                model: Talk.chips(detail.status, detail.contextPct)
+                Rectangle {
+                    id: chip
+                    required property var modelData
+                    width: chipRow.implicitWidth + Kirigami.Units.largeSpacing
+                    height: Math.round(Kirigami.Units.gridUnit * 1.25)
+                    radius: height / 2
+                    color: Qt.alpha(chip.modelData.tone === "warn" ? "#f5c542"
+                                    : chip.modelData.tone === "bad" ? Kirigami.Theme.negativeTextColor
+                                    : Kirigami.Theme.textColor, chip.modelData.tone === "plain" ? 0.07 : 0.16)
+                    Row {
+                        id: chipRow
+                        anchors.centerIn: parent
+                        spacing: 4
+                        Text {
+                            text: String(chip.modelData.label)
+                            color: Kirigami.Theme.textColor
+                            opacity: 0.55
+                            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.58)
+                            font.capitalization: Font.AllUppercase
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        Text {
+                            text: String(chip.modelData.value)
+                            color: Kirigami.Theme.textColor
+                            font.family: chip.modelData.mono ? "monospace" : Kirigami.Theme.defaultFont.family
+                            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.64)
+                            font.weight: Font.DemiBold
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
+                }
             }
         }
 
@@ -268,9 +316,13 @@ Item {
                         Layout.fillWidth: true
                         visible: line.kind === "tool"
                         textFormat: Text.StyledText
-                        text: visible ? "<b>" + Talk.escape(String(line.modelData.tool || "")) + "</b>"
-                                        + "<font color=\"" + Qt.alpha(Kirigami.Theme.textColor, 0.6) + "\">("
-                                        + Talk.escape(String(line.modelData.text || "")) + ")</font>" : ""
+                        text: !visible ? ""
+                              : String(line.modelData.tool || "") === ""
+                                ? "<font color=\"" + Qt.alpha(Kirigami.Theme.textColor, 0.7) + "\">"
+                                  + Talk.escape(String(line.modelData.text || "")) + "</font>"
+                                : "<b>" + Talk.escape(String(line.modelData.tool)) + "</b>"
+                                  + "<font color=\"" + Qt.alpha(Kirigami.Theme.textColor, 0.6) + "\">("
+                                  + Talk.escape(String(line.modelData.text || "")) + ")</font>"
                         color: Kirigami.Theme.textColor
                         font.family: "monospace"
                         font.pixelSize: talk.mono
@@ -279,7 +331,7 @@ Item {
                     }
                     // The head of its result, hanging under it.
                     Repeater {
-                        model: line.kind === "tool" ? (line.modelData.detail || []) : []
+                        model: line.kind === "tool" || line.kind === "user" ? (line.modelData.detail || []) : []
                         Text {
                             required property var modelData
                             required property int index
@@ -300,7 +352,7 @@ Item {
                     }
                     Text {
                         Layout.fillWidth: true
-                        visible: line.kind === "tool" && Talk.moreText(line.modelData) !== ""
+                        visible: (line.kind === "tool" || line.kind === "user") && Talk.moreText(line.modelData) !== ""
                         text: visible ? "    " + Talk.moreText(line.modelData) : ""
                         color: Kirigami.Theme.textColor
                         opacity: 0.4
@@ -389,6 +441,34 @@ Item {
                       : detail.daemon !== null && detail.daemon.screenError !== ""
                         ? i18n("Screen unavailable: %1", detail.daemon.screenError) : i18n("Nothing on its screen yet")
                 opacity: 0.6
+            }
+        }
+
+        // ── What it is doing right now ──────────────────────────────────────
+        RowLayout {
+            Layout.fillWidth: true
+            visible: detail.activity !== null && String(detail.activity.text || "") !== ""
+            spacing: Kirigami.Units.smallSpacing
+            Text {
+                id: star
+                text: "✻"
+                color: detail.activity && detail.activity.kind === "working" ? "#f5c542" : Kirigami.Theme.textColor
+                opacity: detail.activity && detail.activity.kind === "working" ? 1 : 0.5
+                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.8)
+                RotationAnimation on rotation {
+                    running: star.visible && detail.activity !== null && detail.activity.kind === "working"
+                             && detail.playing && detail.animationLevel !== "off"
+                    from: 0; to: 360; duration: 2400; loops: Animation.Infinite
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                text: detail.activity ? String(detail.activity.text || "") : ""
+                textFormat: Text.PlainText
+                color: Kirigami.Theme.textColor
+                opacity: detail.activity && detail.activity.kind === "working" ? 0.9 : 0.55
+                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.68)
+                elide: Text.ElideRight
             }
         }
 

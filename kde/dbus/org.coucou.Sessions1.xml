@@ -19,9 +19,10 @@
       <arg name="text" type="s" direction="out"/>
     </method>
     <!-- Added in 1.2. The conversation as the harness's terminal shows it:
-         JSON { source: "transcript" | "none", items: [TranscriptItem] }, the
-         last `limit` items. Never logged. "none" when the harness's files
-         cannot be read here (another machine, another format). -->
+         JSON { source: "transcript" | "screen" | "none", items, activity,
+         status, draft } (CONTRACT.md), the last `limit` items. Never logged.
+         Items come from the harness's files when they can be read here,
+         otherwise from its screen. -->
     <method name="Transcript">
       <arg name="session" type="s" direction="in"/>
       <arg name="limit" type="u" direction="in"/>

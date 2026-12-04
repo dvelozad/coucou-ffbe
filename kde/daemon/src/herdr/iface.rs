@@ -96,51 +96,9 @@ impl Sessions {
     async fn remote(&self, machine: &str, args: &[String]) -> Result<String, Failure> {
         Ok(self.cli.machine_action(machine, args).await?)
     }
-}
 
-#[zbus::interface(name = "org.coucou.Sessions1")]
-impl Sessions {
-    async fn snapshot(&self) -> String {
-        self.registry.snapshot().to_string()
-    }
-
-    async fn get(&self, session: String) -> Result<String, Failure> {
-        let session = self
-            .registry
-            .get(&session)
-            .ok_or_else(|| Failure::NotFound("no such session".into()))?;
-        serde_json::to_string(&session)
-            .map_err(|_| Failure::Unavailable("cannot serialise the session".into()))
-    }
-
-    /// The conversation as the harness's terminal shows it (contract 1.2).
-    async fn transcript(&self, session: String, limit: u32) -> Result<String, Failure> {
-        let session = self
-            .registry
-            .get(&session)
-            .ok_or_else(|| Failure::NotFound("no such session".into()))?;
-        let limit = limit.clamp(1, 400) as usize;
-        let value = tokio::task::spawn_blocking(move || {
-            let (Some(id), Some(home)) = (session.native_id.as_deref(), std::env::var_os("HOME"))
-            else {
-                return crate::transcript::none();
-            };
-            if session.machine != LOCAL || session.kind != "claude" {
-                return crate::transcript::none();
-            }
-            let roots = crate::transcript::roots(std::path::Path::new(&home));
-            match crate::transcript::find(&roots, id) {
-                Some(path) => crate::transcript::read(&path, limit, session.cwd.as_deref()),
-                None => crate::transcript::none(),
-            }
-        })
-        .await
-        .map_err(|_| Failure::Unavailable("cannot read the transcript".into()))?;
-        Ok(value.to_string())
-    }
-
-    async fn read_screen(&self, session: String, lines: u32) -> Result<String, Failure> {
-        let (machine, pane) = self.target(&session)?;
+    async fn screen_text(&self, session: &str, lines: u32) -> Result<String, Failure> {
+        let (machine, pane) = self.target(session)?;
         let lines = lines.clamp(1, 2000);
         if machine == LOCAL {
             let result = self
@@ -171,6 +129,70 @@ impl Sessions {
             )
             .await
         }
+    }
+}
+
+#[zbus::interface(name = "org.coucou.Sessions1")]
+impl Sessions {
+    async fn snapshot(&self) -> String {
+        self.registry.snapshot().to_string()
+    }
+
+    async fn get(&self, session: String) -> Result<String, Failure> {
+        let session = self
+            .registry
+            .get(&session)
+            .ok_or_else(|| Failure::NotFound("no such session".into()))?;
+        serde_json::to_string(&session)
+            .map_err(|_| Failure::Unavailable("cannot serialise the session".into()))
+    }
+
+    /// The conversation as the harness's terminal shows it (contract 1.2):
+    /// from the harness's transcript when it can be read here, otherwise from
+    /// its screen; what it is doing and its status lines always from the screen.
+    async fn transcript(&self, session: String, limit: u32) -> Result<String, Failure> {
+        let id = session;
+        let session = self
+            .registry
+            .get(&id)
+            .ok_or_else(|| Failure::NotFound("no such session".into()))?;
+        let limit = limit.clamp(1, 400) as usize;
+        let kind = session.kind.clone();
+        let has_pane = session.pane.is_some();
+        let mut value = tokio::task::spawn_blocking(move || {
+            let (Some(id), Some(home)) = (session.native_id.as_deref(), std::env::var_os("HOME"))
+            else {
+                return crate::transcript::none();
+            };
+            if session.machine != LOCAL || session.kind != "claude" {
+                return crate::transcript::none();
+            }
+            let roots = crate::transcript::roots(std::path::Path::new(&home));
+            match crate::transcript::find(&roots, id) {
+                Some(path) => crate::transcript::read(&path, limit, session.cwd.as_deref()),
+                None => crate::transcript::none(),
+            }
+        })
+        .await
+        .map_err(|_| Failure::Unavailable("cannot read the transcript".into()))?;
+        if has_pane {
+            if let Ok(text) = self.screen_text(&id, 160).await {
+                let view = crate::screen::parse(&kind, &text);
+                if value["source"] == "none" && !view.items.is_empty() {
+                    let skip = view.items.len().saturating_sub(limit);
+                    value["source"] = json!("screen");
+                    value["items"] = json!(view.items[skip..]);
+                }
+                value["activity"] = view.activity;
+                value["status"] = view.status;
+                value["draft"] = json!(view.draft);
+            }
+        }
+        Ok(value.to_string())
+    }
+
+    async fn read_screen(&self, session: String, lines: u32) -> Result<String, Failure> {
+        self.screen_text(&session, lines).await
     }
 
     async fn focus(&self, session: String) -> Result<(), Failure> {

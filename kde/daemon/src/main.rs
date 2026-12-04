@@ -10,6 +10,7 @@ mod dbus;
 mod harnesses;
 mod herdr;
 mod registry;
+mod screen;
 mod storage;
 mod transcript;
 mod voice;

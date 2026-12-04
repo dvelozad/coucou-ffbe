@@ -43,3 +43,23 @@ function diffLine(diffs) {
 function escape(text) {
     return String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
+
+/**
+ * A harness's status lines as chips: [{ label, value, tone, mono }].
+ * tone: plain | warn | bad.
+ */
+function chips(status, contextPct) {
+    var s = status || {}, out = [];
+    if (s.model) out.push({ label: s.provider ? String(s.provider) : "model", value: String(s.model), tone: "plain", mono: true });
+    var ctx = Number(contextPct);
+    if (ctx >= 0)
+        out.push({ label: "context", value: Math.round(ctx) + "%" + (s.contextOf ? " of " + s.contextOf : ""),
+                   tone: ctx >= 85 ? "bad" : ctx >= 65 ? "warn" : "plain", mono: true });
+    if (s.quotaPct !== undefined)
+        out.push({ label: String(s.quotaLabel || "quota"), value: Math.round(Number(s.quotaPct)) + "%",
+                   tone: Number(s.quotaPct) >= 90 ? "bad" : Number(s.quotaPct) >= 75 ? "warn" : "plain", mono: true });
+    if (s.cost) out.push({ label: "session", value: String(s.cost), tone: "plain", mono: true });
+    if (s.mode) out.push({ label: "mode", value: String(s.mode), tone: /bypass/i.test(String(s.mode)) ? "warn" : "plain", mono: false });
+    if (Number(s.agents) > 0) out.push({ label: "agents", value: String(s.agents), tone: "plain", mono: true });
+    return out;
+}
