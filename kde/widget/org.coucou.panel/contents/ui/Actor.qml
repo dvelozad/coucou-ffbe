@@ -36,7 +36,6 @@ Item {
     readonly property real bodyPx: sourceHeight * density
     readonly property real feetX: width / 2
     readonly property real feetY: height - footRoom
-    readonly property var plan: Act.plan(state_)
     readonly property bool animated: playing && visible && level !== "off" && ready
 
     // What is playing now.
@@ -55,7 +54,7 @@ Item {
     implicitHeight: bodyPx + footRoom
 
     function playLoop() {
-        const want = Act.resolve((actor.plan || Act.plan(actor.state_)).loop, actor.anims);
+        const want = Act.resolve(Act.plan(actor.state_).loop, actor.anims);
         actor.once = false;
         actor.speed = actor.level === "calm" ? 0.6 : 1;
         actor.cutAfterMs = 0;
@@ -99,7 +98,7 @@ Item {
             return;
         }
         // During start-up the binding may not have run yet.
-        const p = actor.plan || Act.plan(actor.state_);
+        const p = Act.plan(actor.state_);
         if (p.flash && actor.animated)
             flash.restart();
         if (p.entry && actor.animated) {
@@ -113,7 +112,7 @@ Item {
     }
 
     function scheduleFlourish() {
-        const f = actor.plan.flourish;
+        const f = Act.plan(actor.state_).flourish;
         if (!f || !actor.animated || actor.level === "calm")
             return;
         flourish.interval = Act.gap(f[1], f[2], Math.random());
@@ -168,13 +167,13 @@ Item {
     // After a success, the cheering stops and the unit stands again.
     Timer {
         id: settle
-        interval: (actor.plan ? actor.plan.settleMs : 0) || 0
-        onTriggered: { actor.once = false; actor.strip = Act.resolve(actor.plan.settle || "idle", actor.anims); actor.frame = 0; }
+        interval: Act.plan(actor.state_).settleMs || 0
+        onTriggered: { actor.once = false; actor.strip = Act.resolve(Act.plan(actor.state_).settle || "idle", actor.anims); actor.frame = 0; }
     }
     Timer {
         id: flourish
         onTriggered: {
-            const f = actor.plan.flourish;
+            const f = Act.plan(actor.state_).flourish;
             if (f && actor.animated && !actor.once)
                 actor.playOnce(f[0], f[3]);
             actor.scheduleFlourish();
@@ -286,7 +285,7 @@ Item {
     // ── Waiting for you: the bobbing mark over the head ─────────────────────
     Rectangle {
         id: badge
-        visible: actor.ready && actor.plan !== undefined && actor.plan.badge !== undefined
+        visible: actor.ready && Act.plan(actor.state_).badge !== undefined
         width: Math.max(14, actor.bodyPx * 0.26)
         height: width
         radius: width / 2
@@ -298,7 +297,7 @@ Item {
         property real bob: 0
         Text {
             anchors.centerIn: parent
-            text: actor.plan && actor.plan.badge ? actor.plan.badge : ""
+            text: Act.plan(actor.state_).badge ? Act.plan(actor.state_).badge : ""
             color: "#2a1c00"
             font.bold: true
             font.pixelSize: badge.height * 0.72
@@ -313,7 +312,7 @@ Item {
 
     // ── Asleep: a "z" that rises and fades ──────────────────────────────────
     Repeater {
-        model: actor.ready && actor.plan !== undefined && actor.plan.zzz === true && actor.animated ? 2 : 0
+        model: actor.ready && Act.plan(actor.state_).zzz === true && actor.animated ? 2 : 0
         Text {
             id: zed
             required property int index
