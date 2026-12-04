@@ -528,7 +528,18 @@ PlasmoidItem {
                 first.opacity = popup.backdrop;
         }
         onBackdropChanged: popup.applyBackdrop()
-        onVisibleChanged: if (visible) { Qt.callLater(popup.applyBackdrop); Qt.callLater(popup.findFrame); }
+        onVisibleChanged: {
+            if (visible) {
+                Qt.callLater(popup.applyBackdrop);
+                Qt.callLater(popup.findFrame);
+            } else {
+                // Closed: nothing is watching, so the window takes its real size now.
+                glide.stop();
+                letGo.stop();
+                popup.shown = popup.goal;
+                popup.tall = popup.goal;
+            }
+        }
         Window.onWindowChanged: { Qt.callLater(popup.applyBackdrop); Qt.callLater(popup.findFrame); }
 
         // ── As tall as the page needs ────────────────────────────────────────
@@ -593,8 +604,31 @@ PlasmoidItem {
             property: "shown"
             duration: 280
             easing.type: Easing.OutCubic
-            // After shrinking, the window lets go of the room it no longer shows.
-            onFinished: if (popup.tall !== popup.goal) popup.tall = popup.goal
+            // After shrinking, the window still holds the room it no longer shows.
+            // It lets go of it later, once things are still: going back and forth
+            // between pages then never resizes the window while anything moves.
+            onFinished: letGo.restart()
+        }
+        Timer {
+            id: letGo
+            interval: 900
+            onTriggered: {
+                if (!glide.running && !fitSoon.running && popup.tall > popup.goal) {
+                    popup.shown = popup.goal;
+                    popup.tall = popup.goal;
+                }
+            }
+        }
+        // A click in the room that is held but not drawn is a click outside.
+        MouseArea {
+            parent: popup
+            z: 100
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: popup.spare
+            visible: popup.spare > 1
+            onClicked: root.expanded = false
         }
         property real goal: tall
         function fit() {
@@ -606,6 +640,7 @@ PlasmoidItem {
             if (Math.abs(next - popup.goal) < Kirigami.Units.gridUnit * 1.2 && next !== popup.floorHeight && next !== popup.ceilingHeight)
                 return;
             popup.goal = next;
+            letGo.stop();
             if (!popup.glides || !popup.visible) {
                 glide.stop();
                 popup.tall = next;
