@@ -10,4 +10,9 @@ ConfigModel {
         icon: "preferences-desktop-theme"
         source: "config/ConfigCompanion.qml"
     }
+    ConfigCategory {
+        name: i18n("Appearance")
+        icon: "preferences-desktop-color"
+        source: "config/ConfigAppearance.qml"
+    }
 }

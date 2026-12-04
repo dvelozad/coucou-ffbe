@@ -201,6 +201,15 @@ PlasmoidItem {
         id: daemon
     }
 
+    Look {
+        id: looks
+        palette: Plasmoid.configuration.palette
+        textFont: Plasmoid.configuration.textFont
+        monoFont: Plasmoid.configuration.monoFont
+        textSize: Plasmoid.configuration.textSize
+        lineSpacing: Plasmoid.configuration.lineSpacing
+    }
+
     Units {
         id: units
         configured: daemon.settings.missionControl || []
@@ -782,6 +791,8 @@ PlasmoidItem {
         id: detailPage
         SessionDetail {
             daemon: daemon
+            look: looks.look
+            toolLines: Plasmoid.configuration.toolLines
             sessionId: root.detailId
             units: units
             animationLevel: root.animationLevel

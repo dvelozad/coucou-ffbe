@@ -18,6 +18,7 @@ import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
 import "../code/anim.js" as Anim
 import "../code/talk.js" as Talk
+import "../code/markdown.js" as Md
 
 Item {
     id: detail
@@ -27,6 +28,10 @@ Item {
     property string animationLevel: "full"
     property bool playing: true
     property string sessionId: ""
+    // Colours, fonts and sizes of the conversation (Look.qml), and how many
+    // lines of a tool's result show.
+    property var look: null
+    property int toolLines: 3
     readonly property var session: (daemon !== null && sessionId !== "" && daemon.byId[sessionId] !== undefined)
                                     ? daemon.byId[sessionId] : null
     readonly property bool mine: daemon !== null && daemon.transcriptSession === sessionId
@@ -238,8 +243,22 @@ Item {
             onHeightChanged: if (follow) Qt.callLater(talk.positionViewAtEnd)
 
             readonly property real gutter: Math.round(Kirigami.Units.gridUnit * 1.1)
-            readonly property int mono: Math.round(Kirigami.Units.gridUnit * 0.66)
-            readonly property int body: Math.round(Kirigami.Units.gridUnit * 0.76)
+            readonly property var look: detail.look
+            readonly property int mono: talk.look.monoSize
+            readonly property int body: talk.look.size
+
+            // A scheme of its own gets its own ground, as a terminal has.
+            Rectangle {
+                parent: talk
+                anchors.fill: parent
+                z: -1
+                visible: talk.look.framed
+                radius: 6
+                color: talk.look.bg
+            }
+            leftMargin: talk.look.framed ? Kirigami.Units.smallSpacing : 0
+            topMargin: talk.look.framed ? Kirigami.Units.smallSpacing : 0
+            bottomMargin: talk.look.framed ? Kirigami.Units.smallSpacing : 0
 
             delegate: Item {
                 id: line
@@ -258,7 +277,7 @@ Item {
                     width: parent.width
                     height: content.implicitHeight + 6
                     radius: 5
-                    color: Qt.alpha(Kirigami.Theme.textColor, 0.07)
+                    color: Qt.alpha(talk.look.text, 0.08)
                 }
 
                 // The mark in the gutter.
@@ -270,11 +289,10 @@ Item {
                     font.pixelSize: line.kind === "user" ? talk.body : Math.round(talk.body * 0.72)
                     font.bold: true
                     color: {
-                        if (line.kind === "user") return "#f5c542";
-                        if (line.kind === "assistant") return Kirigami.Theme.textColor;
+                        if (line.kind === "user") return talk.look.user;
+                        if (line.kind === "assistant") return talk.look.text;
                         const d = Talk.dot(line.modelData);
-                        return d === "error" ? Kirigami.Theme.negativeTextColor
-                             : d === "running" ? "#f5c542" : Kirigami.Theme.positiveTextColor;
+                        return d === "error" ? talk.look.bad : d === "running" ? talk.look.warn : talk.look.ok;
                     }
                     SequentialAnimation on opacity {
                         running: line.kind === "tool" && Talk.dot(line.modelData) === "running"
@@ -296,14 +314,15 @@ Item {
                     TextEdit {
                         Layout.fillWidth: true
                         visible: line.kind === "user" || line.kind === "assistant"
-                        text: visible ? String(line.modelData.text || "") : ""
-                        textFormat: line.kind === "assistant" ? TextEdit.MarkdownText : TextEdit.PlainText
+                        text: !visible ? "" : line.kind === "assistant" ? Md.render(String(line.modelData.text || ""), talk.look)
+                                                                        : String(line.modelData.text || "")
+                        textFormat: line.kind === "assistant" ? TextEdit.RichText : TextEdit.PlainText
                         readOnly: true
                         selectByMouse: true
                         activeFocusOnPress: false
                         wrapMode: TextEdit.Wrap
-                        color: Kirigami.Theme.textColor
-                        font.family: Kirigami.Theme.defaultFont.family
+                        color: talk.look.text
+                        font.family: talk.look.font
                         font.pixelSize: talk.body
                         font.weight: line.kind === "user" ? Font.DemiBold : Font.Normal
                         selectionColor: Kirigami.Theme.highlightColor
@@ -318,20 +337,21 @@ Item {
                         textFormat: Text.StyledText
                         text: !visible ? ""
                               : String(line.modelData.tool || "") === ""
-                                ? "<font color=\"" + Qt.alpha(Kirigami.Theme.textColor, 0.7) + "\">"
+                                ? "<font color=\"" + talk.look.dim + "\">"
                                   + Talk.escape(String(line.modelData.text || "")) + "</font>"
                                 : "<b>" + Talk.escape(String(line.modelData.tool)) + "</b>"
-                                  + "<font color=\"" + Qt.alpha(Kirigami.Theme.textColor, 0.6) + "\">("
+                                  + "<font color=\"" + talk.look.dim + "\">("
                                   + Talk.escape(String(line.modelData.text || "")) + ")</font>"
-                        color: Kirigami.Theme.textColor
-                        font.family: "monospace"
+                        color: talk.look.text
+                        font.family: talk.look.mono
                         font.pixelSize: talk.mono
                         elide: Text.ElideRight
                         maximumLineCount: 1
                     }
                     // The head of its result, hanging under it.
                     Repeater {
-                        model: line.kind === "tool" || line.kind === "user" ? (line.modelData.detail || []) : []
+                        model: line.kind === "tool" || line.kind === "user"
+                               ? (line.modelData.detail || []).slice(0, Math.max(0, detail.toolLines)) : []
                         Text {
                             required property var modelData
                             required property int index
@@ -339,12 +359,11 @@ Item {
                             Layout.fillWidth: true
                             textFormat: Text.PlainText
                             text: (index === 0 ? "⎿  " : "    ") + String(modelData)
-                            color: role === "added" || role === "good" ? Kirigami.Theme.positiveTextColor
-                                 : role === "removed" || role === "bad" || Talk.dot(line.modelData) === "error"
-                                   ? Kirigami.Theme.negativeTextColor
-                                 : Kirigami.Theme.textColor
-                            opacity: role === "plain" && Talk.dot(line.modelData) !== "error" ? 0.55 : 0.9
-                            font.family: "monospace"
+                            color: role === "added" || role === "good" ? talk.look.ok
+                                 : role === "removed" || role === "bad" || Talk.dot(line.modelData) === "error" ? talk.look.bad
+                                 : talk.look.dim
+                            opacity: 0.95
+                            font.family: talk.look.mono
                             font.pixelSize: talk.mono
                             elide: Text.ElideRight
                             maximumLineCount: 1
@@ -352,11 +371,12 @@ Item {
                     }
                     Text {
                         Layout.fillWidth: true
-                        visible: (line.kind === "tool" || line.kind === "user") && Talk.moreText(line.modelData) !== ""
+                        visible: (line.kind === "tool" || line.kind === "user") && detail.toolLines > 0
+                                 && Talk.moreText(line.modelData) !== ""
                         text: visible ? "    " + Talk.moreText(line.modelData) : ""
-                        color: Kirigami.Theme.textColor
+                        color: talk.look.text
                         opacity: 0.4
-                        font.family: "monospace"
+                        font.family: talk.look.mono
                         font.pixelSize: talk.mono
                     }
 
@@ -365,14 +385,14 @@ Item {
                         Layout.fillWidth: true
                         visible: line.kind === "note"
                         spacing: Kirigami.Units.smallSpacing
-                        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Qt.alpha(Kirigami.Theme.textColor, 0.15) }
+                        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Qt.alpha(talk.look.text, 0.2) }
                         Text {
                             text: String(line.modelData.text || "")
-                            color: Kirigami.Theme.textColor
+                            color: talk.look.text
                             opacity: 0.55
                             font.pixelSize: talk.mono
                         }
-                        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Qt.alpha(Kirigami.Theme.textColor, 0.15) }
+                        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Qt.alpha(talk.look.text, 0.2) }
                     }
                 }
             }
