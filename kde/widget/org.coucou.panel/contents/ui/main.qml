@@ -795,7 +795,11 @@ PlasmoidItem {
             daemon: daemon
             listStyle: Plasmoid.configuration.listStyle
             spaceFold: Plasmoid.configuration.spaceFold
-            onOptionChosen: function (name, value) { if (name === "listStyle") Plasmoid.configuration.listStyle = value; }
+            tabLayout: Plasmoid.configuration.tabLayout
+            onOptionChosen: function (name, value) {
+                if (name === "listStyle") Plasmoid.configuration.listStyle = value;
+                if (name === "tabLayout") Plasmoid.configuration.tabLayout = value;
+            }
             stripOpacity: Plasmoid.configuration.stripOpacity / 100
             units: units
             animationLevel: root.animationLevel

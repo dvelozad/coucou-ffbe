@@ -44,6 +44,9 @@
          "folded", or "active" (open only where something is working, waiting,
          or in focus). -->
     <entry name="listStyle" type="String"><default>battles</default></entry>
+    <!-- A space's tabs: "columns" (side by side, each with its sessions under
+         it) or "stacked" (one under the other). -->
+    <entry name="tabLayout" type="String"><default>columns</default></entry>
     <entry name="spaceFold" type="String"><default>open</default></entry>
     <entry name="popupOpacity" type="Int"><default>100</default></entry>
     <entry name="groundOpacity" type="Int"><default>100</default></entry>

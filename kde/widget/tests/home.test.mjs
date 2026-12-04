@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const src = readFileSync(new URL("../org.coucou.panel/contents/code/home.js", import.meta.url), "utf8").replace(".pragma library", "");
-const H = new Function(`${src}; return { outline, tabName, battles, spaces, mood, startsFolded };`)();
+const H = new Function(`${src}; return { outline, tabName, battles, spaces, mood, startsFolded, columnCount };`)();
 
 const s = (id, state, tab) => ({ id, state, seen: true, pane: tab ? { tab } : null });
 const group = { workspaces: [
@@ -61,4 +61,16 @@ test("markers: waiting over working over finished over focus", () => {
     assert.equal(H.mood(list[1]), "quiet");
     const tab = H.outline(group, {}, "open", "").find(r => r.kind === "tab");
     assert.deepEqual([tab.working, tab.waiting], [1, 1]);
+});
+
+test("tabs side by side: one row per space with several tabs", () => {
+    const rows = H.outline(group, {}, "open", "", true);
+    assert.deepEqual(rows.map(r => r.kind), ["space", "tabs", "space", "session", "space", "session"]);
+    const tabs = rows[1].tabs;
+    assert.deepEqual(tabs.map(t => t.label), ["DASHBOARD", "Tab 2"]);
+    assert.deepEqual(tabs[0].sessions.map(x => x.id), ["b", "c", "d"]);
+    assert.deepEqual([tabs[0].working, tabs[0].waiting, tabs[1].total], [1, 1, 1]);
+    assert.equal(H.columnCount(700, 300, 5, 3), 2);
+    assert.equal(H.columnCount(200, 300, 5, 3), 1);
+    assert.equal(H.columnCount(2000, 300, 2, 3), 2);
 });

@@ -47,8 +47,10 @@ Item {
     // ("battles" | "compact" | "lines").
     property string spaceFold: "open"
     property string listStyle: "battles"
+    // A space's tabs side by side ("columns") or one under the other ("stacked").
+    property string tabLayout: "columns"
     readonly property var spaceList: Home.spaces(home.current)
-    readonly property var battles: Home.outline(home.current, home.folded, home.spaceFold, "")
+    readonly property var battles: Home.outline(home.current, home.folded, home.spaceFold, "", home.tabLayout === "columns")
     readonly property var styles: [
         { value: "battles", icon: "view-list-icons", label: i18n("Battles") },
         { value: "compact", icon: "view-list-details", label: i18n("Compact battles") },
@@ -303,6 +305,19 @@ Item {
             }
             Item { implicitWidth: Kirigami.Units.smallSpacing }
             PlasmaComponents.ToolButton {
+                icon.name: "view-split-left-right"
+                text: home.tabLayout === "columns" ? i18n("Tabs side by side (click to stack them)") : i18n("Tabs stacked (click to set them side by side)")
+                display: PlasmaComponents.AbstractButton.IconOnly
+                checkable: true
+                checked: home.tabLayout === "columns"
+                implicitHeight: Math.round(Kirigami.Units.gridUnit * 1.5)
+                implicitWidth: implicitHeight
+                onClicked: home.optionChosen("tabLayout", home.tabLayout === "columns" ? "stacked" : "columns")
+                PlasmaComponents.ToolTip.text: text
+                PlasmaComponents.ToolTip.visible: hovered
+                PlasmaComponents.ToolTip.delay: 500
+            }
+            PlasmaComponents.ToolButton {
                 icon.name: home.allFolded ? "expand-all" : "collapse-all"
                 text: home.allFolded ? i18n("Open every space") : i18n("Fold every space")
                 display: PlasmaComponents.AbstractButton.IconOnly
@@ -489,28 +504,11 @@ Item {
                             width: list.width
                             height: Math.round(Kirigami.Units.gridUnit * 1.25)
 
-                            Rectangle {
+                            TabPlate {
                                 id: tabPlate
                                 x: Math.round(Kirigami.Units.gridUnit * 0.9)
                                 anchors.verticalCenter: parent.verticalCenter
-                                width: tabText.implicitWidth + Kirigami.Units.largeSpacing
-                                height: Math.round(Kirigami.Units.gridUnit * 1.05)
-                                radius: 4
-                                readonly property string mood: Home.mood(tabRow.row)
-                                color: tabPlate.mood === "quiet" ? Qt.alpha(Kirigami.Theme.textColor, 0.09)
-                                                                 : Qt.alpha(home.moodColor(tabPlate.mood), 0.16)
-                                border.width: 1
-                                border.color: tabPlate.mood === "quiet" ? Qt.alpha(Kirigami.Theme.textColor, 0.18)
-                                                                        : Qt.alpha(home.moodColor(tabPlate.mood), 0.6)
-                                Text {
-                                    id: tabText
-                                    anchors.centerIn: parent
-                                    text: (tabPlate.mood === "quiet" ? "" : "● ") + String(tabRow.row.label || "") + "  " + String(tabRow.row.total || "")
-                                    color: Kirigami.Theme.textColor
-                                    opacity: 0.8
-                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.62)
-                                    font.weight: Font.DemiBold
-                                }
+                                tab: tabRow.row
                             }
                             Rectangle {
                                 anchors.left: tabPlate.right
@@ -525,42 +523,95 @@ Item {
 
                     DelegateChoice {
                         roleValue: "session"
-                        Loader {
+                        SessionRow {
                             id: one
                             required property string sid
                             required property int index
                             readonly property var entry: home.byId[one.sid] || null
                             width: list.width
-                            sourceComponent: home.listStyle === "lines" ? plainLine : battle
+                            style: home.listStyle
+                            session: one.entry ? one.entry.session : null
+                            units: home.units
+                            unitDir: one.entry ? home.unitDirOf(one.entry.session) : ""
+                            level: home.animationLevel
+                            playing: home.playing
+                            dimmed: home.current !== null && home.current.machine.reachable === false
+                            order: one.index
+                            instant: !arriving.running
+                            backdrop: home.stripOpacity
+                            onOpened: home.openSession(one.sid)
+                        }
+                    }
 
-                            Component {
-                                id: battle
-                                BattleStrip {
-                                    width: one.width
-                                    compact: home.listStyle === "compact"
-                                    session: one.entry ? one.entry.session : null
-                                    // The space and tab are the headers above; no need to repeat them.
-                                    workspaceLabel: ""
-                                    units: home.units
-                                    unitDir: one.entry ? home.unitDirOf(one.entry.session) : ""
-                                    level: home.animationLevel
-                                    playing: home.playing
-                                    dimmed: home.current !== null && home.current.machine.reachable === false
-                                    order: one.index
-                                    instant: !arriving.running
-                                    backdrop: home.stripOpacity
-                                    onOpened: home.openSession(one.sid)
-                                }
-                            }
-                            Component {
-                                id: plainLine
-                                SessionLine {
-                                    width: one.width
-                                    session: one.entry ? one.entry.session : null
-                                    level: home.animationLevel
-                                    playing: home.playing
-                                    dimmed: home.current !== null && home.current.machine.reachable === false
-                                    onOpened: home.openSession(one.sid)
+                    // A space's tabs side by side: a column each, its sessions under its name.
+                    DelegateChoice {
+                        roleValue: "tabs"
+                        Item {
+                            id: tabsRow
+                            required property string sid
+                            readonly property var row: home.byId[tabsRow.sid] || ({})
+                            readonly property var tabs: tabsRow.row.tabs || []
+                            readonly property int columns: Home.columnCount(tabsRow.width, Kirigami.Units.gridUnit * 17, tabsRow.tabs.length, 3)
+                            readonly property real gap: Kirigami.Units.smallSpacing * 1.5
+                            readonly property real columnWidth: (width - gap * (columns - 1)) / columns
+                            width: list.width
+                            height: grid.implicitHeight
+
+                            Grid {
+                                id: grid
+                                width: parent.width
+                                columns: tabsRow.columns
+                                columnSpacing: tabsRow.gap
+                                rowSpacing: Kirigami.Units.largeSpacing
+                                verticalItemAlignment: Grid.AlignTop
+
+                                Repeater {
+                                    model: tabsRow.tabs
+
+                                    Column {
+                                        id: tabColumn
+                                        required property var modelData
+                                        width: tabsRow.columnWidth
+                                        spacing: home.listStyle === "lines" ? 2 : Kirigami.Units.smallSpacing
+
+                                        Item {
+                                            width: parent.width
+                                            height: Math.round(Kirigami.Units.gridUnit * 1.3)
+                                            TabPlate {
+                                                id: columnPlate
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                tab: tabColumn.modelData
+                                            }
+                                            Rectangle {
+                                                anchors.left: columnPlate.right
+                                                anchors.right: parent.right
+                                                anchors.leftMargin: Kirigami.Units.smallSpacing
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                height: 1
+                                                color: Qt.alpha(Kirigami.Theme.textColor, 0.1)
+                                            }
+                                        }
+                                        Repeater {
+                                            model: tabColumn.modelData.sessions || []
+                                            SessionRow {
+                                                required property var modelData
+                                                required property int index
+                                                width: tabColumn.width
+                                                // A column is narrow: the full strip gives way to the compact one.
+                                                style: home.listStyle === "battles" && tabsRow.columns > 1 ? "compact" : home.listStyle
+                                                session: modelData
+                                                units: home.units
+                                                unitDir: home.unitDirOf(modelData)
+                                                level: home.animationLevel
+                                                playing: home.playing
+                                                dimmed: home.current !== null && home.current.machine.reachable === false
+                                                order: index
+                                                instant: true
+                                                backdrop: home.stripOpacity
+                                                onOpened: home.openSession(String(modelData.id))
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

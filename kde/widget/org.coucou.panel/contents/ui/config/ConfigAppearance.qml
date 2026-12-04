@@ -26,6 +26,7 @@ KCM.SimpleKCM {
     property alias cfg_toolLines: toolBox.value
     property string cfg_listStyle: "battles"
     property string cfg_spaceFold: "open"
+    property string cfg_tabLayout: "columns"
     property alias cfg_popupOpacity: popupSlider.value
     property alias cfg_groundOpacity: groundSlider.value
     property alias cfg_stripOpacity: stripSlider.value
@@ -114,6 +115,19 @@ KCM.SimpleKCM {
                 valueRole: "value"
                 Component.onCompleted: currentIndex = page.indexOf(choices, page.cfg_listStyle, "value")
                 onActivated: page.cfg_listStyle = String(currentValue)
+            }
+            Controls.ComboBox {
+                id: tabBox
+                Kirigami.FormData.label: i18n("A space's tabs:")
+                readonly property var choices: [
+                    { value: "columns", label: i18n("Side by side, in columns") },
+                    { value: "stacked", label: i18n("One under the other") }
+                ]
+                model: choices
+                textRole: "label"
+                valueRole: "value"
+                Component.onCompleted: currentIndex = page.indexOf(choices, page.cfg_tabLayout, "value")
+                onActivated: page.cfg_tabLayout = String(currentValue)
             }
             Controls.ComboBox {
                 id: foldBox

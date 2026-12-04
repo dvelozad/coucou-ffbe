@@ -139,6 +139,8 @@ function spaces(group) {
  *   { kind: "space", key, label, focused, total, working, waiting, unseen, folded, tab }
  *   { kind: "tab", key, label, total, working, waiting, unseen }
  *   { kind: "session", key, session, workspace, tab }
+ *   { kind: "tabs", key, tabs: [{ key, label, total, working, waiting, unseen, sessions }] }
+ *     (with `columns`, for a space with several tabs, instead of tab and session rows)
  * Spaces and tabs keep herdr's order; sessions inside a tab put the ones that
  * need a person first. A space with a single tab names it on its own line
  * (`tab`) instead of a tab row.
@@ -146,7 +148,7 @@ function spaces(group) {
  *   policy: how a space starts when the reader chose nothing (startsFolded)
  *   only:   "" for every space, or one space's key (shown open, without its header)
  */
-function outline(group, folded, policy, only) {
+function outline(group, folded, policy, only, columns) {
     var rows = [];
     ((group && group.workspaces) || []).forEach(function (w) {
         var space = w.workspace, key = "space:" + String(space.id);
@@ -170,6 +172,17 @@ function outline(group, folded, policy, only) {
         head.folded = only ? false : (chosen !== undefined ? !!chosen : startsFolded(policy, head));
         if (!only) rows.push(head);
         if (head.folded) return;
+        // Side by side: one row holding every tab of the space with its sessions.
+        if (columns && !single) {
+            rows.push({ kind: "tabs", key: "tabs:" + String(space.id), tabs: tabs.map(function (id) {
+                var tt = tally(byTab[id]);
+                return { key: "tab:" + String(space.id) + "/" + id, label: tabName(labels[id], id), total: byTab[id].length,
+                         working: tt.working, waiting: tt.waiting, unseen: tt.unseen,
+                         sessions: battles({ workspaces: [{ workspace: space, sessions: byTab[id] }] })
+                                       .map(function (b) { return b.session; }) };
+            }) });
+            return;
+        }
         tabs.forEach(function (id) {
             var name = tabName(labels[id], id);
             if (!single || only) {
@@ -193,4 +206,9 @@ function tabName(label, id) {
     var m = /t(\d+)$/.exec(String(id || ""));
     if (text !== "") return "Tab " + text;
     return m ? "Tab " + m[1] : "";
+}
+
+/** How many tab columns fit: each at least `min` wide, never more than the tabs or `cap`. */
+function columnCount(width, min, tabs, cap) {
+    return Math.max(1, Math.min(tabs, cap, Math.floor(width / Math.max(1, min))));
 }
