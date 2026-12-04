@@ -25,6 +25,7 @@ import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
 import org.kde.notification
 import "../code/logic.js" as Logic
+import "../code/approvals.js" as Approvals
 import "../code/anim.js" as Anim
 import "../code/actor.js" as Actor
 import "../code/drop.js" as Drop
@@ -55,6 +56,9 @@ PlasmoidItem {
     property string shareUrl: ""
     property string sharePath: ""
     property bool shareNotice: false
+    // What became of the last "Always allow" click.
+    property string ruleNotice: ""
+    property string ruleNoticeKind: "info"
 
     // Where a dictation would go from the page the user is on.
     readonly property string dictationTarget: Voice.targetFor(root.page, root.detailId)
@@ -280,6 +284,19 @@ PlasmoidItem {
         id: shareTimer
         interval: 6000
         onTriggered: root.shareNotice = false
+    }
+
+    Timer {
+        id: ruleNoticeTimer
+        interval: 7000
+        onTriggered: root.ruleNotice = ""
+    }
+
+    function showRuleResult(reply) {
+        root.ruleNotice = Approvals.alwaysText(reply);
+        root.ruleNoticeKind = reply && reply.allowed === true
+            ? (reply.rule ? "info" : "warning") : "error";
+        ruleNoticeTimer.restart();
     }
 
     Connections {
@@ -805,6 +822,15 @@ PlasmoidItem {
                 onActionTriggered: root.copyText(root.shareUrl)
             }
 
+            // The outcome of "Always allow…", kept outside the card: the card
+            // closes as soon as the daemon resolves the request.
+            Notice {
+                Layout.fillWidth: true
+                visible: root.ruleNotice !== ""
+                kind: root.ruleNoticeKind
+                text: root.ruleNotice
+            }
+
             Notice {
                 Layout.fillWidth: true
                 visible: daemon.voiceNotice === "hex-missing"
@@ -866,6 +892,7 @@ PlasmoidItem {
                             queueCount: daemon.requests.length
                             keyboardCard: index === 0
                             shownAtMs: daemon.shownAtFor(modelData.id)
+                            look: looks.look
                             onShowed: function (requestId) { daemon.shown(requestId) }
                             onDecision: function (requestId, decision, evidence) {
                                 daemon.decide(requestId, decision, evidence);
@@ -874,6 +901,14 @@ PlasmoidItem {
                                 daemon.answer(requestId, answers, evidence);
                             }
                             onHandBackRequested: function (requestId) { daemon.handBack(requestId) }
+                            onAlwaysAllowRequested: function (requestId, evidence) {
+                                daemon.decideAlways(requestId, evidence, function (reply) {
+                                    root.showRuleResult(reply);
+                                });
+                            }
+                            onAnsweredText: function (requestId, text, evidence) {
+                                daemon.answerText(requestId, text, evidence);
+                            }
                         }
                     }
                 }

@@ -34,8 +34,13 @@ DBus.SignalWatcher {
         return (a.value !== undefined) ? String(a.value) : String(a)
     }
 
-    property var dbusChanged: function (id, json) {
-        watcher.changed(watcher.plain(id), watcher.plain(json))
+    // Sessions1.Changed(id, json) and Usage1.Changed(json) are one member name;
+    // Storage1.Changed() has neither argument.
+    property var dbusChanged: function (a, b) {
+        if (b === undefined)
+            watcher.changed("", watcher.plain(a))
+        else
+            watcher.changed(watcher.plain(a), watcher.plain(b))
     }
     property var dbusRemoved: function (id) {
         watcher.removed(watcher.plain(id))

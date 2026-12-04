@@ -200,15 +200,15 @@ class ContractShapeTest(BusTestCase):
     def test_version_status_and_snapshot(self):
         mock = self.spawn()
         self.assertEqual(mock.property("org.coucou.Daemon1", "ContractVersion"),
-                         "1.6")
+                         "1.7")
 
         status = mock.json_call("org.coucou.Daemon1", "Status")
-        self.assertEqual(status["contract"], "1.6")
+        self.assertEqual(status["contract"], "1.7")
         self.assertEqual(len(status["herdr"]["machines"]), 3)
         self.assertEqual(status["presenters"], 0)
 
         snapshot = mock.json_call("org.coucou.Sessions1", "Snapshot")
-        self.assertEqual(snapshot["contract"], "1.6")
+        self.assertEqual(snapshot["contract"], "1.7")
         self.assertIsInstance(snapshot["revision"], int)
         for key in ("machines", "projects", "sessions", "pending"):
             self.assertIsInstance(snapshot[key], list)

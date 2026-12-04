@@ -1,12 +1,17 @@
 //! Plan usage for every UI: how much of the user's Claude and Codex plans is
 //! spent (DESIGN.md 6.1 "fuel gauges"; CONTRACT.md, "Added in 1.6").
 //!
-//! Two plans, two local sources, nothing else:
+//! Two plans, three local sources, nothing else:
 //!
 //! * `claude` — the numbers Claude Code hands its status line, which the relay
 //!   (`coucou-hook --statusline`) sends to the daemon as a `StatusLine` hook
 //!   event; [`note_statusline`] is the one entry point for that. The last ones
 //!   are kept in a 0600 file so a restart does not blank the gauge.
+//! * `claude` — when that relay is not installed, the user's own status line on
+//!   a session's screen (provider `Anthropic`, a percentage and `5h`/`7d`);
+//!   [`note_screen`] is its entry point. It is a fallback: a status-line relay
+//!   reading that still has a live window wins, because it carries both windows
+//!   and their reset times.
 //! * `codex` — the `rate_limits` of Codex's newest session files under
 //!   `~/.codex/sessions`, read-only; nothing is started and no credential is
 //!   opened.
@@ -64,6 +69,30 @@ pub async fn note_statusline(payload: &Value) {
     }
 }
 
+/// One of the user's own status lines, read from a session's screen: a fallback
+/// for Claude's plan when the status-line relay is not installed. Fire and
+/// forget, like [`note_statusline`]: a line that is not Anthropic's, or not a
+/// percentage, changes nothing.
+///
+/// Wired by `herdr/iface.rs` (`transcript` and `sweep`); see
+/// kde/work/usageui.REPORT.md for the exact diff.
+#[allow(dead_code)] // the call site is outside this package
+pub async fn note_screen(provider: &str, label: &str, used_pct: f64) {
+    if let Some(usage) = current() {
+        usage.note_screen(provider, label, used_pct).await;
+    }
+}
+
+/// The same from a parsed screen's `status` object (`screen::read_status`):
+/// what the session page and the sweep have in hand. Fire and forget like the
+/// two above.
+#[allow(dead_code)] // the call sites are outside this package
+pub async fn note_screen_status(status: &Value) {
+    if let Some((provider, label, used_pct)) = claude::screen_reading(status) {
+        note_screen(provider, label, used_pct).await;
+    }
+}
+
 pub struct Usage {
     /// `~/.codex/sessions`: Codex keeps its session files below it, each with the
     /// `rate_limits` of its last turn.
@@ -81,6 +110,8 @@ pub struct Usage {
 #[derive(Default)]
 struct Inner {
     claude: Option<plan::Plan>,
+    /// The user's status line on a screen: Claude's plan without the relay.
+    screen: Option<plan::Plan>,
     codex: Option<plan::Plan>,
     /// The newest session file when Codex was last read: nothing is read again
     /// until that changes.
@@ -137,11 +168,16 @@ impl Usage {
 
     fn snapshot_at(&self, now: SystemTime) -> String {
         let inner = self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let plans: Vec<Value> = [inner.claude.as_ref(), inner.codex.as_ref()]
+        // One Claude entry, never two: the relay's numbers are preferred while
+        // they have a live window, and the screen's reading answers only when
+        // the relay has nothing to say (its plan is absent once every window
+        // has reset).
+        let claude = [inner.claude.as_ref(), inner.screen.as_ref()]
             .into_iter()
             .flatten()
-            .filter_map(|plan| plan.to_json(now))
-            .collect();
+            .find_map(|plan| plan.to_json(now));
+        let codex = inner.codex.as_ref().and_then(|plan| plan.to_json(now));
+        let plans: Vec<Value> = claude.into_iter().chain(codex).collect();
         json!({ "plans": plans }).to_string()
     }
 
@@ -204,6 +240,33 @@ impl Usage {
 
     async fn note_statusline(&self, payload: &Value) {
         self.note_statusline_at(payload, SystemTime::now(), Instant::now()).await;
+    }
+
+    async fn note_screen(&self, provider: &str, label: &str, used_pct: f64) {
+        self.note_screen_at(provider, label, used_pct, SystemTime::now(), Instant::now()).await;
+    }
+
+    /// One screen reading. Unlike the relay's numbers it is not written to the
+    /// cache: the file keeps what the relay last said, and a restart reads the
+    /// screen again as soon as a session's status lines are next parsed.
+    async fn note_screen_at(
+        &self,
+        provider: &str,
+        label: &str,
+        used_pct: f64,
+        now: SystemTime,
+        at: Instant,
+    ) {
+        let Some(plan) = claude::from_screen(provider, label, used_pct, now) else { return };
+        {
+            let mut inner = self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if inner.screen.as_ref() == Some(&plan) {
+                return;
+            }
+            inner.screen = Some(plan);
+        }
+        let snapshot = self.snapshot_at(now);
+        self.announce(snapshot, at).await;
     }
 
     /// One relayed status line call. The numbers are kept and written only when

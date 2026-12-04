@@ -1,4 +1,4 @@
-# The coucoud D-Bus contract, version 1.6
+# The coucoud D-Bus contract, version 1.7
 
 Every UI (Plasma widget, Coucou window, KRunner runner, `coucouctl`) talks to the
 daemon only through this contract. It is **frozen** for Phase 1: a change is
@@ -545,3 +545,77 @@ decision about that plan.
 `ContractVersion` reports `1.6` once a daemon serves this interface. The
 interface list at the top of this file is not amended in this section, because
 sections are appended: the merge adds `org.coucou.Usage1` (1.6) there.
+
+## Added in 1.7: Mission Control
+
+`Lab1.Snapshot()` returns what the user's Mission Control dashboard last served:
+
+```json
+{ "reachable": true, "asOf": "2026-12-04T17:10:00Z",
+  "mail": { "unread": 3, "items": [
+      { "from": "Ada <ada@example.org>", "subject": "Re: run 4412", "at": "2026-12-04T14:13:27+00:00",
+        "id": "4812", "account": "work" } ] },
+  "calendar": { "items": [
+      { "title": "Group meeting", "start": "2026-12-04T10:00", "end": "2026-12-04T11:00",
+        "where": "Room 1", "allDay": false } ] },
+  "jobs": { "items": [
+      { "cluster": "otter", "name": "h-adress-nvt", "state": "running", "id": "88213",
+        "since": "", "elapsed": "01:02:03" } ],
+    "clusters": [ { "cluster": "otter", "ok": true, "running": 3, "pending": 12, "failed": 0 } ] },
+  "goals": { "items": [
+      { "title": "H-AdResS paper", "done": 55, "total": 100,
+        "current": "data collected", "ideal": "submitted" } ] },
+  "deadlines": { "items": [
+      { "title": "Report 2", "due": "2026-12-10", "dueLabel": "in 6 d", "daysLeft": 6,
+        "project": "H-AdResS" } ] } }
+```
+
+- **A section the dashboard does not serve is absent**, and so is one it serves
+  but whose answer held no such list: an absent `jobs` is not a job list with
+  zero rows, and a UI can tell.
+- `reachable` is whether the **last poll** got an answer, so it goes false the
+  first minute the dashboard is down. The last good sections stay in place and
+  `asOf` says when they were fetched, so a UI can show them, greyed, with their
+  age. `asOf` is `null` before the first answer.
+- `mail.items` come from the dashboard's mailbox endpoint; when that endpoint
+  fails but the dashboard's summary still carries rows, those are used instead
+  and their `at` is `""` — the dashboard's own label is then in `when` (an extra
+  field, present only in that case). `unread` is the dashboard's own count for
+  the inbox. `unread` is `null` when the dashboard gave neither a count nor rows.
+- `calendar.start`/`end` are the agenda day the dashboard names plus the event's
+  clock ("2026-12-04T10:00"); a time it does not shape that way is passed
+  through as it came. `allDay` is the dashboard's own flag.
+- `jobs` is every cluster's jobs flattened. `state` is lowercased
+  (`running`, `pending`, `failed`, `cancelled`, …); the list is ordered running,
+  pending, failed, then the rest, because the dashboard lists more jobs than the
+  40 the snapshot carries. `since` is empty: the dashboard reports how long a job
+  has run, not when it started, and the daemon does not derive one. `elapsed` is
+  that duration as the dashboard wrote it.
+- `jobs.clusters` is the dashboard's own per-cluster summary (the line the old
+  Plasma Today card showed): `ok` is whether the scheduler answered, and the
+  three counts are what the dashboard reported — `null`, never 0, when it
+  reported none. At most 8 clusters travel.
+- `goals.done`/`total` are the dashboard's own percentage as a mark out of 100;
+  `current` and `ideal` are the two free texts it gives beside it.
+- `deadlines` is the list the Plasma Today card shows. `daysLeft` is negative
+  when overdue and `null` when the dashboard does not say.
+- `id` values are strings, whatever the dashboard used, so a UI has one type to
+  handle.
+- **Everything is untrusted plain text.** It comes from a service on this
+  machine or in the tailnet, not from this repository. The daemon removes every
+  control character, collapses whitespace runs and caps each string at 200
+  characters (ids, addresses and times tighter), and at 40 items per section. A
+  UI draws these strings as text, never as HTML or Markdown.
+- **Polling is driven by attention.** A `Snapshot` call keeps the dashboard
+  polled for five minutes, at most once a minute; after five minutes with no
+  `Snapshot` the daemon stops asking, so an idle desktop makes no request.
+  `Changed(json)` carries the whole snapshot, at most once a minute.
+- The daemon only ever **GETs** the addresses `missionControl` names in
+  `~/.config/coucou/kde.json` (loopback first, then any tailnet address), with a
+  five-second budget, no proxy and **no redirects**: an answer from another host
+  is not read. Nothing is sent to the dashboard that identifies the user beyond
+  the request itself, and nothing from it is written to a file or a log.
+
+`ContractVersion` reports `1.7` once a daemon serves this interface. The
+interface list at the top of this file is not amended in this section, because
+sections are appended: the merge adds `org.coucou.Lab1` (1.7) there.

@@ -28,6 +28,7 @@ Item {
     property real stripOpacity: 1
     // What the page needs: its tabs, controls and storage line, and the whole list.
     readonly property real wantedHeight: Kirigami.Units.gridUnit * 7 + Math.max(Kirigami.Units.gridUnit * 6, list.contentHeight)
+                                        + (usageRow.visible ? usageRow.implicitHeight + Kirigami.Units.smallSpacing : 0)
 
     signal openSession(string sessionId)
     signal startService()
@@ -632,6 +633,20 @@ Item {
                           : i18n("No sessions here")
                     opacity: 0.6
                 }
+            }
+        }
+
+        // ── How much of each AI plan is spent ───────────────────────────────
+        RowLayout {
+            id: usageRow
+            Layout.fillWidth: true
+            visible: usage.visible
+            spacing: Kirigami.Units.largeSpacing
+
+            UsageGauge {
+                id: usage
+                Layout.fillWidth: true
+                plans: home.daemon !== null ? home.daemon.usagePlans : []
             }
         }
 

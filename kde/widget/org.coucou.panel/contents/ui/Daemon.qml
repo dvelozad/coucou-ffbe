@@ -181,6 +181,7 @@ Item {
                 daemon.refreshCompanion();
                 daemon.loadChat();
                 daemon.loadStorage();
+                daemon.loadUsage();
                 daemon.loadVoice();
                 daemon.note({ ev: "name_up" });
             } else {
@@ -547,6 +548,14 @@ Item {
             try { data = JSON.parse(String(json)); } catch (e) { data = null; }
             daemon.usagePlans = data && Array.isArray(data.plans) ? data.plans : [];
         }, function () { daemon.usagePlans = []; });
+    }
+
+    // Usage1.Changed carries the whole snapshot, exactly as Snapshot returns it
+    // (CONTRACT.md, "Added in 1.6: plan usage").
+    function applyUsage(json) {
+        let data = null;
+        try { data = JSON.parse(String(json)); } catch (e) { data = null; }
+        daemon.usagePlans = data && Array.isArray(data.plans) ? data.plans : [];
     }
 
     function handBack(requestId) {
@@ -1608,6 +1617,16 @@ Item {
         onChanged: function () { daemon.loadStorage() }
         onJobProgress: function (job, json) { daemon.onJobProgress(job, json) }
         onJobDone: function (job, json) { daemon.onJobDone(job, json) }
+    }
+
+    Watcher {
+        id: usageWatch
+        service: daemon.service
+        path: daemon.objectPath
+        iface: "org.coucou.Usage1"
+        enabled: daemon.registered
+        // Usage1.Changed(json): the whole snapshot; the first one is Snapshot.
+        onChanged: function (id, json) { daemon.applyUsage(json) }
     }
 
     Watcher {

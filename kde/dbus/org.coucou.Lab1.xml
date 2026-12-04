@@ -1,0 +1,19 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- Contract 1.7: Mission Control (CONTRACT.md, "Added in 1.7: Mission Control"). -->
+<node>
+  <interface name="org.coucou.Lab1">
+    <!-- Mail, calendar, cluster jobs, goals and deadlines as the Mission Control
+         dashboard last served them, as a LabSnapshot (JSON). A section the
+         dashboard does not serve is absent; an unreachable dashboard is
+         reachable:false with the last good sections kept and their asOf.
+         Reading it keeps the dashboard polled for the next five minutes. -->
+    <method name="Snapshot">
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- The whole LabSnapshot (JSON), when it changed. At most once a minute. -->
+    <signal name="Changed">
+      <arg name="json" type="s"/>
+    </signal>
+  </interface>
+</node>

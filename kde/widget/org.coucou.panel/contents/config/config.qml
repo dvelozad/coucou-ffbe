@@ -20,4 +20,9 @@ ConfigModel {
         icon: "preferences-system-network-proxy"
         source: "config/ConfigHooks.qml"
     }
+    ConfigCategory {
+        name: i18n("Allow rules")
+        icon: "object-unlocked"
+        source: "config/ConfigRules.qml"
+    }
 }

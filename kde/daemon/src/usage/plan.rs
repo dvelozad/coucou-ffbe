@@ -28,6 +28,9 @@ pub enum Source {
     Statusline,
     /// A file the provider writes: Codex's session files under `~/.codex`.
     File,
+    /// The user's own status line, read from the session's screen: Claude's
+    /// plan when the relay is not installed (CONTRACT.md, source `screen`).
+    Screen,
 }
 
 impl Source {
@@ -35,6 +38,7 @@ impl Source {
         match self {
             Source::Statusline => "statusline",
             Source::File => "file",
+            Source::Screen => "screen",
         }
     }
 }
@@ -46,8 +50,10 @@ pub struct Window {
     pub label: String,
     /// 0–100, already clamped.
     pub used_pct: f64,
-    /// When this window starts again.
-    pub resets_at: SystemTime,
+    /// When this window starts again, when the source knows. A status line on a
+    /// screen shows a percentage but not the reset time, and the contract says
+    /// to leave the field out then rather than invent one.
+    pub resets_at: Option<SystemTime>,
 }
 
 /// One plan the user has, with the windows its source reported.
@@ -69,13 +75,17 @@ impl Plan {
         let windows: Vec<Value> = self
             .windows
             .iter()
-            .filter(|window| window.resets_at > now)
+            .filter(|window| window.resets_at.map_or(true, |reset| reset > now))
             .map(|window| {
-                json!({
-                    "label": window.label,
-                    "usedPct": window.used_pct.clamp(0.0, 100.0),
-                    "resetsAt": time::rfc3339(window.resets_at),
-                })
+                let mut object = serde_json::Map::new();
+                object.insert("label".into(), Value::String(window.label.clone()));
+                object.insert("usedPct".into(), json!(window.used_pct.clamp(0.0, 100.0)));
+                // A source that does not know the reset time leaves the field
+                // out; the contract does not allow a made-up one.
+                if let Some(reset) = window.resets_at {
+                    object.insert("resetsAt".into(), Value::String(time::rfc3339(reset)));
+                }
+                Value::Object(object)
             })
             .collect();
         if windows.is_empty() {
@@ -101,7 +111,11 @@ pub fn is_stale(now: SystemTime, as_of: SystemTime) -> bool {
 /// A used percentage as both providers write it: a number; below 0 or above 200
 /// is not a percentage (100–200 is a plan over its limit, shown full).
 pub fn percent(raw: &Value) -> Option<f64> {
-    let pct = raw.as_f64()?;
+    percent_number(raw.as_f64()?)
+}
+
+/// The same rule for a number already parsed out of a screen.
+pub fn percent_number(pct: f64) -> Option<f64> {
     (pct.is_finite() && (0.0..=200.0).contains(&pct)).then(|| pct.min(100.0))
 }
 
@@ -138,7 +152,11 @@ mod tests {
     }
 
     fn window(label: &str, pct: f64, resets_at: SystemTime) -> Window {
-        Window { label: label.into(), used_pct: pct, resets_at }
+        Window { label: label.into(), used_pct: pct, resets_at: Some(resets_at) }
+    }
+
+    fn open_window(label: &str, pct: f64) -> Window {
+        Window { label: label.into(), used_pct: pct, resets_at: None }
     }
 
     fn plan(windows: Vec<Window>) -> Plan {
@@ -176,6 +194,25 @@ mod tests {
     }
 
     #[test]
+    fn a_window_without_a_reset_time_is_still_a_reading() {
+        // The screen source knows the percentage but not when the window starts
+        // again: `resetsAt` is absent, not invented, and the window never
+        // expires on a reset time nobody gave.
+        let screen = Plan {
+            id: "claude",
+            label: "Claude",
+            source: Source::Screen,
+            as_of: now(1_000),
+            windows: vec![open_window("7d", 44.0)],
+        };
+        let value = screen.to_json(now(10_000)).unwrap();
+        let window = &value["windows"][0];
+        assert!(window.get("resetsAt").is_none(), "{window}");
+        assert_eq!(window["usedPct"].as_f64(), Some(44.0));
+        assert_eq!(value["source"], "screen");
+    }
+
+    #[test]
     fn percentages_and_reset_times_outside_their_range_are_refused() {
         assert_eq!(percent(&json!(0)), Some(0.0));
         assert_eq!(percent(&json!(150)), Some(100.0));
@@ -183,6 +220,11 @@ mod tests {
         assert_eq!(percent(&json!(201)), None);
         assert_eq!(percent(&json!("41")), None);
         assert_eq!(percent(&Value::Null), None);
+        assert_eq!(percent_number(41.5), Some(41.5));
+        assert_eq!(percent_number(f64::NAN), None);
+        assert_eq!(percent_number(f64::INFINITY), None);
+        assert_eq!(percent_number(150.0), Some(100.0));
+        assert_eq!(percent_number(-0.1), None);
 
         let present = now(1_000_000);
         assert_eq!(reset_at(&json!(1_000_100), present), Some(now(1_000_100)));

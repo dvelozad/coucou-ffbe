@@ -1,6 +1,6 @@
 # Work package "approvals2" — report
 
-Branch `wt/approvals2`, worktree `/home/deo/coucou-wt/approvals2`. Owner: the
+Branch `wt/approvals2`, worktree `$HOME/coucou-wt/approvals2`. Owner: the
 approvals2 worker. Not committed, as asked; no git writes were made.
 
 Everything I wrote is inside the paths the brief gives:
@@ -106,7 +106,7 @@ paths):
 # daemon: whole suite, throwaway home, private runtime dir
 T=$(mktemp -d); mkdir -p "$T/run" && chmod 700 "$T/run"
 HOME="$T" XDG_CONFIG_HOME="$T/.config" XDG_DATA_HOME="$T/.local/share" \
-  XDG_RUNTIME_DIR="$T/run" CARGO_HOME=/home/deo/.cargo RUSTUP_HOME=/home/deo/.rustup \
+  XDG_RUNTIME_DIR="$T/run" CARGO_HOME=$HOME/.cargo RUSTUP_HOME=$HOME/.rustup \
   linux/kde/build-daemon.sh test -p coucoud
 
 # mock: private session bus

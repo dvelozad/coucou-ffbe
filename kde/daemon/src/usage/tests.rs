@@ -293,6 +293,108 @@ async fn a_cache_file_that_is_not_ours_changes_nothing() {
     assert_eq!(snapshot(&usage, at(BASE)), json!({ "plans": [] }));
 }
 
+// ── Claude from a screen ──────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_status_line_on_a_screen_is_claudes_plan_without_a_reset_time() {
+    let home = Home::new();
+    let usage = Usage::in_home(home.path());
+    usage.note_screen_at("Anthropic", "7d", 44.0, at(BASE), Instant::now()).await;
+
+    let value = snapshot(&usage, at(BASE));
+    let plans = value["plans"].as_array().unwrap();
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0]["id"], "claude");
+    assert_eq!(plans[0]["label"], "Claude");
+    assert_eq!(plans[0]["source"], "screen");
+    assert_eq!(plans[0]["asOf"], time::rfc3339(at(BASE)));
+    assert_eq!(plans[0]["stale"], false);
+    let windows = plans[0]["windows"].as_array().unwrap();
+    assert_eq!(windows.len(), 1);
+    assert_eq!(windows[0]["label"], "7d");
+    assert_eq!(windows[0]["usedPct"].as_f64(), Some(44.0));
+    assert!(windows[0].get("resetsAt").is_none(), "the screen has no reset time: {}", windows[0]);
+
+    // A screen reading is not the relay's number and is not kept on disk; a
+    // restart reads the screen again when a session is next parsed.
+    assert!(!home.path().join(".local/share/coucou/kde-usage.json").exists());
+}
+
+#[tokio::test]
+async fn a_gateway_or_a_bad_status_line_is_not_the_plan() {
+    let home = Home::new();
+    let usage = Usage::in_home(home.path());
+    // FCC and the other proxies have their own quota, not the Claude plan's.
+    for provider in ["FCC", "FCC LAB", "", "OpenRouter"] {
+        usage.note_screen_at(provider, "7d", 44.0, at(BASE), Instant::now()).await;
+    }
+    usage.note_screen_at("Anthropic", "7 d", 44.0, at(BASE), Instant::now()).await;
+    usage.note_screen_at("Anthropic", "7d", -1.0, at(BASE), Instant::now()).await;
+    assert_eq!(snapshot(&usage, at(BASE)), json!({ "plans": [] }));
+    assert!(usage.signals().is_empty());
+}
+
+#[tokio::test]
+async fn a_new_screen_reading_replaces_the_last_one() {
+    let home = Home::new();
+    let usage = Usage::in_home(home.path());
+    usage.note_screen_at("Anthropic", "5h", 41.0, at(BASE), Instant::now()).await;
+    usage.note_screen_at("Anthropic", "7d", 44.0, at(BASE + 30), Instant::now()).await;
+    let value = snapshot(&usage, at(BASE + 30));
+    let windows = value["plans"][0]["windows"].as_array().unwrap();
+    assert_eq!(windows.len(), 1, "one window per reading");
+    assert_eq!(windows[0]["label"], "7d");
+    assert_eq!(windows[0]["usedPct"].as_f64(), Some(44.0));
+    assert_eq!(value["plans"][0]["asOf"], time::rfc3339(at(BASE + 30)));
+}
+
+#[tokio::test]
+async fn the_relay_is_preferred_while_it_has_numbers_and_the_screen_answers_after() {
+    let home = Home::new();
+    let usage = Usage::in_home(home.path());
+    let t0 = Instant::now();
+    // The screen first: the relay is not installed on this machine.
+    usage.note_screen_at("Anthropic", "7d", 44.0, at(BASE), t0).await;
+    assert_eq!(snapshot(&usage, at(BASE))["plans"][0]["source"], "screen");
+
+    // The relay arrives with both windows: its answer is the better one.
+    usage
+        .note_statusline_at(&statusline(41, 44, BASE + 3600, BASE + 86_400), at(BASE), t0)
+        .await;
+    let value = snapshot(&usage, at(BASE));
+    assert_eq!(value["plans"].as_array().unwrap().len(), 1, "one Claude entry, not two");
+    assert_eq!(value["plans"][0]["source"], "statusline");
+
+    // A fresh screen number does not displace the relay while it has a window.
+    usage.note_screen_at("Anthropic", "7d", 50.0, at(BASE + 60), t0 + Duration::from_secs(10)).await;
+    assert_eq!(snapshot(&usage, at(BASE + 60))["plans"][0]["source"], "statusline");
+
+    // Once every relay window has reset, the relay has nothing to say and the
+    // screen's last reading is shown, marked stale (it is not hidden).
+    let after = BASE + 2 * 86_400;
+    let value = snapshot(&usage, at(after));
+    assert_eq!(value["plans"][0]["source"], "screen");
+    assert_eq!(value["plans"][0]["windows"][0]["usedPct"].as_f64(), Some(50.0));
+    assert_eq!(value["plans"][0]["stale"], true);
+}
+
+#[tokio::test]
+async fn a_screen_reading_is_stale_after_fifteen_minutes_and_a_new_one_refreshes_it() {
+    let home = Home::new();
+    let usage = Usage::in_home(home.path());
+    let t0 = Instant::now();
+    usage.note_screen_at("Anthropic", "7d", 44.0, at(BASE), t0).await;
+    assert_eq!(snapshot(&usage, at(BASE + 15 * 60))["plans"][0]["stale"], false);
+    assert_eq!(snapshot(&usage, at(BASE + 15 * 60 + 1))["plans"][0]["stale"], true);
+    // Still a reading: a stale number is the last known one, not no number.
+    assert_eq!(snapshot(&usage, at(BASE + 15 * 60 + 1))["plans"].as_array().unwrap().len(), 1);
+
+    // The next parse is a fresh reading, and a change a UI hears about.
+    usage.note_screen_at("Anthropic", "7d", 44.0, at(BASE + 16 * 60), t0 + Duration::from_secs(20)).await;
+    assert_eq!(snapshot(&usage, at(BASE + 16 * 60))["plans"][0]["stale"], false);
+    assert_eq!(usage.signals().len(), 1);
+}
+
 // ── The signal ────────────────────────────────────────────────────────────────
 
 #[tokio::test]

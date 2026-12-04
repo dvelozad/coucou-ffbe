@@ -16,6 +16,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 libc = { workspace = true }
+# Mission Control (kde/daemon/src/lab): the client is built here so a redirect
+# can be refused (`Policy::none()`); coucou-core already depends on it.
+reqwest = { workspace = true }
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 # The harness registry (harnesses/registry.rs). Parse only: the daemon reads
 # TOML and never writes it.

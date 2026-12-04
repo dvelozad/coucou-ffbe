@@ -121,7 +121,7 @@ fn windows(limits: &Value, now: SystemTime) -> Vec<Window> {
             Some(Window {
                 label,
                 used_pct: percent(window.get("used_percent")?)?,
-                resets_at: reset_at(window.get("resets_at")?, now)?,
+                resets_at: Some(reset_at(window.get("resets_at")?, now)?),
             })
         })
         .collect()

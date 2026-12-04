@@ -230,6 +230,9 @@ impl Sessions {
         {
             if let Some(text) = screen {
                 let view = crate::screen::parse(&kind, &text);
+                // The user's own status line can carry Claude's plan when the
+                // status-line relay is not installed (usage/mod.rs).
+                crate::usage::note_screen_status(&view.status).await;
                 if value["source"] == "none" && !view.items.is_empty() {
                     let skip = view.items.len().saturating_sub(limit);
                     value["source"] = json!("screen");
@@ -777,6 +780,8 @@ pub async fn sweep(registry: Arc<Registry>, client: Client, cli: Cli) {
             };
             if let Some(text) = text {
                 let view = crate::screen::parse(&session.kind, &text);
+                // The same reading as the session page: a status line is live.
+                crate::usage::note_screen_status(&view.status).await;
                 // A screen that shows no panel says nothing about the tasks: keep what is known.
                 if !view.tasks.is_null() {
                     remember_tasks(&registry, &session.id, Some(&view.tasks));

@@ -13,7 +13,7 @@ use std::time::SystemTime;
 
 use serde_json::{json, Value};
 
-use super::plan::{percent, reset_at, Plan, Source, Window};
+use super::plan::{percent, percent_number, reset_at, Plan, Source, Window};
 
 /// Claude Code's windows, in the order the card shows them. Anything else it
 /// may add later (`seven_day_opus` today) is not the account's plan.
@@ -26,6 +26,17 @@ pub fn from_event(payload: &Value, as_of: SystemTime, now: SystemTime) -> Option
     from_rate_limits(limits, as_of, now)
 }
 
+/// The three fields of a parsed screen's `status` that matter here, when all
+/// three are present: `screen::read_status` writes `provider`, `quotaLabel` and
+/// `quotaPct` for a status line that has them.
+pub fn screen_reading(status: &Value) -> Option<(&str, &str, f64)> {
+    Some((
+        status.get("provider")?.as_str()?,
+        status.get("quotaLabel")?.as_str()?,
+        status.get("quotaPct")?.as_f64()?,
+    ))
+}
+
 /// The plan from a `rate_limits` object. `None` when it holds neither window.
 pub fn from_rate_limits(limits: &Value, as_of: SystemTime, now: SystemTime) -> Option<Plan> {
     let windows: Vec<Window> = WINDOWS
@@ -35,7 +46,7 @@ pub fn from_rate_limits(limits: &Value, as_of: SystemTime, now: SystemTime) -> O
             Some(Window {
                 label: (*label).to_string(),
                 used_pct: percent(window.get("used_percentage")?)?,
-                resets_at: reset_at(window.get("resets_at")?, now)?,
+                resets_at: Some(reset_at(window.get("resets_at")?, now)?),
             })
         })
         .collect();
@@ -45,6 +56,41 @@ pub fn from_rate_limits(limits: &Value, as_of: SystemTime, now: SystemTime) -> O
     Some(Plan { id: "claude", label: "Claude", source: Source::Statusline, as_of, windows })
 }
 
+/// The provider the user's own status line names when it is Anthropic's: the
+/// plan's numbers. A gateway ("FCC …", a proxy, an employer's relay) has a quota
+/// of its own, which is not this plan's, so its reading is not used.
+pub const ANTHROPIC: &str = "Anthropic";
+
+/// Claude's plan from one of the user's status lines, as the screen shows it:
+/// only a percentage and which window it belongs to, never a reset time.
+///
+/// `as_of` is when the screen was read, because a status line carries no
+/// timestamp of its own. The window is kept as long as the reading is (the
+/// contract's `stale` says how old it is); without a reset time nothing expires
+/// it behind the user's back.
+pub fn from_screen(provider: &str, label: &str, used_pct: f64, as_of: SystemTime) -> Option<Plan> {
+    if !provider.trim().eq_ignore_ascii_case(ANTHROPIC) {
+        return None;
+    }
+    // A pill-sized label and nothing else: "5h", "7d", "90m". An arbitrary
+    // status line must not be able to write into the gauge.
+    let label = label.trim();
+    if label.is_empty() || label.chars().count() > 8 || !label.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    Some(Plan {
+        id: "claude",
+        label: "Claude",
+        source: Source::Screen,
+        as_of,
+        windows: vec![Window {
+            label: label.to_string(),
+            used_pct: percent_number(used_pct)?,
+            resets_at: None,
+        }],
+    })
+}
+
 /// What the cache file keeps for Claude: the numbers, where they came from, and
 /// when. Epoch seconds, so the file does not depend on the daemon's formatting.
 pub fn to_cache(plan: &Plan) -> Value {
@@ -52,11 +98,13 @@ pub fn to_cache(plan: &Plan) -> Value {
         .windows
         .iter()
         .filter_map(|window| {
-            Some(json!({
-                "label": window.label,
-                "usedPct": window.used_pct,
-                "resetsAt": super::time::epoch_secs(window.resets_at)?,
-            }))
+            let mut object = serde_json::Map::new();
+            object.insert("label".into(), json!(window.label));
+            object.insert("usedPct".into(), json!(window.used_pct));
+            if let Some(reset) = window.resets_at {
+                object.insert("resetsAt".into(), json!(super::time::epoch_secs(reset)?));
+            }
+            Some(Value::Object(object))
         })
         .collect();
     json!({
@@ -85,7 +133,7 @@ pub fn from_cache(value: &Value, now: SystemTime) -> Option<Plan> {
             Some(Window {
                 label: label.to_string(),
                 used_pct: percent(window.get("usedPct")?)?,
-                resets_at: reset_at(window.get("resetsAt")?, now)?,
+                resets_at: Some(reset_at(window.get("resetsAt")?, now)?),
             })
         })
         .collect();
@@ -127,7 +175,7 @@ mod tests {
         let labels: Vec<&str> = plan.windows.iter().map(|window| window.label.as_str()).collect();
         assert_eq!(labels, ["5h", "7d"]);
         assert_eq!(plan.windows[0].used_pct, 41.0);
-        assert_eq!(plan.windows[1].resets_at, now(1_500_000));
+        assert_eq!(plan.windows[1].resets_at, Some(now(1_500_000)));
     }
 
     #[test]
@@ -175,5 +223,58 @@ mod tests {
         assert!(from_cache(&json!({ "windows": [] }), now(1_000)).is_none());
         assert!(from_cache(&json!({ "asOf": 1_000 }), now(1_000)).is_none());
         assert!(from_cache(&json!({}), now(1_000)).is_none());
+    }
+
+    #[test]
+    fn a_status_line_for_anthropics_own_plan_is_a_screen_reading() {
+        let plan = from_screen("Anthropic", "7d", 44.0, now(1_000)).expect("a reading");
+        assert_eq!(plan.id, "claude");
+        assert_eq!(plan.label, "Claude");
+        assert_eq!(plan.source, Source::Screen);
+        assert_eq!(plan.as_of, now(1_000));
+        assert_eq!(plan.windows.len(), 1);
+        assert_eq!(plan.windows[0].label, "7d");
+        assert_eq!(plan.windows[0].used_pct, 44.0);
+        assert_eq!(plan.windows[0].resets_at, None, "the screen has no reset time");
+        // Case and surrounding space are the user's business, not the numbers'.
+        assert!(from_screen(" anthropic ", "5h", 41.0, now(1_000)).is_some());
+        assert_eq!(from_screen("Anthropic", "5h", 150.0, now(1_000)).unwrap().windows[0].used_pct, 100.0);
+
+        // The JSON leaves `resetsAt` out rather than inventing one.
+        let value = plan.to_json(now(10_000)).expect("shown");
+        assert_eq!(value["source"], "screen");
+        assert!(value["windows"][0].get("resetsAt").is_none(), "{}", value["windows"][0]);
+    }
+
+    #[test]
+    fn a_gateway_or_a_bad_line_is_not_the_plan() {
+        // A gateway's quota is not Anthropic's: "FCC" (and any other proxy) is
+        // not the user's Claude plan.
+        for provider in ["FCC", "FCC LAB", "", "Anthropic Labs", "OpenRouter"] {
+            assert!(from_screen(provider, "7d", 44.0, now(1_000)).is_none(), "{provider:?}");
+        }
+        for label in ["", " ", "5 h", "seven day", "123456789"] {
+            assert!(from_screen("Anthropic", label, 44.0, now(1_000)).is_none(), "{label:?}");
+        }
+        for pct in [-0.5, 201.0, f64::NAN, f64::INFINITY] {
+            assert!(from_screen("Anthropic", "7d", pct, now(1_000)).is_none(), "{pct}");
+        }
+    }
+
+    #[test]
+    fn the_three_screen_fields_are_read_only_when_all_are_there() {
+        let status = json!({ "provider": "Anthropic", "quotaLabel": "7d", "quotaPct": 44.0,
+                             "model": "claude-sonnet-4-5", "contextPct": 12 });
+        assert_eq!(screen_reading(&status), Some(("Anthropic", "7d", 44.0)));
+        // A gateway's line, or one with no quota, is not a reading.
+        let gateway = json!({ "provider": "FCC LAB", "quotaLabel": "7d", "quotaPct": 44.0 });
+        assert_eq!(screen_reading(&gateway).map(|(p, _, _)| p), Some("FCC LAB"));
+        for missing in ["provider", "quotaLabel", "quotaPct"] {
+            let mut partial = status.clone();
+            partial.as_object_mut().unwrap().remove(missing);
+            assert!(screen_reading(&partial).is_none(), "{missing}");
+        }
+        assert!(screen_reading(&json!("x")).is_none());
+        assert!(screen_reading(&json!({ "provider": 7, "quotaLabel": "7d", "quotaPct": 44 })).is_none());
     }
 }
