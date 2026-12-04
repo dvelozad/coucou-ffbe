@@ -232,3 +232,39 @@ function enterAction(key, shift) {
         return "";
     return shift ? "newline" : "send";
 }
+
+// Harnesses the user asked not to be offered (still recognised when they run).
+var HIDDEN = ["claude-omni", "gemini"];
+
+/** The models to offer: without the hidden harnesses, and with Antigravity named alone. */
+function shownModels(list) {
+    return (list || []).filter(function (m) {
+        return m && HIDDEN.indexOf(String(m.provider || String(m.id || "").split(":")[0])) < 0;
+    }).map(function (m) {
+        if (String(m.id) !== "google:subscription") return m;
+        var copy = {};
+        for (var k in m) copy[k] = m[k];
+        copy.label = "Antigravity (your plan)";
+        return copy;
+    });
+}
+
+/** The harnesses to offer for a new session. */
+function shownHarnesses(list) {
+    return (list || []).filter(function (h) { return h && HIDDEN.indexOf(String(h.id || "")) < 0; });
+}
+
+/** Model names worth offering for a harness kind ("" is the harness's own default). */
+function modelChoices(kind) {
+    if (kind === "claude") return ["", "opus", "sonnet", "haiku"];
+    return [""];
+}
+
+/** "3 min ago", "2 h ago", "5 d ago" from seconds since 1970. */
+function since(updatedAt, nowMs) {
+    var s = Math.max(0, Math.round(Number(nowMs) / 1000 - Number(updatedAt || 0)));
+    if (s < 90) return "just now";
+    if (s < 3600) return Math.round(s / 60) + " min ago";
+    if (s < 86400) return Math.round(s / 3600) + " h ago";
+    return Math.round(s / 86400) + " d ago";
+}

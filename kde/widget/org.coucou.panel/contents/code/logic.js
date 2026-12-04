@@ -333,6 +333,7 @@ function launchRequest(fields) {
         cwd: cwd,
         workspace: f.workspace ? String(f.workspace) : null,
         worktree: null,
+        model: f.model ? String(f.model).slice(0, 100) : null,
         prompt: prompt.slice(0, 8000),
         name: null
     });

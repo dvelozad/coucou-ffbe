@@ -52,6 +52,13 @@ impl Chat1 {
         serde_json::to_string(&self.app.models().await).unwrap_or_else(|_| "[]".to_string())
     }
 
+    /// The saved conversations, newest first (contract 1.6):
+    /// [{ id, title, turns, updatedAt }].
+    #[zbus(name = "Conversations")]
+    async fn conversations(&self) -> String {
+        self.app.conversations()
+    }
+
     /// The conversation so far: a ChatHistory. "" is the main one.
     #[zbus(name = "History")]
     async fn history(&self, conversation: String) -> Result<String, BusError> {

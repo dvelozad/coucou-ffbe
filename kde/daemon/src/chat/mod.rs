@@ -165,6 +165,11 @@ impl Chat {
         self.backend.models(self.env.as_ref(), &settings, &registry, &current).await
     }
 
+    /// The saved conversations, newest first (see `Store::list`).
+    pub fn conversations(&self) -> String {
+        serde_json::Value::Array(self.store.list()).to_string()
+    }
+
     pub fn history(&self, conversation: &str) -> Result<String, Failure> {
         if !store::valid_conversation(conversation) {
             return Err(Failure::Invalid("conversation id is not valid".into()));

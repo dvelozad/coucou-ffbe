@@ -10,6 +10,7 @@ import QtQuick.Controls as Controls
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
 import "../code/logic.js" as Logic
+import "../code/chat.js" as Chat
 
 Item {
     id: newSession
@@ -45,7 +46,12 @@ Item {
     property int projectIndex: -1
     property string problem: ""
 
-    readonly property var harnesses: daemon !== null && daemon.harnesses ? daemon.harnesses : []
+    readonly property var harnesses: Chat.shownHarnesses(daemon !== null && daemon.harnesses ? daemon.harnesses : [])
+    // The model it is started with ("" is the harness's own default).
+    property string model: ""
+    readonly property string kind: harnessIndex >= 0 && harnessIndex < harnesses.length ? String(harnesses[harnessIndex].kind || "") : ""
+    readonly property bool takesModel: kind === "claude" || kind === "codex" || kind === "opencode"
+    onKindChanged: { newSession.model = ""; modelField.text = ""; }
     readonly property var machines: daemon !== null && daemon.machines ? daemon.machines : []
     readonly property var workspaces: {
         if (machines.length === 0 || machineIndex < 0 || machineIndex >= machines.length)
@@ -69,6 +75,7 @@ Item {
             project: idAt(projects, projectIndex),
             workspace: idAt(workspaces, workspaceIndex),
             cwd: cwdField.text,
+            model: newSession.takesModel ? newSession.model : "",
             prompt: promptField.text
         };
     }
@@ -244,6 +251,52 @@ Item {
                     usable: modelData.installed !== false
                     on: newSession.harnessIndex === index
                     onPicked: { newSession.harnessIndex = index; newSession.problem = ""; }
+                }
+            }
+        }
+
+        // The model, where the harness takes one: a few names, or any other typed in.
+        Flow {
+            Layout.fillWidth: true
+            visible: newSession.takesModel
+            spacing: Kirigami.Units.smallSpacing
+            Text {
+                text: i18n("Model")
+                color: Kirigami.Theme.textColor
+                opacity: 0.6
+                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.64)
+                height: Math.round(Kirigami.Units.gridUnit * 1.6)
+                verticalAlignment: Text.AlignVCenter
+            }
+            Repeater {
+                model: Chat.modelChoices(newSession.kind)
+                Choice {
+                    required property string modelData
+                    label: modelData === "" ? i18n("Its default") : modelData
+                    on: newSession.model === modelData && modelField.text === ""
+                    onPicked: { modelField.text = ""; newSession.model = modelData; }
+                }
+            }
+            Rectangle {
+                width: Kirigami.Units.gridUnit * 11
+                height: Math.round(Kirigami.Units.gridUnit * 1.6)
+                radius: height / 2
+                color: Qt.alpha(Kirigami.Theme.textColor, 0.06)
+                border.width: modelField.text !== "" ? 1.5 : 1
+                border.color: modelField.text !== "" ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.16)
+                Controls.TextField {
+                    id: modelField
+                    anchors.fill: parent
+                    anchors.leftMargin: Kirigami.Units.smallSpacing * 1.5
+                    anchors.rightMargin: Kirigami.Units.smallSpacing
+                    background: null
+                    verticalAlignment: TextInput.AlignVCenter
+                    color: Kirigami.Theme.textColor
+                    placeholderTextColor: Qt.alpha(Kirigami.Theme.textColor, 0.45)
+                    font.family: "monospace"
+                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.62)
+                    placeholderText: i18n("another model…")
+                    onTextEdited: newSession.model = text.trim()
                 }
             }
         }

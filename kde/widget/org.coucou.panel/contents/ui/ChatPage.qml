@@ -175,11 +175,19 @@ Item {
             }
 
             PlasmaComponents.ToolButton {
+                id: historyButton
+                icon.name: "view-history"
+                text: i18n("Chats")
+                display: PlasmaComponents.AbstractButton.TextBesideIcon
+                enabled: chat.daemon !== null
+                onClicked: { chat.daemon.chatList(); chat.deleting = ""; historyMenu.open(); }
+            }
+            PlasmaComponents.ToolButton {
                 icon.name: "document-new"
                 text: i18n("New chat")
                 display: PlasmaComponents.AbstractButton.TextBesideIcon
-                enabled: chat.daemon !== null && !chat.streaming
-                onClicked: chat.daemon.chatReset()
+                enabled: chat.daemon !== null && !chat.streaming && chat.turns.length > 0
+                onClicked: chat.daemon.chatNew()
             }
         }
 
@@ -583,6 +591,97 @@ Item {
                 }
                 Accessible.role: Accessible.Button
                 Accessible.name: chat.streaming ? i18n("Stop") : i18n("Send")
+            }
+        }
+    }
+
+    // Every saved chat, newest first: open one, or delete it (asked twice).
+    property string deleting: ""
+    Controls.Popup {
+        id: historyMenu
+        parent: chat
+        x: Math.max(0, chat.width - width)
+        y: historyButton.mapToItem(chat, 0, historyButton.height).y
+        width: Math.min(chat.width, Kirigami.Units.gridUnit * 26)
+        height: Math.min(Kirigami.Units.gridUnit * 22,
+                         Math.max(Kirigami.Units.gridUnit * 5, historyList.contentHeight + Kirigami.Units.largeSpacing))
+        padding: Kirigami.Units.smallSpacing
+        closePolicy: Controls.Popup.CloseOnEscape | Controls.Popup.CloseOnPressOutside
+
+        contentItem: ListView {
+            id: historyList
+            clip: true
+            spacing: 2
+            model: chat.daemon !== null ? chat.daemon.chatConversations : []
+
+            PlasmaComponents.Label {
+                anchors.centerIn: parent
+                visible: historyList.count === 0
+                text: i18n("No saved chats yet")
+                opacity: 0.6
+            }
+
+            delegate: Rectangle {
+                id: saved
+                required property var modelData
+                readonly property bool open: chat.daemon !== null && String(chat.daemon.chatConversation) === String(saved.modelData.id)
+                width: historyList.width
+                height: Math.round(Kirigami.Units.gridUnit * 2.5)
+                radius: 6
+                color: saved.open ? Qt.alpha("#f5c542", 0.16)
+                     : savedHover.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.1) : "transparent"
+
+                Column {
+                    anchors.left: parent.left
+                    anchors.right: savedTools.left
+                    anchors.leftMargin: Kirigami.Units.largeSpacing
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 1
+                    Text {
+                        width: parent.width
+                        text: String(saved.modelData.title || i18n("(no question yet)"))
+                        textFormat: Text.PlainText
+                        color: Kirigami.Theme.textColor
+                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.72)
+                        font.weight: saved.open ? Font.Bold : Font.Normal
+                        elide: Text.ElideRight
+                    }
+                    Text {
+                        width: parent.width
+                        text: i18np("%1 message", "%1 messages", Number(saved.modelData.turns || 0)) + "  ·  "
+                              + Chat.since(saved.modelData.updatedAt, Date.now())
+                        color: Kirigami.Theme.textColor
+                        opacity: 0.55
+                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.6)
+                    }
+                }
+                HoverHandler { id: savedHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler {
+                    onTapped: {
+                        chat.daemon.chatOpen(String(saved.modelData.id));
+                        historyMenu.close();
+                    }
+                }
+                Row {
+                    id: savedTools
+                    anchors.right: parent.right
+                    anchors.rightMargin: Kirigami.Units.smallSpacing
+                    anchors.verticalCenter: parent.verticalCenter
+                    PlasmaComponents.ToolButton {
+                        readonly property bool sure: chat.deleting === String(saved.modelData.id)
+                        icon.name: sure ? "" : "edit-delete"
+                        text: sure ? i18n("Delete?") : i18n("Delete")
+                        display: sure ? PlasmaComponents.AbstractButton.TextOnly : PlasmaComponents.AbstractButton.IconOnly
+                        onClicked: {
+                            if (sure) {
+                                chat.daemon.chatDelete(String(saved.modelData.id));
+                                chat.deleting = "";
+                            } else {
+                                chat.deleting = String(saved.modelData.id);
+                            }
+                        }
+                    }
+                }
             }
         }
     }

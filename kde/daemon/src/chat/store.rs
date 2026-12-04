@@ -114,6 +114,44 @@ impl Store {
         write_atomic(path, &text)
     }
 
+    /// Every saved conversation, the most recently written first:
+    /// `{ id, title, turns, updatedAt }` (`title` is how it began; `updatedAt`
+    /// seconds since 1970). The main conversation's id is `""`.
+    pub fn list(&self) -> Vec<Value> {
+        let Some(dir) = self.data.as_deref() else { return Vec::new() };
+        let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+        let mut found: Vec<(u64, Value)> = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(stem) = name.strip_suffix(".json") else { continue };
+            let id = if stem == "main" { "" } else { stem };
+            if !valid_conversation(id) {
+                continue;
+            }
+            let Ok(Some(turns)) = self.load_turns(id) else { continue };
+            if turns.is_empty() {
+                continue;
+            }
+            let title: String = turns
+                .iter()
+                .find(|turn| turn.role == "user")
+                .map(|turn| turn.text.split_whitespace().collect::<Vec<_>>().join(" "))
+                .unwrap_or_default()
+                .chars()
+                .take(80)
+                .collect();
+            let updated = entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |since| since.as_secs());
+            found.push((updated, json!({ "id": id, "title": title, "turns": turns.len(), "updatedAt": updated })));
+        }
+        found.sort_by(|a, b| b.0.cmp(&a.0));
+        found.into_iter().map(|(_, value)| value).collect()
+    }
+
     /// The saved turns of one conversation, `None` when there is no file.
     pub fn load_turns(&self, conversation: &str) -> std::io::Result<Option<Vec<Turn>>> {
         let Some(dir) = self.data.as_deref() else { return Ok(None) };

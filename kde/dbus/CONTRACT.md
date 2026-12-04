@@ -1,4 +1,4 @@
-# The coucoud D-Bus contract, version 1.5
+# The coucoud D-Bus contract, version 1.6
 
 Every UI (Plasma widget, Coucou window, KRunner runner, `coucouctl`) talks to the
 daemon only through this contract. It is **frozen** for Phase 1: a change is
@@ -390,3 +390,16 @@ are not items. `tasks` is absent when the session has none.
   null. Kept by the daemon from the session's task panel (it looks at the
   screens of sessions now and then) and from any `Transcript` call, so a list
   of sessions can show progress.
+
+## Added in 1.6: several conversations, a model for a launch
+
+- `Chat1.Conversations()` lists the saved chat conversations, newest first:
+  `[ { "id": "c-lz3k2", "title": "How it began", "turns": 6, "updatedAt": 1796400000 } ]`.
+  A UI starts a new one by sending to an id of its own making (letters,
+  digits, `-`, `_`, `.`; 64 at most); `Reset(id)` deletes one.
+- `LaunchRequest` gains `"model"` (optional): given to the harness as
+  `--model` (Claude Code and its wrappers, Codex, OpenCode). `Launch` runs the
+  harness's own command from the registry, in a new pane of the chosen space
+  or, with no space, in a new space named after the folder; and on another
+  machine through herdr. The first prompt is typed once herdr sees the agent
+  ready.

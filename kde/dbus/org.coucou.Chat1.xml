@@ -8,6 +8,12 @@
       <arg name="json" type="s" direction="out"/>
     </method>
     <!-- The conversation so far: a ChatHistory (JSON). "" is the main one. -->
+    <!-- Added in 1.6. The saved conversations, newest first: JSON
+         [{ id, title, turns, updatedAt }]. `id` goes to History, Send and
+         Reset; "" is the main one. Reset(id) deletes one. -->
+    <method name="Conversations">
+      <arg name="json" type="s" direction="out"/>
+    </method>
     <method name="History">
       <arg name="conversation" type="s" direction="in"/>
       <arg name="json" type="s" direction="out"/>

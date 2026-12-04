@@ -239,7 +239,7 @@ test("a launch request is only built from a complete, absolute form", () => {
   const req = JSON.parse(L.launchRequest(good));
   assert.deepEqual(req, {
     harness: "fcc-claude", machine: "local", project: "coucou",
-    cwd: "/home/dev/src/coucou-kde", workspace: "w1", worktree: null,
+    cwd: "/home/dev/src/coucou-kde", workspace: "w1", worktree: null, model: null,
     prompt: "Run the tests", name: null
   });
   assert.equal(L.launchRequest({ ...good, harness: "" }), "");

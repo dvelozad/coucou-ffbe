@@ -16,7 +16,7 @@
 
 mod iface;
 mod install;
-mod registry;
+pub mod registry;
 mod status;
 
 #[cfg(test)]

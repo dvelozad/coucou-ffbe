@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 
 const src = readFileSync(new URL("../org.coucou.panel/contents/code/chat.js", import.meta.url), "utf8")
   .replace(".pragma library", "");
-const names = ["splitBlocks", "appendDelta", "completeTurn", "failTurn", "hasTurn",
+const names = ["shownModels", "shownHarnesses", "modelChoices", "since", "splitBlocks", "appendDelta", "completeTurn", "failTurn", "hasTurn",
   "streamingTurn", "lastAssistant", "groupModels", "modelRows", "currentModel",
   "modelLabel", "cleanMessage", "enterAction", "GROUP_ORDER"];
 const C = new Function(`${src}; return { ${names.join(",")} };`)();
@@ -183,4 +183,16 @@ test("Enter sends, Shift+Enter is a new line, other keys do nothing", () => {
   assert.equal(C.enterAction("enter", false), "send");
   assert.equal(C.enterAction("return", true), "newline");
   assert.equal(C.enterAction("a", false), "");
+});
+
+test("hidden harnesses are not offered; Antigravity is named alone", () => {
+    const models = C.shownModels([{ id: "claude-code:default", provider: "claude-code" }, { id: "claude-omni:default", provider: "claude-omni" },
+        { id: "google:subscription", provider: "google", label: "Antigravity or Gemini CLI (your plan)" }]);
+    assert.deepEqual(models.map(m => m.id), ["claude-code:default", "google:subscription"]);
+    assert.equal(models[1].label, "Antigravity (your plan)");
+    assert.deepEqual(C.shownHarnesses([{ id: "claude" }, { id: "gemini" }, { id: "claude-omni" }, { id: "agy" }]).map(h => h.id), ["claude", "agy"]);
+    assert.deepEqual(C.modelChoices("claude"), ["", "opus", "sonnet", "haiku"]);
+    assert.deepEqual(C.modelChoices("codex"), [""]);
+    assert.equal(C.since(1000, 1000 * 1000 + 30000), "just now");
+    assert.equal(C.since(0, 7200 * 1000), "2 h ago");
 });

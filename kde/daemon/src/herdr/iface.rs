@@ -363,50 +363,96 @@ impl Sessions {
         }
         let request: LaunchRequest = serde_json::from_str(&request)
             .map_err(|_| Failure::Invalid("launch request is not JSON".into()))?;
-        if request
-            .machine
-            .as_deref()
-            .is_some_and(|machine| machine != LOCAL)
-        {
-            return Err(Failure::Unavailable(
-                "remote launch is not available yet".into(),
-            ));
+        // The harness's own command (a wrapper such as fcc-claude is not what
+        // herdr would start for its kind), from the registry.
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let harnesses = crate::harnesses::registry::Registry::load(&home, &home.join(".config/coucou/harnesses.toml"));
+        let entry = harnesses
+            .get(&request.harness)
+            .ok_or_else(|| Failure::Invalid("unknown harness".into()))?;
+        let mut command: Vec<String> = entry.launch.clone();
+        if command.is_empty() {
+            return Err(Failure::Invalid("this harness has no launch command".into()));
         }
-        let workspace = request
-            .workspace
-            .as_deref()
-            .filter(|workspace| !workspace.is_empty())
-            .ok_or_else(|| Failure::Invalid("launch needs a workspace".into()))?;
-        let kind = variant::kind_of(&request.harness);
-        let name = agent_name(request.name.as_deref(), &request.harness);
+        if let Some(model) = request.model.as_deref().map(str::trim).filter(|model| !model.is_empty()) {
+            if !valid_model(model) {
+                return Err(Failure::Invalid("that is not a model name".into()));
+            }
+            if matches!(entry.kind.as_str(), "claude" | "codex" | "opencode") {
+                command.push("--model".into());
+                command.push(model.to_string());
+            }
+        }
+        let line = command.iter().map(|word| shell_quote(word)).collect::<Vec<_>>().join(" ");
 
-        let split = self
-            .call(
-                "pane.split",
-                json!({"direction": "right", "workspace_id": workspace,
-                       "cwd": request.cwd, "focus": false}),
-            )
-            .await?;
-        let pane = split
-            .get("pane")
-            .and_then(|pane| pane.get("pane_id"))
-            .and_then(Value::as_str)
-            .ok_or_else(|| Failure::Unavailable("herdr did not return the new pane".into()))?
-            .to_string();
+        let machine = request.machine.as_deref().filter(|machine| *machine != LOCAL).map(str::to_string);
+        let cwd = request.cwd.clone().filter(|cwd| cwd.starts_with('/') || cwd.starts_with('~'));
+        let far = machine.as_deref();
 
-        self.call(
-            "agent.start",
-            json!({"name": name, "kind": kind, "pane_id": pane}),
-        )
-        .await?;
+        // A pane to run it in: beside the panes of the space that was chosen,
+        // or the first pane of a new space named after the folder.
+        let pane = match request.workspace.as_deref().filter(|workspace| !workspace.is_empty()) {
+            Some(workspace) => {
+                let panes = self.cli.action_json(far, &["pane", "list", "--workspace", workspace]).await?;
+                let first = panes
+                    .pointer("/result/panes/0/pane_id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| Failure::NotFound("that space has no pane".into()))?
+                    .to_string();
+                let mut args = vec!["pane", "split", first.as_str(), "--direction", "right", "--no-focus"];
+                if let Some(cwd) = cwd.as_deref() {
+                    args.extend(["--cwd", cwd]);
+                }
+                let split = self.cli.action_json(far, &args).await?;
+                split
+                    .pointer("/result/pane/pane_id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| Failure::Unavailable("herdr did not return the new pane".into()))?
+                    .to_string()
+            }
+            None => {
+                let label = space_label(request.name.as_deref(), cwd.as_deref());
+                let mut args = vec!["workspace", "create", "--label", label.as_str(), "--no-focus"];
+                if let Some(cwd) = cwd.as_deref() {
+                    args.extend(["--cwd", cwd]);
+                }
+                let made = self.cli.action_json(far, &args).await?;
+                made.pointer("/result/root_pane/pane_id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| Failure::Unavailable("herdr did not return the new space".into()))?
+                    .to_string()
+            }
+        };
 
-        // The agent exists and the pane is usable even if the first prompt is
-        // refused (for example because startup left it blocked); the launch
-        // itself succeeded, so this is not an error to the caller.
-        if let Some(prompt) = request.prompt.filter(|prompt| !prompt.is_empty()) {
-            let _ = self
-                .call("agent.prompt", json!({"target": name, "text": prompt}))
-                .await;
+        self.cli.action_json(far, &["pane", "run", pane.as_str(), line.as_str()]).await?;
+
+        // The first prompt goes in once herdr sees the agent ready in that pane.
+        // The launch itself has succeeded by now; a prompt that cannot be
+        // delivered leaves a session the user can type into.
+        if let Some(prompt) = request.prompt.filter(|prompt| !prompt.trim().is_empty()) {
+            let cli = self.cli.clone();
+            tokio::spawn(async move {
+                let far = machine.as_deref();
+                for _ in 0..30 {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    let Ok(list) = cli.action_json(far, &["agent", "list"]).await else {
+                        continue;
+                    };
+                    let ready = list
+                        .pointer("/result/agents")
+                        .and_then(Value::as_array)
+                        .is_some_and(|agents| {
+                            agents.iter().any(|agent| {
+                                agent["pane_id"].as_str() == Some(pane.as_str())
+                                    && matches!(agent["agent_status"].as_str(), Some("idle") | Some("done"))
+                            })
+                        });
+                    if ready {
+                        let _ = cli.action_json(far, &["agent", "prompt", pane.as_str(), prompt.as_str()]).await;
+                        return;
+                    }
+                }
+            });
         }
         // The native session id is only known once herdr detects the session;
         // the contract allows "" until then.
@@ -540,6 +586,31 @@ struct LaunchRequest {
     prompt: Option<String>,
     #[serde(default)]
     name: Option<String>,
+    /// Passed to the harness as `--model` (Claude Code and its wrappers, Codex, OpenCode).
+    #[serde(default)]
+    model: Option<String>,
+}
+
+fn valid_model(model: &str) -> bool {
+    model.len() <= 100 && model.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '@' | '-' | '[' | ']'))
+}
+
+/// A word made safe for the shell the pane runs.
+fn shell_quote(word: &str) -> String {
+    if !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '@' | '-' | '=' | '~')) {
+        return word.to_string();
+    }
+    format!("'{}'", word.replace('\'', "'\\''"))
+}
+
+/// A new space's name: what was asked for, else the folder's own name.
+fn space_label(hint: Option<&str>, cwd: Option<&str>) -> String {
+    let raw = hint
+        .filter(|hint| !hint.trim().is_empty())
+        .or_else(|| cwd.and_then(|cwd| cwd.trim_end_matches('/').rsplit('/').next()).filter(|name| !name.is_empty()))
+        .unwrap_or("COUCOU");
+    let label: String = raw.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')).take(32).collect();
+    if label.is_empty() { "COUCOU".into() } else { label.to_uppercase() }
 }
 
 /// Forwards registry changes as the interface's signals. A lagged subscriber
@@ -591,6 +662,19 @@ mod tests {
         assert_eq!(keys, vec!["esc".to_string(), "enter".into(), "2".into()]);
         assert!(allowed_keys(&["ctrl+c".into()]).is_err());
         assert!(allowed_keys(&[]).is_err());
+    }
+
+    #[test]
+    fn launch_words_are_safe() {
+        assert_eq!(shell_quote("fcc-claude"), "fcc-claude");
+        assert_eq!(shell_quote("a b"), "'a b'");
+        assert_eq!(shell_quote("it's"), "'it'\\''s'");
+        assert!(valid_model("claude-opus-5-5[1m]"));
+        assert!(valid_model("provider/deepseek-v4.1"));
+        assert!(!valid_model("x; rm -rf ~"));
+        assert_eq!(space_label(None, Some("/data/projects/veci-bath/")), "VECI-BATH");
+        assert_eq!(space_label(Some("My Space!"), None), "MYSPACE");
+        assert_eq!(space_label(None, None), "COUCOU");
     }
 
     #[test]

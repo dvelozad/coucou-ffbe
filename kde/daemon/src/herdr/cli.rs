@@ -94,6 +94,27 @@ impl Cli {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
+    /// One command on this machine (`machine` is None) or a saved one, as the
+    /// JSON herdr prints.
+    pub async fn action_json(&self, machine: Option<&str>, args: &[&str]) -> Result<Value, Error> {
+        let mut argv: Vec<String> = Vec::new();
+        if let Some(label) = machine {
+            argv.push("--machine".into());
+            argv.push(label.into());
+        }
+        argv.extend(args.iter().map(|arg| (*arg).to_string()));
+        let output = self.output(&argv, ACTION_TIMEOUT).await?;
+        if !output.status.success() {
+            return Err(cli_error(output.status.code(), &output.stdout, &output.stderr));
+        }
+        // Some commands (`pane run`, `pane send-text`) succeed without printing anything.
+        let text = String::from_utf8_lossy(&output.stdout);
+        if text.trim().is_empty() {
+            return Ok(Value::Null);
+        }
+        serde_json::from_str(text.trim()).map_err(|_| Error::Json)
+    }
+
     async fn json(&self, args: &[&str], limit: Duration) -> Result<Value, Error> {
         let argv: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
         let output = self.output(&argv, limit).await?;

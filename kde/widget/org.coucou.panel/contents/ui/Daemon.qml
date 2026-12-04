@@ -761,8 +761,9 @@ Item {
             const list = parseArray(json);
             if (list === null)
                 return;
-            daemon.chatModels = list;
-            daemon.chatModel = Chat.currentModel(list);
+            const shown = Chat.shownModels(list);
+            daemon.chatModels = shown;
+            daemon.chatModel = Chat.currentModel(shown);
             daemon.chatState = "ok";
             daemon.note({ ev: "chat_models", count: list.length,
                           available: list.filter(function (m) { return m && m.available !== false; }).length });
@@ -775,7 +776,7 @@ Item {
     function chatHistory() {
         if (!daemon.registered)
             return;
-        daemon.call("org.coucou.Chat1", "History", [""], function (json) {
+        daemon.call("org.coucou.Chat1", "History", [daemon.chatConversation], function (json) {
             let data = null;
             try {
                 data = JSON.parse(String(json));
@@ -829,7 +830,7 @@ Item {
             return false;
         daemon.chatError = "";
         daemon.call("org.coucou.Chat1", "Send",
-                    ["", text, daemon.chatAttachments.slice(), daemon.chatModel],
+                    [daemon.chatConversation, text, daemon.chatAttachments.slice(), daemon.chatModel],
                     function (turn) {
             const id = String(turn === undefined || turn === null ? "" : turn);
             if (id !== "")
@@ -838,6 +839,7 @@ Item {
             daemon.note({ ev: "chat_send", turn: id, chars: text.length,
                           attachments: daemon.chatAttachments.length });
             daemon.chatHistory();
+            daemon.chatList();
         }, function (error, message) {
             if (daemon.isUnknownInterface(error, message)) {
                 daemon.interfaceFailed("chat", error, message, "Chat1.Send");
@@ -865,16 +867,52 @@ Item {
         });
     }
 
-    function chatReset() {
-        daemon.call("org.coucou.Chat1", "Reset", [""], function () {
-            daemon.chatAttachments = [];
-            daemon.chatError = "";
-            daemon.chatStreamTurn = "";
-            daemon.note({ ev: "chat_reset" });
-            daemon.chatHistory();
+    // ── Several conversations (contract 1.6) ────────────────────────────────
+    // The one on show ("" is the main one), and the saved ones, newest first.
+    property string chatConversation: ""
+    property var chatConversations: []
+
+    function chatList() {
+        daemon.call("org.coucou.Chat1", "Conversations", [], function (json) {
+            const list = parseArray(json);
+            daemon.chatConversations = list === null ? [] : list;
+        }, function () { daemon.chatConversations = []; });
+    }
+
+    /** A fresh conversation; the one that was open stays saved. */
+    function chatNew() {
+        daemon.chatConversation = "c-" + Date.now().toString(36);
+        daemon.chatTurns = [];
+        daemon.chatAttachments = [];
+        daemon.chatError = "";
+        daemon.chatStreamTurn = "";
+        daemon.chatDraftText = "";
+        daemon.note({ ev: "chat_new" });
+    }
+
+    function chatOpen(id) {
+        daemon.chatConversation = String(id);
+        daemon.chatAttachments = [];
+        daemon.chatError = "";
+        daemon.chatStreamTurn = "";
+        daemon.chatHistory();
+    }
+
+    /** Deletes a saved conversation (the daemon's Reset). */
+    function chatDelete(id) {
+        const which = String(id);
+        daemon.call("org.coucou.Chat1", "Reset", [which], function () {
+            daemon.note({ ev: "chat_delete" });
+            if (daemon.chatConversation === which)
+                daemon.chatNew();
+            daemon.chatList();
         }, function (error, message) {
-            daemon.interfaceFailed("chat", error, message, "Chat1.Reset");
+            daemon.chatError = String(message || error || "");
         });
+    }
+
+    function chatReset() {
+        daemon.chatNew();
     }
 
     function chatSetModel(modelId) {
