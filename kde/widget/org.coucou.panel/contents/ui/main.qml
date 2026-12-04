@@ -648,13 +648,19 @@ PlasmoidItem {
                 return;
             }
             glide.stop();
-            // Room first when growing; when shrinking the window follows at the end.
-            if (next > popup.tall)
-                popup.tall = next;
             glide.from = popup.shown;
             glide.to = next;
-            glide.start();
+            // Room first when growing: the window resizes, unseen, and the frame
+            // starts once that has landed, so the two never share a frame.
+            if (next > popup.tall) {
+                popup.tall = next;
+                afterResize.restart();
+            } else {
+                afterResize.stop();
+                glide.start();
+            }
         }
+        Timer { id: afterResize; interval: 50; onTriggered: glide.start() }
         // A new page: fit to it, and let it be seen as the frame starts to move.
         function fitPage() {
             popup.fit();
@@ -675,44 +681,34 @@ PlasmoidItem {
             contentItem: RowLayout {
                 spacing: Kirigami.Units.smallSpacing
 
-                PlasmaComponents.ToolButton {
-                    text: i18n("Home")
-                    icon.name: "go-home"
-                    display: PlasmaComponents.AbstractButton.TextBesideIcon
-                    checkable: true
-                    autoExclusive: true
-                    checked: root.page === "home"
-                    onClicked: root.page = "home"
+                NavButton {
+                    mark: "home"
+                    name: i18n("Home")
+                    current: root.page === "home" || root.page === "detail"
+                    badge: daemon.summary ? Number(daemon.summary.waiting || 0) : 0
+                    onChosen: root.page = "home"
                 }
                 // Hidden when the daemon says it does not serve Chat1: no
                 // button that opens a page the daemon cannot fill.
-                PlasmaComponents.ToolButton {
-                    text: i18n("Chat")
-                    icon.name: "comment"
+                NavButton {
+                    mark: "chat"
+                    name: i18n("Chat")
                     visible: daemon.chatState === "ok"
-                    display: PlasmaComponents.AbstractButton.TextBesideIcon
-                    checkable: true
-                    autoExclusive: true
-                    checked: root.page === "chat"
-                    onClicked: root.page = "chat"
+                    current: root.page === "chat"
+                    onChosen: root.page = "chat"
                 }
-                PlasmaComponents.ToolButton {
-                    text: i18n("Drop")
-                    icon.name: "document-send"
-                    display: PlasmaComponents.AbstractButton.TextBesideIcon
-                    checkable: true
-                    autoExclusive: true
-                    checked: root.page === "drop"
-                    onClicked: root.page = "drop"
+                NavButton {
+                    mark: "drop"
+                    name: i18n("Drop files")
+                    current: root.page === "drop"
+                    badge: root.droppedFiles.length
+                    onChosen: root.page = "drop"
                 }
-                PlasmaComponents.ToolButton {
-                    text: i18n("New session")
-                    icon.name: "list-add"
-                    display: PlasmaComponents.AbstractButton.TextBesideIcon
-                    checkable: true
-                    autoExclusive: true
-                    checked: root.page === "new"
-                    onClicked: root.page = "new"
+                NavButton {
+                    mark: "new"
+                    name: i18n("New session")
+                    current: root.page === "new"
+                    onChosen: root.page = "new"
                 }
 
                 // Dictation into the chat or the session that is open; the
@@ -1008,6 +1004,10 @@ PlasmoidItem {
         id: newSessionPage
         NewSessionPage {
             daemon: daemon
+            units: units
+            companionDir: root.companionDir
+            animationLevel: root.animationLevel
+            playing: root.animationsAllowed && root.expanded
             onBack: root.page = "home"
             onLaunched: {
                 root.page = "home";

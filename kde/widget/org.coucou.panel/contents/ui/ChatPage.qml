@@ -27,8 +27,8 @@ Item {
     property bool playing: true
     // Short while there is nothing said; then as tall as the talk, to a limit.
     readonly property real wantedHeight: chat.turns.length === 0
-        ? Kirigami.Units.gridUnit * 19
-        : Kirigami.Units.gridUnit * 9 + conversation.contentHeight
+        ? Kirigami.Units.gridUnit * 21
+        : Kirigami.Units.gridUnit * 10 + conversation.contentHeight
     readonly property var starters: [
         i18n("What needs me right now?"),
         i18n("Summarise what my sessions did today"),
@@ -467,52 +467,122 @@ Item {
             }
         }
 
-        // ── The field ────────────────────────────────────────────────────────
-        RowLayout {
+        // ── The field: one box, the words centred in it, the send mark inside ──
+        Rectangle {
+            id: composer
             Layout.fillWidth: true
-            spacing: Kirigami.Units.smallSpacing
+            implicitHeight: Math.min(Math.max(input.contentHeight + Kirigami.Units.gridUnit * 1.5,
+                                              Kirigami.Units.gridUnit * 3.2),
+                                     Kirigami.Units.gridUnit * 9)
+            radius: 12
+            color: Qt.alpha(Kirigami.Theme.textColor, 0.06)
+            border.width: input.activeFocus ? 1.5 : 1
+            border.color: input.activeFocus ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.2)
+            Behavior on border.color { ColorAnimation { duration: 140 } }
 
-            PlasmaComponents.TextArea {
-                id: input
-                Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(
-                    Math.max(contentHeight + topPadding + bottomPadding,
-                             Kirigami.Units.gridUnit * 2.2),
-                    Kirigami.Units.gridUnit * 6)
-                placeholderText: i18n("Ask me anything…")
-                Keys.onPressed: function (event) {
-                    const action = Chat.enterAction(
-                        event.key === Qt.Key_Return ? "return"
-                        : (event.key === Qt.Key_Enter ? "enter" : ""),
-                        (event.modifiers & Qt.ShiftModifier) !== 0);
-                    if (action === "send") {
-                        event.accepted = true;
-                        chat.send();
-                    } else if (action === "newline") {
-                        event.accepted = false;
+            Controls.ScrollView {
+                anchors.left: parent.left
+                anchors.right: sendMark.left
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.leftMargin: Kirigami.Units.largeSpacing
+                anchors.rightMargin: Kirigami.Units.smallSpacing
+                anchors.topMargin: 2
+                anchors.bottomMargin: 2
+                Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
+
+                Controls.TextArea {
+                    id: input
+                    background: null
+                    wrapMode: TextEdit.Wrap
+                    color: Kirigami.Theme.textColor
+                    selectionColor: Kirigami.Theme.highlightColor
+                    selectedTextColor: Kirigami.Theme.highlightedTextColor
+                    placeholderTextColor: Qt.alpha(Kirigami.Theme.textColor, 0.45)
+                    font.pixelSize: chat.look ? chat.look.size : Math.round(Kirigami.Units.gridUnit * 0.78)
+                    font.family: chat.look ? chat.look.font : Kirigami.Theme.defaultFont.family
+                    // One line sits in the middle of the box; more lines start at the top.
+                    topPadding: Math.max(Kirigami.Units.smallSpacing * 1.5,
+                                         (composer.implicitHeight - 4 - contentHeight) / 2)
+                    bottomPadding: Kirigami.Units.smallSpacing * 1.5
+                    leftPadding: 0
+                    rightPadding: 0
+                    placeholderText: i18n("Ask me anything…  (Enter sends, Shift+Enter for a new line)")
+                    Keys.onPressed: function (event) {
+                        const action = Chat.enterAction(
+                            event.key === Qt.Key_Return ? "return"
+                            : (event.key === Qt.Key_Enter ? "enter" : ""),
+                            (event.modifiers & Qt.ShiftModifier) !== 0);
+                        if (action === "send") {
+                            event.accepted = true;
+                            chat.send();
+                        } else if (action === "newline") {
+                            event.accepted = false;
+                        }
+                    }
+                    onTextChanged: {
+                        if (chat.daemon !== null)
+                            chat.daemon.chatDraftText = text;
                     }
                 }
-                onTextChanged: {
-                    if (chat.daemon !== null)
-                        chat.daemon.chatDraftText = text;
-                }
             }
 
-            PlasmaComponents.Button {
-                text: i18n("Send")
-                icon.name: "document-send"
-                enabled: !chat.streaming && Chat.cleanMessage(chat.draft) !== ""
-                onClicked: chat.send()
-            }
+            // Send, or stop while it answers: one round mark.
+            Rectangle {
+                id: sendMark
+                readonly property bool ready: chat.streaming || Chat.cleanMessage(chat.draft) !== ""
+                anchors.right: parent.right
+                anchors.rightMargin: Kirigami.Units.smallSpacing * 1.5
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: (Math.min(composer.implicitHeight, Kirigami.Units.gridUnit * 3.2) - height) / 2
+                width: Math.round(Kirigami.Units.gridUnit * 2.1)
+                height: width
+                radius: width / 2
+                color: chat.streaming ? "#e0484c" : sendMark.ready ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.14)
+                scale: sendTap.pressed && sendMark.ready ? 0.92 : sendHover.hovered && sendMark.ready ? 1.06 : 1
+                Behavior on scale { NumberAnimation { duration: 90 } }
+                Behavior on color { ColorAnimation { duration: 140 } }
 
-            PlasmaComponents.Button {
-                visible: chat.streaming
-                text: i18n("Stop")
-                icon.name: "process-stop"
-                onClicked: {
-                    if (chat.daemon !== null)
-                        chat.daemon.chatStop();
+                Canvas {
+                    anchors.centerIn: parent
+                    width: parent.width * 0.5
+                    height: width
+                    property bool stop: chat.streaming
+                    property bool lit: sendMark.ready
+                    onStopChanged: requestPaint()
+                    onLitChanged: requestPaint()
+                    onPaint: {
+                        const c = getContext("2d"), w = width;
+                        c.reset();
+                        if (stop) {
+                            c.fillStyle = "#ffffff";
+                            c.fillRect(w * 0.18, w * 0.18, w * 0.64, w * 0.64);
+                            return;
+                        }
+                        c.strokeStyle = lit ? "#2a1c00" : "#888888";
+                        c.lineWidth = Math.max(2, w * 0.14);
+                        c.lineCap = "round";
+                        c.lineJoin = "round";
+                        c.beginPath();
+                        c.moveTo(w / 2, w * 0.9); c.lineTo(w / 2, w * 0.12);
+                        c.moveTo(w * 0.14, w * 0.48); c.lineTo(w / 2, w * 0.1); c.lineTo(w * 0.86, w * 0.48);
+                        c.stroke();
+                    }
                 }
+                HoverHandler { id: sendHover; cursorShape: sendMark.ready ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                TapHandler {
+                    id: sendTap
+                    onTapped: {
+                        if (chat.streaming) {
+                            if (chat.daemon !== null)
+                                chat.daemon.chatStop();
+                        } else if (sendMark.ready) {
+                            chat.send();
+                        }
+                    }
+                }
+                Accessible.role: Accessible.Button
+                Accessible.name: chat.streaming ? i18n("Stop") : i18n("Send")
             }
         }
     }
