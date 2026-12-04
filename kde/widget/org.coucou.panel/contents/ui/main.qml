@@ -620,8 +620,14 @@ PlasmoidItem {
             glide.to = next;
             glide.start();
         }
+        // A new page: fit to it, and let it be seen as the frame starts to move.
+        function fitPage() {
+            popup.fit();
+            if (pageBody.opacity < 1)
+                arrive.start();
+        }
         // A pause, so a page that is still filling in settles before anything moves.
-        Timer { id: fitSoon; interval: 90; onTriggered: popup.fit() }
+        Timer { id: fitSoon; interval: 140; onTriggered: popup.fit() }
 
         Layout.minimumWidth: Kirigami.Units.gridUnit * 24
         Layout.minimumHeight: popup.autoHeight ? popup.tall : Kirigami.Units.gridUnit * 26
@@ -855,11 +861,31 @@ PlasmoidItem {
                                            : root.page === "drop" ? dropLoader.item : voiceLoader.item
                 readonly property real wants: pageHost.shown && pageHost.shown.wantedHeight !== undefined
                                               ? Number(pageHost.shown.wantedHeight) : 0
+                // A page that only changed its mind about its height waits a moment
+                // (it may still be filling in); a new page is fitted at once, and
+                // stays unseen until the frame starts to move for it.
                 onWantsChanged: fitSoon.restart()
-                onShownChanged: { fitSoon.restart(); if (root.animationLevel !== "off") arrive.restart(); }
+                onShownChanged: {
+                    fitSoon.stop();
+                    if (root.animationLevel !== "off") {
+                        arrive.stop();
+                        pageBody.opacity = 0;
+                    }
+                    Qt.callLater(popup.fitPage);
+                }
+                clip: true
 
-                // A page arrives: it fades in while the frame moves to fit it.
-                NumberAnimation { id: arrive; target: pageHost; property: "opacity"; from: 0; to: 1; duration: 220; easing.type: Easing.OutCubic }
+                // The page itself is laid out at the height it will end at, from
+                // the first frame: the moving frame uncovers it, it never reflows
+                // on the way.
+                Item {
+                    id: pageBody
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    height: popup.autoHeight ? Math.max(1, popup.goal - popup.chrome) : parent.height
+
+                    NumberAnimation { id: arrive; target: pageBody; property: "opacity"; to: 1; duration: 240; easing.type: Easing.OutCubic }
 
                 Loader {
                     id: homeLoader
@@ -896,6 +922,7 @@ PlasmoidItem {
                     anchors.fill: parent
                     active: root.page === "voice"
                     sourceComponent: voicePage
+                }
                 }
             }
             }
