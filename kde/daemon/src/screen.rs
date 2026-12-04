@@ -184,7 +184,7 @@ fn read_status(kind: &str, footer: &[&str], composer: &[&str], out: &mut Map<Str
                     out.insert("model".into(), json!(parts[0]));
                 }
             }
-            // "FCC BIGMSI · provider/model · s:c0d376ba" (the user's line), when there.
+            // "FCC LAB · provider/model · s:ab12cd34" (the user's line), when there.
             _ => {
                 if parts.len() >= 2 && !out.contains_key("model") && parts.iter().any(|p| p.starts_with("s:")) {
                     out.insert("provider".into(), json!(parts[0]));
@@ -383,7 +383,7 @@ mod tests {
      test c ... ok
 
 ❯ /model
-  ⎿  Set model to KI JGU
+  ⎿  Set model to Other Gateway
 
 ❯ How is it going?
 
@@ -392,10 +392,10 @@ mod tests {
 ────────────────────────────────────────────────────────────
 ❯ half typed
 ────────────────────────────────────────────────────────────
-  FCC BIGMSI  ·  custom_9d43/deepseek-v4.1-flash  ·  s:c0d376ba
+  FCC LAB  ·  custom_9d43/deepseek-v4.1-flash  ·  s:ab12cd34
   ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄
   ⚡ LOW MEDIUM HIGH XHIGH MAX
-  CONTEXT ▰▰▰▱▱▱ 27% of 1M   │   CACHE ▱▱▱ 0%   │   SESSION $1670.75
+  CONTEXT ▰▰▰▱▱▱ 27% of 1M   │   CACHE ▱▱▱ 0%   │   SESSION $12.50
   “A quote.”  — Planck
   ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt · ← 1 agent";
 
@@ -410,16 +410,16 @@ mod tests {
         assert_eq!(view.items[2]["detail"].as_array().unwrap().len(), 3);
         assert_eq!(view.items[2]["more"], 1);
         assert_eq!(view.items[3]["text"], "/model");
-        assert_eq!(view.items[3]["detail"][0], "Set model to KI JGU");
+        assert_eq!(view.items[3]["detail"][0], "Set model to Other Gateway");
         assert_eq!(view.activity["kind"], "working");
         assert_eq!(view.activity["text"], "Compacting conversation… (5m 32s)");
         assert_eq!(view.draft, "half typed");
-        assert_eq!(view.status["provider"], "FCC BIGMSI");
+        assert_eq!(view.status["provider"], "FCC LAB");
         assert_eq!(view.status["model"], "deepseek-v4.1-flash");
         assert_eq!(view.status["contextPct"], 27.0);
         assert_eq!(view.status["contextOf"], "1M");
         assert_eq!(view.status["cachePct"], 0.0);
-        assert_eq!(view.status["cost"], "$1670.75");
+        assert_eq!(view.status["cost"], "$12.50");
         assert_eq!(view.status["mode"], "bypass permissions");
         assert_eq!(view.status["agents"], 1);
         assert!(!serde_json::to_string(&view.items).unwrap().contains("Planck"));
