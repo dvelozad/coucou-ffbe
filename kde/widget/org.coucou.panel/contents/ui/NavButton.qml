@@ -1,6 +1,6 @@
 // A page's button in the popup's header: a drawn mark, no words. The page on
 // show is gold with a bar under it; the name is in the tooltip and for screen
-// readers. Marks: home | chat | drop | new | lab.
+// readers. Marks: home | chat | drop | new | lab | recap.
 import QtQuick
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
@@ -72,6 +72,13 @@ Item {
                 c.moveTo(7.5, 10); c.lineTo(12, 14.5); c.lineTo(16.5, 10);
                 c.moveTo(3.5, 14.5); c.lineTo(3.5, 19); c.arcTo(3.5, 20.5, 5, 20.5, 1.5);
                 c.lineTo(19, 20.5); c.arcTo(20.5, 20.5, 20.5, 19, 1.5); c.lineTo(20.5, 14.5);
+                c.stroke();
+            } else if (art.mark === "recap") {
+                // A small bar chart on a baseline.
+                c.moveTo(4, 21); c.lineTo(20, 21);
+                c.moveTo(6.5, 19); c.lineTo(6.5, 12);
+                c.moveTo(12, 19); c.lineTo(12, 7);
+                c.moveTo(17.5, 19); c.lineTo(17.5, 10);
                 c.stroke();
             } else if (art.mark === "lab") {
                 // Mission Control: a flag with a star, its pole planted.

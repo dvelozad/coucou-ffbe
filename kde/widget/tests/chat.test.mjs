@@ -8,7 +8,8 @@ const src = readFileSync(new URL("../org.coucou.panel/contents/code/chat.js", im
   .replace(".pragma library", "");
 const names = ["shownModels", "shownHarnesses", "modelChoices", "since", "splitBlocks", "appendDelta", "completeTurn", "failTurn", "hasTurn",
   "streamingTurn", "lastAssistant", "groupModels", "modelRows", "currentModel",
-  "modelLabel", "cleanMessage", "enterAction", "GROUP_ORDER"];
+  "modelLabel", "cleanMessage", "enterAction", "GROUP_ORDER",
+  "providerOf", "providerFor", "extendedModelRows", "cleanPersona", "errorText"];
 const C = new Function(`${src}; return { ${names.join(",")} };`)();
 
 const turn = (over) => Object.assign({
@@ -195,4 +196,82 @@ test("hidden harnesses are not offered; Antigravity is named alone", () => {
     assert.deepEqual(C.modelChoices("codex"), [""]);
     assert.equal(C.since(1000, 1000 * 1000 + 30000), "just now");
     assert.equal(C.since(0, 7200 * 1000), "2 h ago");
+});
+
+// ── Models inside a provider, and the persona (1.8) ─────────────────────────
+
+test("a model id names its provider, and the model's provider field wins", () => {
+  assert.equal(C.providerOf("claude-code:opus"), "claude-code");
+  assert.equal(C.providerOf("ollama:qwen2.5:7b"), "ollama");
+  assert.equal(C.providerOf("nonsense"), "nonsense");
+  assert.equal(C.providerOf(""), "");
+  assert.equal(C.providerFor([{ id: "local:ollama", provider: "ollama" }], "local:ollama"), "ollama");
+  assert.equal(C.providerFor([{ id: "claude-code:default" }], "claude-code:default"), "claude-code");
+  assert.equal(C.providerFor([], "x:y"), "x");
+});
+
+test("the picker unfolds one provider's models under its row", () => {
+  const rows = C.extendedModelRows(models, "claude-code:default", {
+    "claude-code": { items: [
+      { id: "claude-code:default", label: "Default", current: true },
+      { id: "claude-code:opus", label: "Opus", current: false }
+    ], error: "" }
+  }, { "claude-code:opus": "Opus (learned)" });
+  assert.deepEqual(rows.map((r) => r.kind), [
+    "header", "model", "header", "model", "submodel", "submodel",
+    "header", "model", "header", "model", "persona"
+  ]);
+  const provider = rows.find((r) => r.kind === "model" && r.id === "claude-code:default");
+  assert.equal(provider.expanded, true);
+  assert.equal(provider.current, true);
+  const subs = rows.filter((r) => r.kind === "submodel");
+  assert.deepEqual(subs.map((r) => r.id), ["claude-code:default", "claude-code:opus"]);
+  assert.equal(subs[0].current, true);
+  assert.equal(subs[1].label, "Opus");
+  assert.equal(rows[rows.length - 1].kind, "persona");
+});
+
+test("a provider's models keep its availability; no list says so in place", () => {
+  const blocked = [{ id: "local:ollama", provider: "ollama", label: "Local", kind: "local",
+                     available: false, why: "not running" }];
+  const loading = C.extendedModelRows(blocked, "local:ollama", {});
+  assert.equal(loading.find((r) => r.kind === "sub-loading") !== undefined, true);
+  const failed = C.extendedModelRows(blocked, "local:ollama",
+    { ollama: { items: [], error: "no model list" } });
+  assert.equal(failed.find((r) => r.kind === "sub-error") !== undefined, true);
+  const empty = C.extendedModelRows(blocked, "local:ollama",
+    { ollama: { items: [], error: "" } });
+  assert.equal(empty.find((r) => r.kind === "sub-empty") !== undefined, true);
+  const subs = C.extendedModelRows(
+    [{ id: "local:ollama", provider: "ollama", label: "Local", kind: "local", available: false }],
+    "local:ollama", { ollama: { items: [{ id: "local:llama", label: "Llama" }], error: "" } });
+  assert.equal(subs.find((r) => r.kind === "submodel").provider, "ollama");
+  assert.equal(subs.find((r) => r.kind === "submodel").available, false);
+  // Nothing is unfolded when no row is open.
+  const closed = C.extendedModelRows(models, "", {});
+  assert.equal(closed.filter((r) => r.kind === "submodel").length, 0);
+  assert.equal(closed.filter((r) => r.kind === "sub-loading").length, 0);
+});
+
+test("a learned label replaces an id-labelled catalogue row", () => {
+  const rows = C.extendedModelRows(
+    [{ id: "claude-code:opus", label: "claude-code:opus", kind: "harness", available: true }],
+    "", {}, { "claude-code:opus": "Opus" });
+  assert.equal(rows.find((r) => r.kind === "model").label, "Opus");
+});
+
+test("the persona keeps a line and a tab, drops other controls, is trimmed and bounded", () => {
+  assert.equal(C.cleanPersona("  a\u0000b\tc\nd\r\ne  "), "ab\tc\nd\ne");
+  assert.equal(C.cleanPersona("   "), "");
+  assert.equal(C.cleanPersona(null), "");
+  assert.equal(C.cleanPersona("x".repeat(2100)).length, 2000);
+  assert.equal(Array.from(C.cleanPersona("é".repeat(2100))).length, 2000);
+});
+
+test("a chat failure is said in words, the daemon's sentence first", () => {
+  assert.match(C.errorText("org.coucou.Error.Unavailable", ""), /still being written/);
+  assert.equal(C.errorText("org.coucou.Error.Invalid", "no question to redo"),
+    "no question to redo");
+  assert.match(C.errorText("org.coucou.Error.NotFound", ""), /does not know that provider/);
+  assert.match(C.errorText("org.freedesktop.DBus.Error.NoReply", ""), /could not do that/);
 });

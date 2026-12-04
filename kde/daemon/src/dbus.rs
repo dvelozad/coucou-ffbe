@@ -8,7 +8,9 @@
 //! `companion/`; this file only checks the caller, parses what arrived and names
 //! the errors.
 
-use std::time::SystemTime;
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use zbus::message::Header;
@@ -16,6 +18,44 @@ use zbus::object_server::SignalEmitter;
 use zbus::{connection, interface};
 
 use crate::companion::{self, settings::SettingsError};
+
+/// At most this many paths in one OfferFiles call.
+const MAX_OFFERED: usize = 64;
+/// The last offer, for a Drop page that was not open when it was announced.
+static OFFERED: Mutex<Option<Value>> = Mutex::new(None);
+
+/// Only real, absolute paths, with the name and size the page shows. Never the
+/// file's contents; nothing is read.
+fn offer(paths: &[String]) -> Value {
+    let files: Vec<Value> = paths
+        .iter()
+        .take(MAX_OFFERED)
+        .filter_map(|path| {
+            let path = path.trim();
+            if path.is_empty() || path.len() > 4096 || !Path::new(path).is_absolute() {
+                return None;
+            }
+            let meta = std::fs::metadata(path).ok()?;
+            if !meta.is_file() && !meta.is_dir() {
+                return None;
+            }
+            Some(json!({
+                "path": path,
+                "name": Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path),
+                "size": meta.len(),
+            }))
+        })
+        .collect();
+    if files.is_empty() {
+        json!({ "id": "", "files": [] })
+    } else {
+        let id = format!(
+            "drop-{}",
+            SystemTime::now().duration_since(UNIX_EPOCH).map(|elapsed| elapsed.as_millis()).unwrap_or(0)
+        );
+        json!({ "id": id, "files": files })
+    }
+}
 
 struct Daemon1 {
     started: SystemTime,
@@ -87,6 +127,35 @@ impl Daemon1 {
         crate::math::render(&tex, display, &color, scale).await.to_string()
     }
 
+    /// Hold local files for the widget's Drop page (contract 1.9). Nothing is
+    /// copied, moved or uploaded: the page still asks where.
+    #[zbus(name = "OfferFiles")]
+    async fn offer_files(
+        &self,
+        paths: Vec<String>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> String {
+        let offer = offer(&paths);
+        *OFFERED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(offer.clone());
+        if offer["id"].as_str().is_some_and(|id| !id.is_empty()) {
+            if let Err(err) = Daemon1::files_offered(&emitter, &offer.to_string()).await {
+                eprintln!("daemon: FilesOffered not emitted: {err}");
+            }
+        }
+        offer.to_string()
+    }
+
+    /// The last offer, or an empty one.
+    #[zbus(name = "OfferedFiles")]
+    async fn offered_files(&self) -> String {
+        OFFERED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+            .unwrap_or_else(|| json!({ "id": "", "files": [] }))
+            .to_string()
+    }
+
     /// The contract version this daemon serves; a UI refuses an unknown major.
     #[zbus(property, name = "ContractVersion")]
     async fn contract_version(&self) -> String {
@@ -140,6 +209,9 @@ impl Daemon1 {
     /// greet | happy | alert | gulp | sleep | wake | dizzy | love | annoyed
     #[zbus(signal, name = "Reaction")]
     async fn reaction(emitter: &SignalEmitter<'_>, mood: &str) -> zbus::Result<()>;
+
+    #[zbus(signal, name = "FilesOffered")]
+    async fn files_offered(emitter: &SignalEmitter<'_>, json: &str) -> zbus::Result<()>;
 }
 
 pub(crate) async fn emit_settings_changed(emitter: &SignalEmitter<'_>, json: &str) {

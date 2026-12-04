@@ -39,6 +39,21 @@
     <method name="Companion">
       <arg name="json" type="s" direction="out"/>
     </method>
+    <!-- Added in 1.9. Hold these local files for the widget's Drop page: JSON
+         {id, files:[{path,name,size}]}, or {id:"",files:[]} when none is
+         usable. Not caller-checked: nothing is copied, moved or uploaded; the
+         page still asks where. -->
+    <method name="OfferFiles">
+      <arg name="paths" type="as" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- The last OfferFiles reply, for a page opened after the signal. -->
+    <method name="OfferedFiles">
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <signal name="FilesOffered">
+      <arg name="json" type="s"/>
+    </signal>
     <signal name="Reaction">
       <!-- greet | happy | alert | gulp | sleep | wake | dizzy | love | annoyed -->
       <arg name="mood" type="s"/>

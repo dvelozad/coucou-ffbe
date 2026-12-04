@@ -409,6 +409,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "coucou-ctl"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tokio",
+ "zbus 5.19.0",
+]
+
+[[package]]
 name = "coucoud"
 version = "0.1.0"
 dependencies = [

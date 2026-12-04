@@ -313,6 +313,11 @@ PlasmoidItem {
                 daemon.setCompanion(root.companionDir);
         }
 
+        function onFilesOffered(paths) {
+            root.addDroppedFiles(paths);
+            root.page = "drop";
+            root.expanded = true;
+        }
         function onRequestArrived(request) {
             root.handleRequest(request);
         }
@@ -736,6 +741,12 @@ PlasmoidItem {
                     current: root.page === "new"
                     onChosen: root.page = "new"
                 }
+                NavButton {
+                    mark: "recap"
+                    name: i18n("Recap")
+                    current: root.page === "recap"
+                    onChosen: root.page = "recap"
+                }
 
                 // Dictation into the chat or the session that is open; the
                 // button is only live where the text has somewhere to land.
@@ -934,7 +945,8 @@ PlasmoidItem {
                                            : root.page === "new" ? newLoader.item
                                            : root.page === "chat" ? chatLoader.item
                                            : root.page === "drop" ? dropLoader.item
-                                           : root.page === "lab" ? labLoader.item : voiceLoader.item
+                                           : root.page === "lab" ? labLoader.item
+                                           : root.page === "recap" ? recapLoader.item : voiceLoader.item
                 readonly property real wants: pageHost.shown && pageHost.shown.wantedHeight !== undefined
                                               ? Number(pageHost.shown.wantedHeight) : 0
                 // A page that only changed its mind about its height waits a moment
@@ -1004,6 +1016,12 @@ PlasmoidItem {
                     anchors.fill: parent
                     active: root.page === "lab"
                     sourceComponent: labPage
+                }
+                Loader {
+                    id: recapLoader
+                    anchors.fill: parent
+                    active: root.page === "recap"
+                    sourceComponent: recapPage
                 }
                 }
             }
@@ -1107,6 +1125,13 @@ PlasmoidItem {
     Component {
         id: labPage
         LabPage {
+            daemon: daemon
+        }
+    }
+
+    Component {
+        id: recapPage
+        RecapPage {
             daemon: daemon
         }
     }

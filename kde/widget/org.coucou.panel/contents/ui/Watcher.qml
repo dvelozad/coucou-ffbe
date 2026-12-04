@@ -17,6 +17,7 @@ DBus.SignalWatcher {
     signal requested(string json)
     signal resolved(string request, string outcome, string by)
     signal reaction(string mood)
+    signal filesOffered(string json)
     signal settingsChanged(string json)
     // Contract 1.1. Storage1.Changed carries no arguments, so it reuses the
     // `changed` signal with empty strings; Chat1 and Voice1 bring their own.
@@ -53,6 +54,9 @@ DBus.SignalWatcher {
     }
     property var dbusResolved: function (request, outcome, by) {
         watcher.resolved(watcher.plain(request), watcher.plain(outcome), watcher.plain(by))
+    }
+    property var dbusFilesOffered: function (json) {
+        watcher.filesOffered(watcher.plain(json))
     }
     property var dbusReaction: function (mood) {
         watcher.reaction(watcher.plain(mood))

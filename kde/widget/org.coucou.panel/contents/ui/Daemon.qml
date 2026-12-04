@@ -116,6 +116,7 @@ Item {
 
     signal reaction(string mood)
     signal requestArrived(var request)
+    signal filesOffered(var paths)
     signal launched(string session)
     signal launchFailed(string message)
     signal shareLinkReady(string url, string path)
@@ -1600,6 +1601,14 @@ Item {
         path: daemon.objectPath
         iface: "org.coucou.Daemon1"
         enabled: daemon.registered
+        // Files handed over from the desktop (Dolphin, coucouctl): the Drop page takes them.
+        onFilesOffered: function (json) {
+            let offer = null;
+            try { offer = JSON.parse(String(json)); } catch (e) { offer = null; }
+            const paths = offer && Array.isArray(offer.files) ? offer.files.map(f => String(f.path || "")).filter(p => p !== "") : [];
+            if (paths.length > 0)
+                daemon.filesOffered(paths);
+        }
         onReaction: function (mood) {
             daemon.note({ ev: "reaction", mood: String(mood) });
             daemon.reaction(mood);

@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.kde.coucou.runner
+# Exec is filled in by install-desktop.sh with coucou-krunner's absolute path.
+Exec=@BIN@

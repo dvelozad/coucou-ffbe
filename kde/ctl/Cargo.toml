@@ -1,0 +1,22 @@
+[package]
+name = "coucou-ctl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "coucouctl"
+path = "src/bin/coucouctl.rs"
+
+[[bin]]
+name = "coucou-krunner"
+path = "src/bin/coucou-krunner.rs"
+
+[dependencies]
+# Same versions and features as the daemon's Cargo.toml; the CLI and the runner
+# are separate processes that only speak D-Bus.
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+zbus = { version = "5", default-features = false, features = ["tokio"] }

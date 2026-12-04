@@ -268,3 +268,127 @@ function since(updatedAt, nowMs) {
     if (s < 86400) return Math.round(s / 3600) + " h ago";
     return Math.round(s / 86400) + " d ago";
 }
+
+// ── Models inside a provider (contract 1.8) ──────────────────────────────────
+
+/** "claude-code:opus" → "claude-code"; an id without a colon is its provider. */
+function providerOf(id) {
+    var text = String(id === undefined || id === null ? "" : id);
+    var at = text.indexOf(":");
+    return at < 0 ? text : text.slice(0, at);
+}
+
+/**
+ * The provider field of the model `id` in a Models list, because the id prefix
+ * is not always it (a local server's model is `local:ollama` while its provider
+ * is `ollama`, and ModelsOf takes the provider field). Falls back to the prefix.
+ */
+function providerFor(models, id) {
+    var wanted = String(id === undefined || id === null ? "" : id);
+    var list = models || [];
+    for (var i = 0; i < list.length; i++) {
+        if (list[i] && String(list[i].id) === wanted) {
+            var provider = String(list[i].provider || "");
+            if (provider !== "") return provider;
+        }
+    }
+    return providerOf(wanted);
+}
+
+/**
+ * The picker with a second level: the same grouped provider rows, and under
+ * the provider row whose id is `expandedId`, the models Chat1.ModelsOf listed.
+ * `info` maps a provider to { items: array|null, error: string } (null items is
+ * "still reading"); `labels` maps a model id to the name ModelsOf gave it, so a
+ * chosen submodel shows as "Opus" even when Models appends a catalogue row for
+ * it labelled with the id. A "Persona…" row is always last.
+ */
+function extendedModelRows(models, expandedId, info, labels) {
+    var byProvider = info || {};
+    var extra = labels || {};
+    var open = String(expandedId === undefined || expandedId === null ? "" : expandedId);
+    var rows = [];
+    groupModels(models).forEach(function (group) {
+        rows.push({ kind: "header", group: group.group, id: "", provider: "",
+                    label: "", available: true, why: "", current: false, expanded: false });
+        group.models.forEach(function (m) {
+            var id = String(m.id);
+            var provider = String(m.provider || providerOf(id));
+            rows.push({
+                kind: "model",
+                group: group.group,
+                id: id,
+                provider: provider,
+                label: String(extra[id] || m.label || id),
+                available: m.available !== false,
+                why: String(m.why || ""),
+                current: m.current === true,
+                expanded: id === open
+            });
+            if (id !== open)
+                return;
+            var entry = byProvider[provider];
+            if (entry === undefined || entry === null || entry.items === null
+                    || entry.items === undefined) {
+                rows.push({ kind: "sub-loading", group: group.group, id: "", provider: provider,
+                            label: "", available: false, why: "", current: false, expanded: false });
+            } else if (String(entry.error === undefined || entry.error === null ? "" : entry.error) !== "") {
+                rows.push({ kind: "sub-error", group: group.group, id: "", provider: provider,
+                            label: "", available: false, why: "", current: false, expanded: false });
+            } else if (!Array.isArray(entry.items) || entry.items.length === 0) {
+                rows.push({ kind: "sub-empty", group: group.group, id: "", provider: provider,
+                            label: "", available: false, why: "", current: false, expanded: false });
+            } else {
+                entry.items.forEach(function (sub) {
+                    rows.push({
+                        kind: "submodel",
+                        group: group.group,
+                        id: String(sub.id === undefined || sub.id === null ? "" : sub.id),
+                        provider: provider,
+                        label: String(sub.label || sub.id || ""),
+                        // The provider's own availability covers its models.
+                        available: m.available !== false,
+                        why: String(m.why || ""),
+                        current: sub.current === true,
+                        expanded: false
+                    });
+                });
+            }
+        });
+    });
+    rows.push({ kind: "persona", group: "", id: "", provider: "", label: "",
+                available: true, why: "", current: false, expanded: false });
+    return rows;
+}
+
+// ── The persona (contract 1.8) ───────────────────────────────────────────────
+
+/**
+ * The text the daemon would keep: a line break and a tab survive, every other
+ * control character is dropped, surrounding whitespace is trimmed, and the
+ * result is at most 2000 characters. "" clears the persona.
+ */
+function cleanPersona(text) {
+    var clean = String(text === undefined || text === null ? "" : text)
+        .replace(/\r\n?/g, "\n")
+        .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "")
+        .replace(/^\s+|\s+$/g, "");
+    var chars = Array.from(clean);
+    return chars.length > 2000 ? chars.slice(0, 2000).join("") : clean;
+}
+
+/** What a failed ModelsOf/Regenerate/Persona call means, in words. */
+function errorText(name, message) {
+    var said = String(message === undefined || message === null ? "" : message).trim();
+    switch (String(name || "")) {
+    case "org.coucou.Error.Unavailable":
+        return said !== "" ? said : "An answer is still being written; stop it first.";
+    case "org.coucou.Error.Invalid":
+        return said !== "" ? said : "The chat cannot do that with this conversation.";
+    case "org.coucou.Error.NotFound":
+        return said !== "" ? said : "The daemon does not know that provider.";
+    default:
+        return said !== "" ? said
+            : "The chat could not do that (" + (String(name || "") || "no error name") + ").";
+    }
+}

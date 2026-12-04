@@ -1,4 +1,4 @@
-# The coucoud D-Bus contract, version 1.8
+# The coucoud D-Bus contract, version 1.9
 
 Every UI (Plasma widget, Coucou window, KRunner runner, `coucouctl`) talks to the
 daemon only through this contract. It is **frozen** for Phase 1: a change is
@@ -798,3 +798,12 @@ The persona is fixed when that history is built: a new conversation, a
 `Regenerate`, or a restored conversation after a restart carry the persona in
 force at that moment. Changing it does not rewrite a history a provider already
 holds; the next conversation does.
+
+## Added in 1.9: files offered from the desktop
+
+`Daemon1.OfferFiles(paths)` holds local files for a UI's Drop page (from
+`coucouctl drop`, the Dolphin "Send to Coucou" action): JSON
+`{ "id": "drop-…", "files": [ { "path", "name", "size" } ] }`, announced by
+`FilesOffered(json)`; `OfferedFiles()` returns the last one. Not
+caller-checked: nothing is copied, moved or uploaded, the user still chooses
+where on the Drop page.

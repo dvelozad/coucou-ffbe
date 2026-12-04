@@ -42,7 +42,34 @@ Item {
         && (String(daemon.chatStreamTurn || "") !== "" || Chat.streamingTurn(chat.turns) !== "")
     readonly property var turns: daemon !== null ? daemon.chatTurns : []
     readonly property string draft: daemon !== null ? String(daemon.chatDraftText || "") : ""
-    readonly property var modelRowList: Chat.modelRows(chat.models)
+    // 1.8: the provider whose models are unfolded in the picker, the lists
+    // ModelsOf has returned so far, and the names it gave them.
+    property string expandedId: ""
+    property var modelLists: ({})
+    property var subLabels: ({})
+    property string extraError: ""
+    property bool personaOpen: false
+    property string personaText: ""
+    property bool personaLoading: false
+    property bool personaSaving: false
+    readonly property var pickerRows: Chat.extendedModelRows(
+        chat.models, chat.expandedId, chat.modelLists, chat.subLabels)
+    // The chosen model's name: what ModelsOf called it first, because Models
+    // appends a catalogue row labelled with the raw id for a chosen submodel.
+    readonly property string modelName: {
+        const id = chat.modelId;
+        if (id === "")
+            return "";
+        const learned = chat.subLabels[id];
+        if (learned !== undefined && String(learned) !== "")
+            return String(learned);
+        return Chat.modelLabel(chat.models, id);
+    }
+    // Regenerate belongs to the conversation's last answer only.
+    readonly property string lastAnswerId: {
+        const last = Chat.lastAssistant(chat.turns);
+        return last !== null ? String(last.id || "") : "";
+    }
 
     property bool copied: false
 
@@ -78,6 +105,144 @@ Item {
     function chooseModel(id) {
         if (chat.daemon !== null)
             chat.daemon.chatSetModel(String(id));
+    }
+
+    /** Open the picker on the current provider's row and read its models. */
+    function openModelMenu() {
+        if (chat.daemon === null || chat.streaming || chat.models.length === 0)
+            return;
+        chat.extraError = "";
+        chat.loadModelsOf(Chat.providerFor(chat.models, chat.modelId), chat.modelId);
+        modelMenu.open();
+    }
+
+    /**
+     * Read one provider's models (ModelsOf) once and unfold that row. A list
+     * already read stays; a failed one keeps its row and says why.
+     */
+    function loadModelsOf(provider, expandId) {
+        const id = String(provider === undefined || provider === null ? "" : provider);
+        if (id === "")
+            return;
+        chat.expandedId = String(expandId === undefined || expandId === null ? "" : expandId);
+        const existing = chat.modelLists[id];
+        if (existing !== undefined && existing.items !== null && existing.error === "")
+            return;
+        // Already reading this provider: one request is enough.
+        if (existing !== undefined && existing.items === null && existing.error === "")
+            return;
+        const pending = {};
+        for (const key in chat.modelLists)
+            pending[key] = chat.modelLists[key];
+        pending[id] = { items: null, error: "" };
+        chat.modelLists = pending;
+        extras.modelsOf(id, function (list) {
+            const labels = {};
+            for (const key in chat.subLabels)
+                labels[key] = chat.subLabels[key];
+            list.forEach(function (row) { labels[row.id] = row.label; });
+            chat.subLabels = labels;
+            const maps = {};
+            for (const key in chat.modelLists)
+                maps[key] = chat.modelLists[key];
+            maps[id] = { items: list, error: "" };
+            chat.modelLists = maps;
+        }, function (name, message) {
+            const maps = {};
+            for (const key in chat.modelLists)
+                maps[key] = chat.modelLists[key];
+            maps[id] = { items: [], error: String(message || name || "") };
+            chat.modelLists = maps;
+            chat.extraError = Chat.errorText(name, message);
+        });
+    }
+
+    /** A provider row: unfold or fold it. Choosing happens one level down. */
+    function toggleProvider(row) {
+        if (row === null || row === undefined || row.kind !== "model")
+            return;
+        if (chat.expandedId === String(row.id)) {
+            chat.expandedId = "";
+            return;
+        }
+        chat.loadModelsOf(String(row.provider), String(row.id));
+    }
+
+    function chooseSubmodel(row) {
+        if (row === null || row === undefined || row.kind !== "submodel"
+                || row.available !== true || chat.streaming)
+            return;
+        const labels = {};
+        for (const key in chat.subLabels)
+            labels[key] = chat.subLabels[key];
+        labels[String(row.id)] = String(row.label);
+        chat.subLabels = labels;
+        chat.chooseModel(String(row.id));
+        modelMenu.close();
+    }
+
+    /** The persona sheet: read the current text, then let it be edited. */
+    function openPersona() {
+        modelMenu.close();
+        chat.extraError = "";
+        chat.personaText = "";
+        chat.personaLoading = true;
+        chat.personaOpen = true;
+        personaDialog.open();
+        extras.persona(function (text) {
+            chat.personaLoading = false;
+            chat.personaText = text;
+        }, function (name, message) {
+            chat.personaLoading = false;
+            personaDialog.close();
+            chat.extraError = Chat.errorText(name, message);
+        });
+    }
+
+    function savePersona() {
+        if (chat.personaSaving)
+            return;
+        chat.extraError = "";
+        chat.personaSaving = true;
+        extras.savePersona(chat.personaText, function (text) {
+            chat.personaSaving = false;
+            chat.personaText = text;
+            personaDialog.close();
+            chat.sounded("send");
+        }, function (name, message) {
+            chat.personaSaving = false;
+            chat.extraError = Chat.errorText(name, message);
+        });
+    }
+
+    function clearPersona() {
+        chat.personaText = "";
+        chat.savePersona();
+    }
+
+    /** Answer the last question again; nothing changes if the daemon refuses. */
+    function regenerate() {
+        if (chat.daemon === null || chat.streaming)
+            return;
+        chat.extraError = "";
+        extras.regenerate(chat.daemon.chatConversation, function () {
+            chat.daemon.chatHistory();
+            chat.sounded("send");
+        }, function (name, message) {
+            chat.extraError = Chat.errorText(name, message);
+        });
+    }
+
+    ChatExtras {
+        id: extras
+        daemon: chat.daemon
+    }
+
+    Connections {
+        target: extras
+        function onFailed(where, name, message) {
+            chat.extraError = Chat.errorText(name, message);
+        }
     }
 
     // A page switch destroys this Item; the draft lives in the daemon so it is
@@ -145,7 +310,7 @@ Item {
                     anchors.centerIn: parent
                     spacing: 6
                     Text {
-                        text: chat.modelId !== "" ? Chat.modelLabel(chat.models, chat.modelId) : i18n("Choose a model")
+                        text: chat.modelId !== "" ? chat.modelName : i18n("Choose a model")
                         color: "#ffffff"
                         style: Text.Outline
                         styleColor: "#0a1030"
@@ -161,7 +326,7 @@ Item {
                     }
                 }
                 HoverHandler { id: modelHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: if (!chat.streaming && chat.models.length > 0) modelMenu.open() }
+                TapHandler { onTapped: chat.openModelMenu() }
                 Accessible.role: Accessible.Button
                 Accessible.name: i18n("Model")
             }
@@ -196,6 +361,13 @@ Item {
             visible: chat.daemon !== null && chat.daemon.chatError !== ""
             kind: "error"
             text: chat.daemon !== null ? String(chat.daemon.chatError) : ""
+        }
+
+        Notice {
+            Layout.fillWidth: true
+            visible: chat.extraError !== ""
+            kind: "error"
+            text: chat.extraError
         }
 
         // ── The conversation ────────────────────────────────────────────────
@@ -331,6 +503,15 @@ Item {
                                     NumberAnimation { to: 0.5; duration: 800 }
                                     NumberAnimation { to: 1; duration: 800 }
                                 }
+                            }
+                            PlasmaComponents.ToolButton {
+                                visible: turnItem.modelData !== undefined && turnItem.modelData !== null
+                                         && String(turnItem.modelData.id || "") === chat.lastAnswerId
+                                icon.name: "view-refresh"
+                                text: i18n("Regenerate")
+                                display: PlasmaComponents.AbstractButton.IconOnly
+                                enabled: chat.daemon !== null && !chat.streaming
+                                onClicked: chat.regenerate()
                             }
                             PlasmaComponents.ToolButton {
                                 icon.name: "edit-copy"
@@ -692,17 +873,17 @@ Item {
         parent: chat
         x: modelButton.mapToItem(chat, 0, modelButton.height).x
         y: modelButton.mapToItem(chat, 0, modelButton.height).y
-        width: Kirigami.Units.gridUnit * 22
+        width: Kirigami.Units.gridUnit * 24
         height: Math.min(Kirigami.Units.gridUnit * 26,
                          Math.max(Kirigami.Units.gridUnit * 7,
-                                  chat.modelRowList.length * Kirigami.Units.gridUnit * 1.9))
+                                  chat.pickerRows.length * Kirigami.Units.gridUnit * 1.7))
         padding: Kirigami.Units.smallSpacing
         closePolicy: Controls.Popup.CloseOnEscape | Controls.Popup.CloseOnPressOutside
 
         contentItem: ListView {
             id: modelList
             clip: true
-            model: chat.modelRowList
+            model: chat.pickerRows
 
             delegate: Controls.ItemDelegate {
                 id: modelItem
@@ -710,23 +891,141 @@ Item {
                 width: modelList.width
                 height: modelData.kind === "header"
                         ? Math.round(implicitHeight * 0.75) : implicitHeight
-                enabled: modelData.kind === "model" && modelData.available === true
+                leftPadding: modelData.kind === "submodel"
+                             ? Kirigami.Units.gridUnit * 2.1 : Kirigami.Units.smallSpacing
+                enabled: modelData.kind === "model" || modelData.kind === "persona"
+                         || (modelData.kind === "submodel" && modelData.available === true)
                 text: {
                     if (modelData.kind === "header")
                         return chat.groupLabel(String(modelData.group));
-                    let line = String(modelData.label || modelData.id);
+                    if (modelData.kind === "sub-loading")
+                        return i18n("Reading the models…");
+                    if (modelData.kind === "sub-empty")
+                        return i18n("No models listed.");
+                    if (modelData.kind === "sub-error")
+                        return i18n("Could not read this provider's models.");
+                    if (modelData.kind === "persona")
+                        return i18n("Persona…");
+                    if (modelData.kind === "submodel") {
+                        let sub = String(modelData.label || modelData.id);
+                        return modelData.current === true ? "✓ " + sub : "    " + sub;
+                    }
+                    let line = (modelData.expanded ? "▾ " : "▸ ")
+                             + String(modelData.label || modelData.id);
                     if (modelData.current === true)
-                        line = "✓ " + line;
+                        line = line + "  ✓";
                     if (modelData.available !== true && String(modelData.why || "") !== "")
                         line = line + " · " + String(modelData.why);
                     return line;
                 }
-                font.bold: modelData.kind === "header" || modelData.current === true
+                font.bold: modelData.kind === "header" || modelData.kind === "persona"
+                           || modelData.current === true
+                opacity: modelData.kind === "submodel" && modelData.available !== true ? 0.5 : 1
                 onClicked: {
-                    chat.chooseModel(String(modelData.id));
-                    modelMenu.close();
+                    if (modelData.kind === "model")
+                        chat.toggleProvider(modelData);
+                    else if (modelData.kind === "submodel")
+                        chat.chooseSubmodel(modelData);
+                    else if (modelData.kind === "persona")
+                        chat.openPersona();
                 }
             }
+        }
+    }
+
+    // The persona: one paragraph every provider is given before the
+    // conversation's first question. Its text is the user's and is never logged.
+    Controls.Dialog {
+        id: personaDialog
+        parent: Controls.Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        title: i18n("Persona")
+        width: Kirigami.Units.gridUnit * 30
+        closePolicy: chat.personaSaving ? Controls.Popup.NoAutoClose : Controls.Popup.CloseOnEscape
+        standardButtons: Controls.Dialog.NoButton
+
+        contentItem: ColumnLayout {
+            spacing: Kirigami.Units.smallSpacing
+
+            PlasmaComponents.Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                opacity: 0.75
+                text: i18n("Given to every provider before the conversation's first question. It applies to new conversations and to a regenerated answer; a provider that already holds a history keeps the persona it had.")
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Kirigami.Units.gridUnit * 8
+                radius: 6
+                color: Qt.alpha(Kirigami.Theme.textColor, 0.06)
+                border.width: personaField.activeFocus ? 1.5 : 1
+                border.color: personaField.activeFocus ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.2)
+
+                Controls.ScrollView {
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
+
+                    Controls.TextArea {
+                        id: personaField
+                        objectName: "personaText"
+                        background: null
+                        wrapMode: TextEdit.Wrap
+                        enabled: !chat.personaLoading && !chat.personaSaving
+                        text: chat.personaText
+                        placeholderText: chat.personaLoading ? i18n("Reading…") : i18n("A paragraph about how you want your agents to answer.")
+                        color: Kirigami.Theme.textColor
+                        selectionColor: Kirigami.Theme.highlightColor
+                        selectedTextColor: Kirigami.Theme.highlightedTextColor
+                        placeholderTextColor: Qt.alpha(Kirigami.Theme.textColor, 0.45)
+                        onTextChanged: {
+                            // TextArea has no maximumLength; keep the bound here.
+                            if (personaField.text.length > 2000)
+                                personaField.text = personaField.text.slice(0, 2000);
+                            chat.personaText = personaField.text;
+                        }
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                PlasmaComponents.Label {
+                    Layout.fillWidth: true
+                    text: i18n("%1 / 2000", Array.from(chat.personaText).length)
+                    opacity: 0.55
+                }
+                PlasmaComponents.Label {
+                    visible: chat.extraError !== ""
+                    Layout.fillWidth: true
+                    text: chat.extraError
+                    color: Kirigami.Theme.negativeTextColor
+                    wrapMode: Text.Wrap
+                }
+            }
+        }
+
+        footer: Controls.DialogButtonBox {
+            Controls.Button {
+                text: i18n("Save")
+                enabled: !chat.personaLoading && !chat.personaSaving && chat.personaOpen
+                onClicked: chat.savePersona()
+            }
+            Controls.Button {
+                text: i18n("Clear")
+                enabled: !chat.personaLoading && !chat.personaSaving
+                onClicked: chat.clearPersona()
+            }
+            Controls.Button {
+                text: i18n("Cancel")
+                enabled: !chat.personaSaving
+                onClicked: personaDialog.close()
+            }
+        }
+
+        onClosed: {
+            if (!chat.personaSaving)
+                chat.personaOpen = false;
         }
     }
 }

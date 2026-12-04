@@ -1,0 +1,15 @@
+[Desktop Entry]
+Name=Send to Coucou
+Type=Service
+X-KDE-ServiceTypes=KonqPopupMenu/Plugin
+MimeType=all/allfiles;
+Actions=sendToCoucou;
+X-KDE-Priority=TopLevel
+Icon=fr.louisraille.coucou
+
+[Desktop Action sendToCoucou]
+Name=Send to Coucou
+Icon=fr.louisraille.coucou
+# The installer replaces @BIN@ with the absolute path of coucouctl. Until the
+# daemon serves Daemon1.OfferFiles, `coucouctl drop` says so and sends nothing.
+Exec=@BIN@ drop %F

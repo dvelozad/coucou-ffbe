@@ -6,7 +6,7 @@
 # variables it sets. A Conda toolchain first on PATH links the wrong libraries.
 [workspace]
 resolver = "2"
-members = ["shim", "shim-macros", "core", "daemon"]
+members = ["shim", "shim-macros", "core", "daemon", "ctl"]
 exclude = ["spikes"]
 
 [workspace.package]
