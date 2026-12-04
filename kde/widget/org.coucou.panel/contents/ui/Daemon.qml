@@ -495,6 +495,60 @@ Item {
         });
     }
 
+    // ── Contract 1.6: allow rules, typed answers, plan usage ────────────────
+    // Allow this request and remember it as a rule (the daemon decides whether
+    // a rule may be made; `done` gets { allowed, rule, why }).
+    function decideAlways(requestId, evidence, done) {
+        if (daemon.token === "" || requestId === "")
+            return;
+        daemon.call("org.coucou.Approvals1", "DecideAlways", [daemon.token, requestId, evidence], function (json) {
+            let reply = null;
+            try { reply = JSON.parse(String(json)); } catch (e) { reply = null; }
+            daemon.note({ ev: "decide_always", id: requestId, allowed: !!(reply && reply.allowed), rule: !!(reply && reply.rule) });
+            daemon.loadRules();
+            if (done) done(reply);
+        }, function (error) {
+            daemon.note({ ev: "decide_always_error", id: requestId, error: error });
+            if (done) done(null);
+        });
+    }
+
+    // A question answered with words the user typed ("Other…").
+    function answerText(requestId, text, evidence) {
+        if (daemon.token === "" || requestId === "" || String(text).trim() === "")
+            return;
+        daemon.call("org.coucou.Approvals1", "AnswerText", [daemon.token, requestId, String(text), evidence],
+                    function (accepted) {
+            daemon.note({ ev: "answer_text", id: requestId, accepted: accepted === true });
+        }, function (error) {
+            daemon.note({ ev: "answer_text_error", id: requestId, error: error });
+        });
+    }
+
+    // The allow rules: [{ id, harness, tool, match, cwd, createdAt }].
+    property var allowRules: []
+    function loadRules() {
+        daemon.call("org.coucou.Approvals1", "Rules", [], function (json) {
+            const list = parseArray(json);
+            daemon.allowRules = list === null ? [] : list;
+        }, function () { daemon.allowRules = []; });
+    }
+    function removeRule(id) {
+        daemon.call("org.coucou.Approvals1", "RemoveRule", [String(id)], function () {
+            daemon.loadRules();
+        }, function (error) { daemon.note({ ev: "remove_rule_error", error: error }); });
+    }
+
+    // Plan usage: [{ id, label, windows: [{ label, usedPct, resetsAt }], source, asOf, stale }].
+    property var usagePlans: []
+    function loadUsage() {
+        daemon.call("org.coucou.Usage1", "Snapshot", [], function (json) {
+            let data = null;
+            try { data = JSON.parse(String(json)); } catch (e) { data = null; }
+            daemon.usagePlans = data && Array.isArray(data.plans) ? data.plans : [];
+        }, function () { daemon.usagePlans = []; });
+    }
+
     function handBack(requestId) {
         if (daemon.token === "" || requestId === "")
             return;
