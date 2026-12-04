@@ -21,10 +21,9 @@ UnsetEnvironment=LD_LIBRARY_PATH LD_PRELOAD PYTHONPATH
 # answering for long. (The relay itself gives up in milliseconds.)
 TimeoutStopSec=5
 NoNewPrivileges=yes
-# herdr --machine reaches other machines through the client's sockets in /tmp,
-# so /tmp stays shared.
-ProtectSystem=strict
-ReadWritePaths=%h %t /tmp
+# No ProtectSystem: in a user service it implies a user namespace, and from
+# inside one the daemon can no longer read /proc/<pid>/exe of its callers, so
+# the caller check refused every UI (seen 2026-12-04).
 
 [Install]
 WantedBy=graphical-session.target
