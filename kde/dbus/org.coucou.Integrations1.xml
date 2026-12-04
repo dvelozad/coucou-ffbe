@@ -1,0 +1,33 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- Contract 2.0: GitHub and the phone (CONTRACT.md, "Added in 2.0: integrations"). -->
+<node>
+  <interface name="org.coucou.Integrations1">
+    <!-- GitHub and the phone as the last read found them, as an
+         IntegrationsSnapshot (JSON). A section that has not been read yet is
+         absent; one whose tool is missing or not logged in is
+         available:false with a why. Reading it keeps both sources awake for
+         the next ten minutes and starts a round at once. -->
+    <method name="Snapshot">
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- Opens a https://github.com/ link with xdg-open. Caller-checked. False
+         when xdg-open could not be started; Invalid for any other URL. -->
+    <method name="OpenUrl">
+      <arg name="url" type="s" direction="in"/>
+      <arg name="opened" type="b" direction="out"/>
+    </method>
+    <!-- Pings a paired device from the last Snapshot, so the user can find a
+         pending approval on the phone. Caller-checked. False when that is not
+         a device we know, or when the ping could not be sent. -->
+    <method name="Ping">
+      <arg name="device" type="s" direction="in"/>
+      <arg name="sent" type="b" direction="out"/>
+    </method>
+    <!-- The whole IntegrationsSnapshot (JSON), when it changed. At most once a
+         minute. -->
+    <signal name="Changed">
+      <arg name="json" type="s"/>
+    </signal>
+  </interface>
+</node>

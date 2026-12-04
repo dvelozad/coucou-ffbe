@@ -1,6 +1,6 @@
 // A page's button in the popup's header: a drawn mark, no words. The page on
 // show is gold with a bar under it; the name is in the tooltip and for screen
-// readers. Marks: home | chat | drop | new | lab | recap.
+// readers. Marks: home | chat | drop | new | lab | recap | links.
 import QtQuick
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
@@ -97,6 +97,26 @@ Item {
                 }
                 c.closePath();
                 c.stroke();
+            } else if (art.mark === "links") {
+                // A chain: two capsule links, overlapping on a diagonal.
+                c.save();
+                c.translate(12, 12);
+                c.rotate(-Math.PI / 4);
+                [-4.4, 4.4].forEach(function (cx) {
+                    const x = cx - 4.6, y = -3.1, w = 9.2, h = 6.2, r = 3.1;
+                    c.beginPath();
+                    c.moveTo(x + r, y);
+                    c.lineTo(x + w - r, y);
+                    c.arcTo(x + w, y, x + w, y + r, r);
+                    c.lineTo(x + w, y + h - r);
+                    c.arcTo(x + w, y + h, x + w - r, y + h, r);
+                    c.lineTo(x + r, y + h);
+                    c.arcTo(x, y + h, x, y + h - r, r);
+                    c.lineTo(x, y + r);
+                    c.arcTo(x, y, x + r, y, r);
+                    c.stroke();
+                });
+                c.restore();
             } else {
                 // A crystal with a plus in it: summon a session.
                 c.moveTo(12, 2.5); c.lineTo(20.5, 12); c.lineTo(12, 21.5); c.lineTo(3.5, 12); c.closePath();

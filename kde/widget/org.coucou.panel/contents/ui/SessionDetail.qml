@@ -45,6 +45,8 @@ Item {
     readonly property var agents: mine ? daemon.transcriptAgents : []
     // The task list starts open; the reader may fold it.
     property bool tasksOpen: true
+    // The whole change set instead of the conversation.
+    property bool changesOpen: false
     // How full the context is: the harness's own number, else its status line's.
     readonly property real contextPct: {
         if (session !== null && session.usage && session.usage.contextPct !== undefined && session.usage.contextPct !== null)
@@ -81,6 +83,7 @@ Item {
     onSessionIdChanged: {
         detail.seenFor = "";
         detail.actionError = "";
+        detail.changesOpen = false;
         talk.follow = true;
         if (sessionId !== "")
             refresh();
@@ -154,8 +157,37 @@ Item {
                 Accessible.role: Accessible.Button
                 Accessible.name: i18n("Back")
             }
+            // The whole change set, and the way out to the editor.
+            FFWindow {
+                visible: detail.session !== null
+                anchors.right: goWindow.left
+                anchors.rightMargin: Kirigami.Units.smallSpacing
+                anchors.top: parent.top
+                anchors.topMargin: Kirigami.Units.smallSpacing * 1.5
+                width: changesLabel.implicitWidth + Kirigami.Units.gridUnit * 1.2
+                height: Kirigami.Units.gridUnit * 1.6
+                lit: detail.changesOpen || changesHover.hovered
+                Text {
+                    id: changesLabel
+                    anchors.centerIn: parent
+                    text: i18n("Changes")
+                    color: "#ffffff"
+                    style: Text.Outline
+                    styleColor: "#0a1030"
+                    font.family: Kirigami.Theme.defaultFont.family
+                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.66)
+                    font.weight: Font.DemiBold
+                }
+                HoverHandler { id: changesHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: detail.changesOpen = !detail.changesOpen }
+                Accessible.role: Accessible.Button
+                Accessible.name: changesLabel.text
+                Accessible.checkable: true
+                Accessible.checked: detail.changesOpen
+            }
             // More than a widget should hold: go on where the session lives.
             FFWindow {
+                id: goWindow
                 visible: detail.session !== null && detail.session.pane !== undefined && detail.session.pane !== null
                 anchors.right: parent.right
                 anchors.top: parent.top
@@ -395,7 +427,7 @@ Item {
             id: talk
             Layout.fillWidth: true
             Layout.fillHeight: true
-            visible: detail.talking
+            visible: detail.talking && !detail.changesOpen
             clip: true
             spacing: 0
             model: detail.items
@@ -806,7 +838,7 @@ Item {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            visible: !detail.talking
+            visible: !detail.talking && !detail.changesOpen
             radius: 6
             color: Qt.alpha(Kirigami.Theme.textColor, 0.05)
             border.width: 1
@@ -846,6 +878,16 @@ Item {
                         ? i18n("Screen unavailable: %1", detail.daemon.screenError) : i18n("Nothing on its screen yet")
                 opacity: 0.6
             }
+        }
+
+        // ── The whole change set ────────────────────────────────────────────
+        DiffView {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: detail.changesOpen
+            daemon: detail.daemon
+            sessionId: detail.sessionId
+            look: detail.look
         }
 
         // ── What changed, and a reply ───────────────────────────────────────

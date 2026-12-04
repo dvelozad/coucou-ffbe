@@ -83,6 +83,102 @@ impl Voice1 {
         self.voice.cancel_dictation().await.map_err(Into::into)
     }
 
+    /// Every vocabulary term with its "sounds like" spellings.
+    #[zbus(name = "Vocabulary")]
+    async fn vocabulary(&self) -> Result<String, BusError> {
+        self.voice.vocabulary().await.map_err(Into::into)
+    }
+
+    /// Adds a term. Caller-checked: it changes the user's Hex vocabulary.
+    #[zbus(name = "AddWord")]
+    async fn add_word(
+        &self,
+        word: String,
+        #[zbus(header)] header: Header<'_>,
+    ) -> Result<bool, BusError> {
+        if !crate::caller::allowed(&header, "Voice1.AddWord").await {
+            return Err(BusError::Refused("caller is not a Coucou UI".into()));
+        }
+        self.voice.add_word(&word).await.map_err(Into::into)
+    }
+
+    /// Removes a term and its spellings. Caller-checked, like every write.
+    #[zbus(name = "RemoveWord")]
+    async fn remove_word(
+        &self,
+        word: String,
+        #[zbus(header)] header: Header<'_>,
+    ) -> Result<bool, BusError> {
+        if !crate::caller::allowed(&header, "Voice1.RemoveWord").await {
+            return Err(BusError::Refused("caller is not a Coucou UI".into()));
+        }
+        self.voice.remove_word(&word).await.map_err(Into::into)
+    }
+
+    /// Hex's transcription models, with whether each is installed.
+    #[zbus(name = "Models")]
+    async fn models(&self) -> Result<String, BusError> {
+        self.voice.models().await.map_err(Into::into)
+    }
+
+    /// Switches the dictation model. Caller-checked.
+    #[zbus(name = "SetModel")]
+    async fn set_model(
+        &self,
+        id: String,
+        #[zbus(header)] header: Header<'_>,
+    ) -> Result<bool, BusError> {
+        if !crate::caller::allowed(&header, "Voice1.SetModel").await {
+            return Err(BusError::Refused("caller is not a Coucou UI".into()));
+        }
+        self.voice.set_model(&id).await.map_err(Into::into)
+    }
+
+    /// The dictation shortcut as Hex has it bound; "" when Hex cannot say.
+    #[zbus(name = "Shortcut")]
+    async fn shortcut(&self) -> String {
+        self.voice.shortcut().await
+    }
+
+    /// Pastes Hex's last dictation at the focus. Caller-checked.
+    #[zbus(name = "PasteLast")]
+    async fn paste_last(&self, #[zbus(header)] header: Header<'_>) -> Result<bool, BusError> {
+        if !crate::caller::allowed(&header, "Voice1.PasteLast").await {
+            return Err(BusError::Refused("caller is not a Coucou UI".into()));
+        }
+        self.voice.paste_last().await.map_err(Into::into)
+    }
+
+    /// Starts a file transcription and answers its job id. The text follows in
+    /// `Transcribed`. Caller-checked: it reads a file and runs a model.
+    #[zbus(name = "Transcribe")]
+    async fn transcribe(
+        &self,
+        path: String,
+        #[zbus(header)] header: Header<'_>,
+    ) -> Result<String, BusError> {
+        if !crate::caller::allowed(&header, "Voice1.Transcribe").await {
+            return Err(BusError::Refused("caller is not a Coucou UI".into()));
+        }
+        self.voice.transcribe(&path).await.map_err(Into::into)
+    }
+
+    /// The text of a finished transcription (the signal carries none, so that
+    /// only a Coucou UI reads it). Caller-checked.
+    #[zbus(name = "Transcription")]
+    async fn transcription(&self, job: String, #[zbus(header)] header: Header<'_>) -> Result<String, BusError> {
+        if !crate::caller::allowed(&header, "Voice1.Transcription").await {
+            return Err(BusError::Refused("caller is not a Coucou UI".into()));
+        }
+        self.voice.transcription(&job).map_err(Into::into)
+    }
+
+    /// Hex's ranked meeting search: the same rows as `Meetings`, in its order.
+    #[zbus(name = "SearchMeetings")]
+    async fn search_meetings(&self, query: String) -> Result<String, BusError> {
+        self.voice.search_meetings(&query).await.map_err(Into::into)
+    }
+
     /// Hex's retained dictations as a JSON array of `{at, app, chars, words}`,
     /// with `text` only when `withText` is true.
     #[zbus(name = "History")]
@@ -141,4 +237,13 @@ impl Voice1 {
     /// Hex's state changed: a VoiceStatus (JSON). Never carries text.
     #[zbus(signal, name = "StateChanged")]
     pub(crate) async fn state_changed(emitter: &SignalEmitter<'_>, json: &str) -> zbus::Result<()>;
+
+    /// A requested transcription finished: `{ ok, chars, text, error }`. The
+    /// text is present because the user picked the file; it is never logged.
+    #[zbus(signal, name = "Transcribed")]
+    pub(crate) async fn transcribed(
+        emitter: &SignalEmitter<'_>,
+        job: &str,
+        json: &str,
+    ) -> zbus::Result<()>;
 }

@@ -47,7 +47,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DBUS_DIR = os.path.normpath(os.path.join(HERE, "..", "dbus"))
 DEFAULT_FIXTURE = os.path.join(HERE, "fixtures", "default.json")
 
-CONTRACT = "1.9"
+CONTRACT = "1.10"
 DEFAULT_NAME = "org.coucou.Daemon"
 OBJECT_PATH = "/org/coucou/Daemon"
 
@@ -69,6 +69,30 @@ MAX_PLAN_TEXT = 12000
 CHAT_STREAM_SECONDS = 2.0
 DICTATION_TRANSCRIBE_SECONDS = 1.0
 JOB_TICK_SECONDS = 0.12
+# Contract 2.0: the mock's transcription finishes quickly; four at once is the
+# daemon's own limit, mirrored so a UI sees the same refusal.
+TRANSCRIBE_SECONDS = 0.4
+MAX_TRANSCRIPTIONS = 4
+MEDIA_EXTENSIONS = {".wav", ".m4a", ".mp4", ".mov", ".caf", ".aiff", ".aif",
+                    ".mp3", ".flac", ".ogg", ".oga", ".opus", ".webm"}
+
+# The fixture has no vocabulary or model list; these are the mock's synthetic
+# defaults, shaped like Hex 3.6's JSON (snake_case stays inside the mock).
+DEFAULT_VOCABULARY = [
+    {"term": "Coucou", "soundsLike": []},
+    {"term": "herdr", "soundsLike": ["hurter"]},
+    {"term": "Kokkos", "soundsLike": []},
+]
+DEFAULT_MODELS = [
+    {"id": "parakeet_unified_en", "name": "Parakeet Unified English",
+     "languages": ["en"], "size": "731 MB",
+     "installed": True, "selected": True},
+    {"id": "parakeet_v2", "name": "Parakeet v2", "languages": ["en"],
+     "size": "729 MB", "installed": True, "selected": False},
+    {"id": "parakeet_v3", "name": "Parakeet v3",
+     "languages": ["en", "fr", "de"], "size": "1.2 GB",
+     "installed": False, "selected": False},
+]
 
 # Storage1's TransferOptions thresholds (CONTRACT.md, added in 1.1).
 LARGE_BYTES = 500 * 1024 * 1024
@@ -110,6 +134,14 @@ CALLER_CHECKED = {
     ("org.coucou.Storage1", "ShareLink"),
     ("org.coucou.Voice1", "StartDictation"),
     ("org.coucou.Voice1", "MeetingToProject"),
+    ("org.coucou.Integrations1", "OpenUrl"),
+    ("org.coucou.Integrations1", "Ping"),
+    # Added in 2.0: everything that changes Hex's own state or reads a file.
+    ("org.coucou.Voice1", "AddWord"),
+    ("org.coucou.Voice1", "RemoveWord"),
+    ("org.coucou.Voice1", "SetModel"),
+    ("org.coucou.Voice1", "PasteLast"),
+    ("org.coucou.Voice1", "Transcribe"),
 }
 
 SEND_KEYS = {"up", "down", "left", "right", "enter", "esc", "tab", "y", "n",
@@ -924,6 +956,22 @@ def load_fixture(path):
     for key in ("history", "meetings"):
         if not isinstance(voice.get(key), list):
             die("fixture voice.%s must be a list" % key)
+    if voice.get("vocabulary") is not None:
+        if not isinstance(voice["vocabulary"], list):
+            die("fixture voice.vocabulary must be a list when given")
+        for entry in voice["vocabulary"]:
+            if (not isinstance(entry, dict)
+                    or not isinstance(entry.get("term"), str)
+                    or not isinstance(entry.get("soundsLike", []), list)):
+                die("every voice.vocabulary entry needs a string term and a soundsLike list")
+    if voice.get("models") is not None:
+        if not isinstance(voice["models"], list):
+            die("fixture voice.models must be a list when given")
+        for entry in voice["models"]:
+            if (not isinstance(entry, dict)
+                    or not isinstance(entry.get("id"), str)
+                    or not isinstance(entry.get("installed"), bool)):
+                die("every voice.models entry needs a string id and an installed flag")
     return data
 
 
@@ -976,6 +1024,18 @@ def _str_arg(value, what):
     return value
 
 
+def vocabulary_term(value):
+    """A word the daemon would accept (CONTRACT.md, "Added in 2.0: voice")."""
+    term = value.strip()
+    if not term:
+        raise MockError("Invalid", "a word is required")
+    if term.startswith("-"):
+        raise MockError("Invalid", "a word cannot start with -")
+    if len(term) > 200 or any(ord(char) < 32 or ord(char) == 127 for char in term):
+        raise MockError("Invalid", "the word is too long or has a control character")
+    return term
+
+
 class Mock:
     def __init__(self, fixture, args):
         self.name = args.name
@@ -1020,12 +1080,16 @@ class Mock:
 
         voice = copy.deepcopy(fixture["voice"])
         self.voice = voice
+        self.vocabulary = copy.deepcopy(voice.get("vocabulary") or DEFAULT_VOCABULARY)
+        self.voice_models = copy.deepcopy(voice.get("models") or DEFAULT_MODELS)
         self.voice_state = {"state": "idle", "target": ""}
         self.meeting = {"state": "idle", "title": None, "elapsedSeconds": None,
                         "id": None, "startedAt": None}
         self._meeting_seq = len(voice.get("meetings") or [])
         self._meeting_timer = None
         self._transcription_loop = None
+        self._transcribe_seq = 0
+        self._transcriptions = 0
 
         if self.request_after is None:
             self.request_after = 2.0 if self.scenario == "question" else 20.0
@@ -1944,6 +2008,15 @@ class Mock:
                 return {"queryChars": len(str(args[0])), "limit": args[1]}
             if interface == "org.coucou.Voice1" and member == "MeetingToProject":
                 return {"meeting": args[0], "project": args[1]}
+            if interface == "org.coucou.Voice1" and member in ("AddWord",
+                                                              "RemoveWord"):
+                return {"termChars": len(str(args[0]))}
+            if interface == "org.coucou.Voice1" and member == "SetModel":
+                return {"model": args[0]}
+            if interface == "org.coucou.Voice1" and member == "Transcribe":
+                return {"pathChars": len(str(args[0]))}
+            if interface == "org.coucou.Voice1" and member == "SearchMeetings":
+                return {"queryChars": len(str(args[0]))}
             if interface == "org.coucou.Voice1" and member == "OpenHex":
                 return {"pane": args[0]}
             if interface == "org.coucou.Voice1" and member in (
@@ -2077,6 +2150,15 @@ class Mock:
         })
 
     # -- Sessions1 ----------------------------------------------------------
+    def h_Integrations1_Snapshot(self, params, invocation, caller):
+        self.return_json(invocation, {
+            "github": {"available": True, "why": "", "login": "octocat",
+                       "reviewRequests": [], "myPullRequests": [],
+                       "notifications": 0, "asOf": "2026-12-04T09:02:10Z"},
+            "phone": {"available": True, "why": "", "asOf": "2026-12-04T09:02:10Z",
+                      "devices": []},
+        })
+
     def h_Snapshot(self, params, invocation, caller):
         self.return_json(invocation, {
             "contract": CONTRACT,
@@ -2659,6 +2741,92 @@ class Mock:
         _str_arg(params.unpack()[0], "pane")
         self.log("voice", action="open_hex")
         invocation.return_value(None)
+
+    # -- Voice1, contract 2.0 ------------------------------------------------
+    def h_Voice1_Vocabulary(self, params, invocation, caller):
+        self.return_json(invocation, self.vocabulary)
+
+    def h_Voice1_AddWord(self, params, invocation, caller):
+        term = vocabulary_term(_str_arg(params.unpack()[0], "word"))
+        if not any(entry["term"].lower() == term.lower()
+                   for entry in self.vocabulary):
+            self.vocabulary.append({"term": term, "soundsLike": []})
+        self.log("voice", action="add_word", termChars=len(term))
+        invocation.return_value(GLib.Variant("(b)", (True,)))
+
+    def h_Voice1_RemoveWord(self, params, invocation, caller):
+        term = vocabulary_term(_str_arg(params.unpack()[0], "word"))
+        for at, entry in enumerate(self.vocabulary):
+            if entry["term"].lower() == term.lower():
+                del self.vocabulary[at]
+                self.log("voice", action="remove_word", termChars=len(term))
+                invocation.return_value(GLib.Variant("(b)", (True,)))
+                return
+        raise MockError("NotFound", "no such word")
+
+    def h_Voice1_Models(self, params, invocation, caller):
+        self.return_json(invocation, self.voice_models)
+
+    def h_Voice1_SetModel(self, params, invocation, caller):
+        model_id = _str_arg(params.unpack()[0], "id").strip()
+        model = next((m for m in self.voice_models if m["id"] == model_id), None)
+        if model is None:
+            raise MockError("NotFound", "no such model")
+        if not model.get("installed"):
+            raise MockError("Unavailable", "the model is not installed")
+        for row in self.voice_models:
+            row["selected"] = row["id"] == model_id
+        self.log("voice", action="set_model", model=model_id)
+        invocation.return_value(GLib.Variant("(b)", (True,)))
+
+    def h_Voice1_Shortcut(self, params, invocation, caller):
+        invocation.return_value(GLib.Variant(
+            "(s)", (self.voice.get("shortcut") or "",)))
+
+    def h_Voice1_PasteLast(self, params, invocation, caller):
+        self.log("voice", action="paste_last")
+        invocation.return_value(GLib.Variant("(b)", (True,)))
+
+    def h_Voice1_Transcribe(self, params, invocation, caller):
+        path = _str_arg(params.unpack()[0], "path").strip()
+        if not path:
+            raise MockError("Invalid", "no file")
+        if not os.path.isabs(path):
+            raise MockError("Invalid", "the file must be an absolute path")
+        if os.path.splitext(path)[1].lower() not in MEDIA_EXTENSIONS:
+            raise MockError("Invalid", "the file is not audio or video")
+        if not os.path.isfile(path):
+            raise MockError("NotFound", "no such file")
+        if self._transcriptions >= MAX_TRANSCRIPTIONS:
+            raise MockError("Unavailable", "too many transcriptions are running")
+        self._transcriptions += 1
+        self._transcribe_seq += 1
+        job = "tr-%d" % self._transcribe_seq
+        self.log("voice", action="transcribe", job=job, pathChars=len(path))
+
+        def finish():
+            self._transcriptions -= 1
+            text = self.voice.get("transcript") or ""
+            if text.strip():
+                payload = {"ok": True, "chars": len(text), "text": text,
+                           "error": None}
+            else:
+                payload = {"ok": False, "chars": 0, "error": "no-speech"}
+            self.emit("org.coucou.Voice1", "Transcribed", "(ss)",
+                      (job, json.dumps(payload, separators=(",", ":"))))
+            return False
+
+        GLib.timeout_add(int(TRANSCRIBE_SECONDS * 1000), finish)
+        invocation.return_value(GLib.Variant("(s)", (job,)))
+
+    def h_Voice1_SearchMeetings(self, params, invocation, caller):
+        query = _str_arg(params.unpack()[0], "query").strip()
+        if not query:
+            raise MockError("Invalid", "no search text")
+        needle = query.lower()
+        items = [meeting for meeting in self.voice.get("meetings") or []
+                 if needle in str(meeting.get("title") or "").lower()]
+        self.return_json(invocation, items[:20])
 
 
 def main(argv=None):

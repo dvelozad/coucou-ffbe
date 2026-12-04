@@ -73,3 +73,115 @@ function meetingLength(meeting) {
     return (Math.floor(minutes / 60) + " h "
         + (minutes % 60 === 0 ? "" : (minutes % 60) + " min")).trim();
 }
+
+/** A recording's elapsed time as m:ss (h:mm:ss after an hour). */
+function elapsedClock(seconds) {
+    var total = Math.max(0, Math.floor(Number(seconds) || 0));
+    var hours = Math.floor(total / 3600);
+    var minutes = Math.floor((total % 3600) / 60);
+    var rest = total % 60;
+    var tail = (rest < 10 ? "0" : "") + rest;
+    if (hours > 0)
+        return hours + ":" + (minutes < 10 ? "0" : "") + minutes + ":" + tail;
+    return minutes + ":" + tail;
+}
+
+// ── Contract 2.0: words, models, the shortcut, transcribed files ─────────────
+
+/** The extensions Hex's transcribe reads; the daemon enforces the same list. */
+var MEDIA_EXTENSIONS = ["wav", "m4a", "mp4", "mov", "caf", "aiff", "aif",
+    "mp3", "flac", "ogg", "oga", "opus", "webm"];
+
+/** "" when AddWord would accept it, else why not (mirrors the daemon). */
+function wordCheck(word) {
+    var value = String(word === undefined || word === null ? "" : word).trim();
+    if (value === "")
+        return "empty";
+    if (value.charAt(0) === "-")
+        return "dash";
+    if (Array.from(value).length > 200)
+        return "long";
+    for (var i = 0; i < value.length; i++) {
+        var code = value.charCodeAt(i);
+        if (code < 32 || code === 127)
+            return "control";
+    }
+    return "";
+}
+
+/** Vocabulary() rows, trimmed, without empty or duplicate terms. */
+function vocabularyRows(entries) {
+    var rows = [];
+    var seen = {};
+    (entries || []).forEach(function (entry) {
+        if (!entry || typeof entry !== "object")
+            return;
+        var term = String(entry.term || "").trim();
+        if (term === "")
+            return;
+        var key = term.toLowerCase();
+        if (seen[key] === true)
+            return;
+        seen[key] = true;
+        var sounds = Array.isArray(entry.soundsLike) ? entry.soundsLike : [];
+        rows.push({
+            term: term,
+            soundsLike: sounds.map(function (s) { return String(s).trim(); })
+                .filter(function (s) { return s !== ""; })
+        });
+    });
+    return rows;
+}
+
+/** Models() rows: what can be chosen, and what is chosen now. */
+function modelRows(models) {
+    return (models || []).filter(function (model) {
+        return model && typeof model === "object" && String(model.id || "") !== "";
+    }).map(function (model) {
+        return {
+            id: String(model.id),
+            label: String(model.name || model.id),
+            languages: Array.isArray(model.languages) ? model.languages.map(String) : [],
+            size: String(model.size || ""),
+            installed: model.installed === true,
+            selected: model.selected === true
+        };
+    });
+}
+
+/** Shortcut()'s answer, else the one Status last carried, else "". */
+function shortcutOf(shortcut, status) {
+    var direct = String(shortcut === undefined || shortcut === null ? "" : shortcut).trim();
+    if (direct !== "")
+        return direct;
+    return status ? String(status.shortcut || "").trim() : "";
+}
+
+/** Whether a picked path is one Hex can transcribe (the daemon checks again). */
+function fileLooksAudio(path) {
+    var name = String(path === undefined || path === null ? "" : path).toLowerCase();
+    var dot = name.lastIndexOf(".");
+    if (dot < 0)
+        return false;
+    return MEDIA_EXTENSIONS.indexOf(name.slice(dot + 1)) >= 0;
+}
+
+/** A Transcribed payload: the text only when the job succeeded. */
+function transcriptionResult(json) {
+    var data = null;
+    try {
+        data = JSON.parse(String(json));
+    } catch (e) {
+        data = null;
+    }
+    var ok = !!(data && data.ok === true);
+    var text = ok && typeof data.text === "string" ? data.text : "";
+    var error = data && data.error !== undefined && data.error !== null
+        ? String(data.error) : "";
+    return {
+        ok: ok,
+        chars: ok ? (Number(data.chars) || Array.from(text).length) : 0,
+        text: text,
+        error: ok ? "" : (error || "invalid")
+    };
+}

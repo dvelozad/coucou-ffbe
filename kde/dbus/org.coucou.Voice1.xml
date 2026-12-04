@@ -1,6 +1,7 @@
 <!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
  "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
-<!-- Contract 1.1. Everything voice goes through Hex (the hex command line). -->
+<!-- Contract 2.0 (CONTRACT.md, "Added in 2.0: voice"). Everything voice goes
+     through Hex (the hex command line). -->
 <node>
   <interface name="org.coucou.Voice1">
     <!-- A VoiceStatus (JSON). -->
@@ -18,6 +19,52 @@
       <arg name="json" type="s" direction="out"/>
     </method>
     <method name="CancelDictation"/>
+    <!-- Hex's vocabulary: JSON array of {term, soundsLike}. -->
+    <method name="Vocabulary">
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- Add a term, or more spellings to one Hex already has. Caller-checked. -->
+    <method name="AddWord">
+      <arg name="word" type="s" direction="in"/>
+      <arg name="added" type="b" direction="out"/>
+    </method>
+    <!-- Remove a term and its spellings. Caller-checked. -->
+    <method name="RemoveWord">
+      <arg name="word" type="s" direction="in"/>
+      <arg name="removed" type="b" direction="out"/>
+    </method>
+    <!-- Hex's transcription models: JSON array of
+         {id, name, languages, size, installed, selected}. -->
+    <method name="Models">
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- Switch the dictation model; only an installed one. Caller-checked. -->
+    <method name="SetModel">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="set" type="b" direction="out"/>
+    </method>
+    <!-- The dictation shortcut Hex has bound; "" when Hex reports none. -->
+    <method name="Shortcut">
+      <arg name="shortcut" type="s" direction="out"/>
+    </method>
+    <!-- Paste Hex's last dictation at the focus, as its own shortcut does.
+         Caller-checked. -->
+    <method name="PasteLast">
+      <arg name="pasted" type="b" direction="out"/>
+    </method>
+    <!-- Transcribe an existing audio or video file; the job id comes back at
+         once; Transcribed says how it went (no text), and Transcription(job)
+         gives the text. Caller-checked. -->
+    <method name="Transcribe">
+      <arg name="path" type="s" direction="in"/>
+      <arg name="job" type="s" direction="out"/>
+    </method>
+    <!-- Hex's ranked meeting search: JSON array of {id, title, startedAt,
+         minutes}, in its order. -->
+    <method name="SearchMeetings">
+      <arg name="query" type="s" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
     <!-- Hex's retained dictations: JSON array of {at, app, chars, words}, with
          text only when withText is true (for the Voice page). -->
     <method name="History">
@@ -47,6 +94,18 @@
     </method>
     <!-- Hex's state changed: a VoiceStatus (JSON). Never carries text. -->
     <signal name="StateChanged">
+      <arg name="json" type="s"/>
+    </signal>
+    <!-- A transcription finished: {ok, chars, text, error}. The text is only
+         there because the user picked the file; it is never logged. -->
+    <!-- The finished transcription of a job, with its text, once; kept 30
+         minutes. Caller-checked. -->
+    <method name="Transcription">
+      <arg name="job" type="s" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <signal name="Transcribed">
+      <arg name="job" type="s"/>
       <arg name="json" type="s"/>
     </signal>
   </interface>

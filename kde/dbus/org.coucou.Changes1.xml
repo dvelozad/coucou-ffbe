@@ -1,0 +1,23 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- Bus name org.coucou.Daemon, object /org/coucou/Daemon. JSON shapes: CONTRACT.md. -->
+<!-- Contract 2.0: a session's changes (CONTRACT.md, "Added in 2.0: changes"). -->
+<node>
+  <interface name="org.coucou.Changes1">
+    <!-- What changed in the session's working folder (its cwd from the
+         registry): { "root", "branch", "files", "truncated" } (JSON, see
+         CONTRACT.md "Added in 2.0: changes"). A folder outside a git repository
+         answers { "root": null, "files": [] }. Read-only git commands only. -->
+    <method name="Diff">
+      <arg name="session" type="s" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- Opens the session's folder in VS Code (`code`), or in the desktop's
+         handler when `code` is absent; a session on another machine opens it
+         through VS Code's Remote-SSH. Started detached. Caller-checked. -->
+    <method name="OpenEditor">
+      <arg name="session" type="s" direction="in"/>
+      <arg name="opened" type="b" direction="out"/>
+    </method>
+  </interface>
+</node>

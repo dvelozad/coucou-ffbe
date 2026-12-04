@@ -16,10 +16,10 @@
 //!   private to `Sessions1`, so this speaks the same socket call; see its doc);
 //! * `iface` is `org.coucou.Voice1`, a thin adapter over this object.
 //!
-//! No transcript ever reaches a log, a signal or an error: errors carry Hex's
-//! code, signals carry counts and states, and the text leaves this module only
-//! in a `StopDictation` reply (target `""` or `chat`) or into the pane the user
-//! chose.
+//! No transcript ever reaches a log or an error: errors carry Hex's code, and
+//! `StateChanged` carries counts and states. Text leaves this module only in a
+//! `StopDictation` reply (target `""` or `chat`), into the pane the user chose,
+//! or in `Transcribed` for a file the user picked to transcribe.
 
 mod deliver;
 pub mod hex;
@@ -28,7 +28,9 @@ mod iface;
 #[cfg(test)]
 mod tests;
 
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -50,6 +52,11 @@ pub const UI_ATTENTION: Duration = Duration::from_secs(30);
 
 /// The last states, kept so a test can look at what the bus would have heard.
 const RECORDED: usize = 32;
+
+/// Hex transcodes a file with the selected model; four at once is already more
+/// than one person starts, and each is a model run. A UI bug must not turn into
+/// a hundred of them.
+pub const MAX_TRANSCRIPTIONS: usize = 4;
 
 /// The running voice, so `Daemon1.Status` can report `hex.running` without
 /// taking the whole object. Set once by [`start`].
@@ -192,6 +199,17 @@ pub struct Voice {
     announced: Mutex<Option<String>>,
     /// The last announced states, for the tests.
     recorded: Mutex<Vec<String>>,
+    /// Transcriptions Hex is running now. Shared with their tasks, which clear
+    /// their id when the reply arrives.
+    jobs: Arc<Mutex<HashSet<String>>>,
+    /// Finished transcriptions waiting to be read by the UI that started them:
+    /// job -> payload with the text. The signal carries no text (anyone on the
+    /// session bus can listen); the text is fetched by a caller-checked call.
+    results: Arc<Mutex<std::collections::HashMap<String, (std::time::Instant, String)>>>,
+    next_job: AtomicU64,
+    /// What each finished transcription would have signalled, for the tests.
+    #[cfg(test)]
+    transcribed: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 impl Voice {
@@ -210,6 +228,11 @@ impl Voice {
             kick: Notify::new(),
             announced: Mutex::new(None),
             recorded: Mutex::new(Vec::new()),
+            jobs: Arc::new(Mutex::new(HashSet::new())),
+            results: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            next_job: AtomicU64::new(0),
+            #[cfg(test)]
+            transcribed: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -230,6 +253,15 @@ impl Voice {
     #[cfg(test)]
     pub(crate) fn emissions(&self) -> Vec<String> {
         self.recorded
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+    }
+
+    /// Test-only window into what `Transcribed` carried.
+    #[cfg(test)]
+    pub(crate) fn transcribed(&self) -> Vec<(String, String)> {
+        self.transcribed
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .clone()
@@ -558,6 +590,211 @@ impl Voice {
         }
     }
 
+    // ── Vocabulary, models, paste, transcribe (2.0) ──────────────────────────
+
+    /// `hex vocabulary list --json`, reduced to the contract's `Vocabulary`.
+    pub async fn vocabulary(&self) -> Result<String> {
+        self.note_ask();
+        let output = self
+            .run(vec!["vocabulary".into(), "list".into(), "--json".into()])
+            .await?;
+        if output.code != 0 {
+            return Err(command_failure(&output, "vocabulary list"));
+        }
+        let items = hex::parse_vocabulary(&output)
+            .map_err(|_| Failure::Unavailable("hex returned an unreadable vocabulary".into()))?;
+        serde_json::to_string(&items)
+            .map_err(|_| Failure::Unavailable("vocabulary could not be encoded".into()))
+    }
+
+    pub async fn add_word(&self, word: &str) -> Result<bool> {
+        self.note_ask();
+        let word = plain_argument(word, "word")?;
+        let output = self
+            .run(vec![
+                "vocabulary".into(),
+                "add".into(),
+                word,
+                "--json".into(),
+            ])
+            .await?;
+        if output.code != 0 {
+            return Err(command_failure(&output, "vocabulary add"));
+        }
+        Ok(true)
+    }
+
+    pub async fn remove_word(&self, word: &str) -> Result<bool> {
+        self.note_ask();
+        let word = plain_argument(word, "word")?;
+        let output = self
+            .run(vec![
+                "vocabulary".into(),
+                "remove".into(),
+                word,
+                "--json".into(),
+            ])
+            .await?;
+        if output.code != 0 {
+            return Err(command_failure(&output, "vocabulary remove"));
+        }
+        Ok(true)
+    }
+
+    /// `hex model list --json`: what the page can offer, and whether Hex has it.
+    pub async fn models(&self) -> Result<String> {
+        self.note_ask();
+        let output = self
+            .run(vec!["model".into(), "list".into(), "--json".into()])
+            .await?;
+        if output.code != 0 {
+            return Err(command_failure(&output, "model list"));
+        }
+        let items = hex::parse_models(&output)
+            .map_err(|_| Failure::Unavailable("hex returned an unreadable model list".into()))?;
+        serde_json::to_string(&items)
+            .map_err(|_| Failure::Unavailable("the models could not be encoded".into()))
+    }
+
+    /// `hex model use <id> --json`. Hex refuses a model it has not installed;
+    /// only an installed one is offered by the page, and Hex has the last word.
+    pub async fn set_model(&self, id: &str) -> Result<bool> {
+        self.note_ask();
+        let id = plain_argument(id, "model")?;
+        let output = self
+            .run(vec!["model".into(), "use".into(), id, "--json".into()])
+            .await?;
+        if output.code != 0 {
+            return Err(command_failure(&output, "model use"));
+        }
+        // The next Status carries the chosen model; the page should not wait a
+        // poll interval to see it.
+        self.poll().await;
+        Ok(true)
+    }
+
+    /// The dictation shortcut, read only. Hex's `status` reports the bound
+    /// shortcut; on X11 it omits the listener's list, so the stored setting is
+    /// the fallback. Never an error: a page shows "" rather than a failed read.
+    pub async fn shortcut(&self) -> String {
+        self.note_ask();
+        let known = self.lock().known.shortcut.clone();
+        if !known.is_empty() {
+            return known;
+        }
+        match self
+            .run(vec![
+                "settings".into(),
+                "get".into(),
+                "dictation_hotkey".into(),
+                "--json".into(),
+            ])
+            .await
+        {
+            Ok(output) if output.code == 0 => {
+                hex::setting_value(&output, "dictation_hotkey").unwrap_or_default()
+            }
+            Ok(output) => {
+                eprintln!(
+                    "voice: shortcut unreadable: {}",
+                    command_failure(&output, "settings get")
+                );
+                String::new()
+            }
+            Err(error) => {
+                eprintln!("voice: shortcut unreadable: {error}");
+                String::new()
+            }
+        }
+    }
+
+    /// Paste Hex's last dictation at the focus, as its own shortcut does.
+    pub async fn paste_last(&self) -> Result<bool> {
+        self.note_ask();
+        let output = self.run(vec!["paste-last".into(), "--json".into()]).await?;
+        if output.code != 0 {
+            return Err(command_failure(&output, "paste-last"));
+        }
+        Ok(true)
+    }
+
+    /// Starts `hex transcribe <file>` and answers its job id at once; the text
+    /// follows in `Transcribed(job, json)`. Caller-checked at the bus.
+    pub async fn transcribe(&self, path: &str) -> Result<String> {
+        self.note_ask();
+        let path = transcribe_file(path)?;
+        let job = format!("tr-{}", self.next_job.fetch_add(1, Ordering::Relaxed) + 1);
+        {
+            let mut jobs = self
+                .jobs
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if jobs.len() >= MAX_TRANSCRIPTIONS {
+                return Err(Failure::Unavailable(
+                    "too many transcriptions are already running".into(),
+                ));
+            }
+            jobs.insert(job.clone());
+        }
+
+        let hex = self.hex.clone();
+        let emitter = self.emitter.clone();
+        let jobs = self.jobs.clone();
+        let spawned = job.clone();
+        let results = self.results.clone();
+        #[cfg(test)]
+        let log = self.transcribed.clone();
+        tokio::spawn(async move {
+            let args = vec![
+                "transcribe".to_string(),
+                path.to_string_lossy().into_owned(),
+                "--json".to_string(),
+            ];
+            let payload = transcription_payload(hex.run(args).await);
+            jobs.lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .remove(&spawned);
+            #[cfg(test)]
+            log.lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .push((spawned.clone(), payload.clone()));
+            // The text stays here for the UI to fetch; the signal says only how it went.
+            let announced = without_text(&payload);
+            {
+                let mut kept = results.lock().unwrap_or_else(|poison| poison.into_inner());
+                kept.retain(|_, (at, _)| at.elapsed() < std::time::Duration::from_secs(1800));
+                kept.insert(spawned.clone(), (std::time::Instant::now(), payload.clone()));
+            }
+            if let Some(emitter) = &emitter {
+                if let Err(error) = iface::Voice1::transcribed(emitter, &spawned, &announced).await {
+                    eprintln!("voice: Transcribed not emitted: {error}");
+                }
+            }
+        });
+        Ok(job)
+    }
+
+    /// The finished transcription of `job`, with its text, once (contract 1.10).
+    /// Kept for 30 minutes after it finished. Caller-checked at the bus.
+    pub fn transcription(&self, job: &str) -> Result<String> {
+        let mut kept = self.results.lock().unwrap_or_else(|poison| poison.into_inner());
+        kept.remove(job)
+            .map(|(_, payload)| payload)
+            .ok_or_else(|| Failure::NotFound("no finished transcription by that id".into()))
+    }
+
+    /// `hex meetings search`, ranked, as the contract's Meeting rows.
+    pub async fn search_meetings(&self, query: &str) -> Result<String> {
+        self.note_ask();
+        let query = query.trim();
+        if query.is_empty() {
+            return Err(Failure::Invalid("no search text".into()));
+        }
+        let items = self.ranked_meetings(query, 20).await?;
+        serde_json::to_string(&items)
+            .map_err(|_| Failure::Unavailable("meetings could not be encoded".into()))
+    }
+
     // ── History and meetings ──────────────────────────────────────────────────
 
     pub async fn history(&self, query: &str, limit: u32, with_text: bool) -> Result<String> {
@@ -593,7 +830,7 @@ impl Voice {
         let items = if query.is_empty() {
             self.list_meetings(limit).await?
         } else {
-            self.search_meetings(query, limit).await?
+            self.ranked_meetings(query, limit).await?
         };
         serde_json::to_string(&items)
             .map_err(|_| Failure::Unavailable("meetings could not be encoded".into()))
@@ -620,7 +857,7 @@ impl Voice {
     /// hit and every "By meeting" line carries the meeting id. The ids select
     /// and order rows from the structured list; when the text carries no id
     /// this build recognises, the title is the only field left to match.
-    async fn search_meetings(&self, query: &str, limit: usize) -> Result<Vec<hex::MeetingItem>> {
+    async fn ranked_meetings(&self, query: &str, limit: usize) -> Result<Vec<hex::MeetingItem>> {
         let output = self
             .run(vec![
                 "meetings".into(),
@@ -715,7 +952,9 @@ impl Voice {
             }
             Err(err) => {
                 let _ = tokio::fs::remove_file(&path).await;
-                Err(Failure::Unavailable(format!("storage refused the transcript: {err:?}")))
+                Err(Failure::Unavailable(format!(
+                    "storage refused the transcript: {err:?}"
+                )))
             }
         }
     }
@@ -802,6 +1041,124 @@ impl Voice {
             .run(args)
             .await
             .map_err(|error| Failure::Unavailable(error.to_string()))
+    }
+}
+
+/// A word or a model id, as one argument Hex never has to disambiguate: not
+/// empty, not something clap would read as a flag, no control characters, and
+/// short enough for a chip.
+fn plain_argument(raw: &str, what: &str) -> Result<String> {
+    let value = raw.trim();
+    if value.is_empty() {
+        return Err(Failure::Invalid(format!("no {what}")));
+    }
+    if value.chars().count() > 200 {
+        return Err(Failure::Invalid(format!("the {what} is too long")));
+    }
+    if value.starts_with('-') {
+        return Err(Failure::Invalid(format!("a {what} cannot start with -")));
+    }
+    if value.chars().any(char::is_control) {
+        return Err(Failure::Invalid(format!(
+            "the {what} has a control character"
+        )));
+    }
+    Ok(value.to_string())
+}
+
+/// The extensions Hex's `transcribe` reads (`hex transcribe --help`): audio and
+/// video containers, nothing else. The contract names the same list.
+const MEDIA_EXTENSIONS: &[&str] = &[
+    "wav", "m4a", "mp4", "mov", "caf", "aiff", "aif", "mp3", "flac", "ogg", "oga", "opus", "webm",
+];
+
+fn audio_video(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            MEDIA_EXTENSIONS
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
+        })
+}
+
+/// The file must be one Hex can read, and it must be there now: a job that
+/// starts on a missing path can only fail later, after the UI has said "sent".
+fn transcribe_file(raw: &str) -> Result<PathBuf> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err(Failure::Invalid("no file".into()));
+    }
+    let path = PathBuf::from(raw);
+    // The daemon's own folder is not the caller's; a relative path would point
+    // at nothing the user chose.
+    if !path.is_absolute() {
+        return Err(Failure::Invalid("the file must be an absolute path".into()));
+    }
+    if !audio_video(&path) {
+        return Err(Failure::Invalid(
+            "the file is not audio or video Hex can read".into(),
+        ));
+    }
+    match std::fs::metadata(&path) {
+        Ok(metadata) if metadata.is_file() => Ok(path),
+        Ok(_) => Err(Failure::Invalid("that path is not a regular file".into())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(Failure::NotFound("no such file".into()))
+        }
+        Err(_) => Err(Failure::Invalid("the file cannot be read".into())),
+    }
+}
+
+/// The payload as the signal carries it: everything but the text.
+fn without_text(payload: &str) -> String {
+    match serde_json::from_str::<serde_json::Value>(payload) {
+        Ok(mut value) => {
+            if let Some(map) = value.as_object_mut() {
+                map.remove("text");
+            }
+            value.to_string()
+        }
+        Err(_) => json!({ "ok": false, "chars": 0, "error": "unreadable" }).to_string(),
+    }
+}
+
+/// One `Transcribed` payload. The text is here because the caller asked for a
+/// file the user picked; it is never logged.
+fn transcription_payload(result: std::result::Result<hex::Output, hex::Error>) -> String {
+    match result {
+        Ok(output) if output.code == 0 => match hex::transcript_text(&output) {
+            Some(text) if !text.trim().is_empty() => json!({
+                "ok": true,
+                "chars": text.chars().count(),
+                "text": text,
+                "error": null,
+            })
+            .to_string(),
+            _ => json!({ "ok": false, "chars": 0, "error": "no-speech" }).to_string(),
+        },
+        Ok(output) => json!({
+            "ok": false,
+            "chars": 0,
+            "error": hex_error_code(&output),
+        })
+        .to_string(),
+        Err(error) => json!({
+            "ok": false,
+            "chars": 0,
+            "error": hex_failure_code(&error),
+        })
+        .to_string(),
+    }
+}
+
+/// A short code for a Hex process that never answered. The kind only: the
+/// error's Display never carries a path or a transcript.
+fn hex_failure_code(error: &hex::Error) -> &'static str {
+    match error {
+        hex::Error::Missing => "hex-missing",
+        hex::Error::Timeout => "hex-timeout",
+        hex::Error::Io(_) => "hex-io",
     }
 }
 

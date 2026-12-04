@@ -1,24 +1,73 @@
 // i18n is injected by Plasma, so it is not declared in this file.
 // qmllint disable unqualified
-// Voice: Hex's state, the dictations Hex kept, and the recorded meetings that
-// can be saved into a project. Dictation text stays hidden until a row is
-// expanded: it is the user's speech, not something to display by default.
+// Voice: everything Hex can do on one page. A large dictation button (idle,
+// recording with a pulse, transcribing), where its text goes and the shortcut;
+// the dictations Hex kept (copy a line, paste the last one); Words (Hex's
+// vocabulary); Meetings (record, list, search, send one to a project); the
+// model; and a file to transcribe, with its text and a Copy button.
+//
+// The 2.0 calls live in VoiceExtras, which talks through Daemon.call: this page
+// keeps only what it shows. Dictation text and transcribed text are the user's:
+// they are shown when asked for, copied on a click, and never logged.
 pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as Controls
+import QtQuick.Dialogs as Dialogs
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
 import "../code/voice.js" as Voice
 import "../code/logic.js" as Logic
+import "../code/drop.js" as Drop
 
 Item {
     id: voice
 
     property var daemon: null
+    // The popup passes these on other pages; the defaults keep this page whole
+    // until main.qml is changed to pass them here as well.
+    property bool playing: true
+    property string animationLevel: "full"
+
+    // Where the next dictation's text goes: "" is Hex's own paste at the focus.
+    property string target: ""
+    // recent dictations: the text is fetched only when one is opened or copied.
     property var expanded: ({})
+    property string copyAfter: ""
+    property bool copied: false
+    // Vocabulary: the terms Hex knows, the draft, and the term whose removal
+    // has been asked once.
+    property var words: []
+    property bool wordsLoaded: false
+    property string wordDraft: ""
+    property string removing: ""
+    // Model: Hex's list, and the one a click is switching to.
+    property var models: []
+    property bool modelsLoaded: false
+    property string choosingModel: ""
+    // The dictation shortcut, from Shortcut() with Status as the fallback.
+    property string shortcut: ""
+    // "unknown" | "ok" | "absent": a daemon without the 2.0 methods hides the
+    // sections that cannot work rather than showing three broken ones.
+    property string extrasState: "unknown"
+    // Meetings: Hex's ranked search, as opposed to the plain list Meetings().
+    property string meetingQuery: ""
+    property var meetingResults: []
+    property bool searched: false
+    property bool searching: false
     property int projectIndex: 0
+    // A picked file and its job's result.
+    property string transcribePath: ""
+    property string transcribeJob: ""
+    property bool transcribing: false
+    property string transcribedText: ""
+    property string transcribedError: ""
+    property int transcribedChars: 0
+    property bool pasted: false
+    // The page's own sentence for a failed call; the daemon's own error is the
+    // `voiceError` band the data layer already holds.
+    property string pageError: ""
 
     signal back()
 
@@ -28,6 +77,46 @@ Item {
     readonly property var projects: (daemon !== null ? daemon.storageProjects : []).filter(
         function (p) { return p && String(p.id || "") !== ""; })
     readonly property bool hexRunning: Voice.hexRunning(voice.status)
+    readonly property string phase: Voice.stateOf(voice.status)
+    readonly property string meetingState: String(
+        voice.status.meeting ? voice.status.meeting.state || "idle" : "idle")
+    readonly property bool meetingBusy: voice.meetingState !== "idle"
+    readonly property bool meetingRecording: voice.meetingState === "recording"
+    readonly property var shownMeetings: voice.searched ? voice.meetingResults : voice.meetings
+    readonly property string meetingLine: {
+        const meeting = voice.status.meeting || {};
+        const state = String(meeting.state || "idle");
+        if (state === "idle")
+            return i18n("No meeting is recording.");
+        const parts = [];
+        if (String(meeting.title || "") !== "")
+            parts.push(String(meeting.title));
+        parts.push(state);
+        if (meeting.elapsedSeconds !== null && meeting.elapsedSeconds !== undefined)
+            parts.push(Voice.elapsedClock(meeting.elapsedSeconds));
+        return parts.join(" · ");
+    }
+    // The page is as tall as what it shows, like NewSessionPage.
+    readonly property real wantedHeight: body.implicitHeight + Kirigami.Units.largeSpacing * 2
+
+    function note(fields) {
+        if (voice.daemon !== null)
+            voice.daemon.note(fields);
+    }
+
+    function failed(where, name, message) {
+        const error = String(name === undefined || name === null ? "" : name);
+        if (voice.daemon !== null
+                && (voice.daemon.isUnknownInterface(name, message)
+                    || error.indexOf("UnknownMethod") >= 0)) {
+            voice.extrasState = "absent";
+            return;
+        }
+        voice.pageError = String(message || name || "");
+        voice.note({ ev: "voice_page_error", where: where, error: String(name || "?") });
+    }
+
+    // ── Recent ───────────────────────────────────────────────────────────────
 
     function toggle(entry) {
         const key = String(entry.key || "");
@@ -37,8 +126,7 @@ Item {
         const opening = next[key] !== true;
         next[key] = opening;
         voice.expanded = next;
-        if (opening && voice.daemon !== null
-                && voice.daemon.dictationText[key] === undefined)
+        if (opening && voice.daemon !== null && voice.daemon.dictationText[key] === undefined)
             voice.daemon.voiceHistory(true);
     }
 
@@ -49,12 +137,438 @@ Item {
         return text === undefined ? "" : String(text);
     }
 
+    function copyText(text) {
+        clipboard.text = String(text === undefined || text === null ? "" : text);
+        clipboard.selectAll();
+        clipboard.copy();
+        voice.copied = true;
+        copiedTimer.restart();
+    }
+
+    /** Copy a line: read its text first when only counts are held. */
+    function copyEntry(entry) {
+        const text = voice.textFor(entry);
+        if (text !== "") {
+            voice.copyText(text);
+            return;
+        }
+        voice.copyAfter = String(entry.key || "");
+        if (voice.expanded[voice.copyAfter] !== true)
+            voice.toggle(entry);
+    }
+
+    function afterTextLoaded() {
+        if (voice.copyAfter === "" || voice.daemon === null)
+            return;
+        const text = voice.daemon.dictationText[voice.copyAfter];
+        if (text === undefined || String(text) === "")
+            return;
+        voice.copyText(String(text));
+        voice.copyAfter = "";
+    }
+
+    function pasteLast() {
+        voice.pageError = "";
+        extras.pasteLast(function () {
+            voice.pasted = true;
+            pastedTimer.restart();
+        }, function (name, message) {
+            voice.failed("paste_last", name, message);
+        });
+    }
+
+    // ── Dictation ────────────────────────────────────────────────────────────
+
+    function dictate() {
+        if (voice.daemon === null)
+            return;
+        if (voice.phase === "recording") {
+            voice.daemon.stopDictation();
+            return;
+        }
+        if (voice.phase !== "idle" || !voice.hexRunning)
+            return;
+        voice.pageError = "";
+        extras.startDictation(voice.target, function () {
+            voice.note({ ev: "dictation", state: "recording",
+                         target: Voice.targetKind(voice.target) });
+            if (voice.daemon !== null)
+                voice.daemon.loadVoice();
+        }, function (name, message) {
+            voice.failed("start_dictation", name, message);
+        });
+    }
+
+    function stateText() {
+        if (voice.phase === "recording")
+            return i18n("Listening — tap to stop");
+        if (voice.phase === "transcribing")
+            return i18n("Transcribing…");
+        return i18n("Speak");
+    }
+
+    function stateNote() {
+        if (voice.phase === "recording")
+            return i18n("Hex is recording; stopping pastes or types the text.");
+        if (voice.phase === "transcribing")
+            return i18n("Hex is turning the recording into text.");
+        return voice.target === "chat"
+            ? i18n("The text becomes a chat turn.")
+            : i18n("Hex pastes the text at the cursor when you stop.");
+    }
+
+    // ── Words ────────────────────────────────────────────────────────────────
+
+    function wordProblem() {
+        const check = Voice.wordCheck(voice.wordDraft);
+        if (check === "empty")
+            return "";
+        if (check === "dash")
+            return i18n("A word cannot start with a dash.");
+        if (check === "long")
+            return i18n("That word is too long (200 characters at most).");
+        if (check === "control")
+            return i18n("A word cannot contain a line break or a control character.");
+        return "";
+    }
+
+    function reloadWords() {
+        extras.vocabulary(function (entries) {
+            voice.words = Voice.vocabularyRows(entries);
+            voice.wordsLoaded = true;
+        }, function (name, message) {
+            voice.wordsLoaded = true;
+            voice.failed("vocabulary", name, message);
+        });
+    }
+
+    function addWord() {
+        if (Voice.wordCheck(voice.wordDraft) !== "")
+            return;
+        const term = voice.wordDraft.trim();
+        voice.pageError = "";
+        extras.addWord(term, function () {
+            voice.wordDraft = "";
+            wordField.text = "";
+            voice.reloadWords();
+        }, function (name, message) {
+            voice.failed("add_word", name, message);
+        });
+    }
+
+    function removeWord(term) {
+        if (voice.removing !== term) {
+            voice.removing = term;
+            return;
+        }
+        voice.removing = "";
+        voice.pageError = "";
+        extras.removeWord(term, function () {
+            voice.reloadWords();
+        }, function (name, message) {
+            voice.failed("remove_word", name, message);
+        });
+    }
+
+    // ── Models ───────────────────────────────────────────────────────────────
+
+    function reloadModels() {
+        extras.models(function (rows) {
+            voice.models = Voice.modelRows(rows);
+            voice.modelsLoaded = true;
+        }, function (name, message) {
+            voice.modelsLoaded = true;
+            voice.failed("models", name, message);
+        });
+    }
+
+    function chooseModel(id) {
+        if (voice.choosingModel !== "" || voice.phase !== "idle" || voice.daemon === null)
+            return;
+        voice.choosingModel = String(id);
+        voice.pageError = "";
+        extras.setModel(String(id), function () {
+            voice.choosingModel = "";
+            voice.daemon.loadVoice();
+            voice.reloadModels();
+        }, function (name, message) {
+            voice.choosingModel = "";
+            voice.failed("set_model", name, message);
+        });
+    }
+
+    function reloadShortcut() {
+        extras.shortcut(function (text) {
+            voice.shortcut = Voice.shortcutOf(text, voice.status);
+        }, function () {
+            voice.shortcut = Voice.shortcutOf("", voice.status);
+        });
+    }
+
+    // ── Meetings ─────────────────────────────────────────────────────────────
+
+    function recordMeeting() {
+        voice.pageError = "";
+        extras.recordMeeting(function () {
+            if (voice.daemon !== null)
+                voice.daemon.loadVoice();
+        }, function (name, message) {
+            voice.failed("record_meeting", name, message);
+        });
+    }
+
+    function stopMeeting() {
+        voice.pageError = "";
+        extras.stopMeeting(function () {
+            if (voice.daemon !== null)
+                voice.daemon.loadVoice();
+        }, function (name, message) {
+            voice.failed("stop_meeting", name, message);
+        });
+    }
+
+    function searchMeetings(text) {
+        const query = String(text === undefined ? meetingSearchField.text : text).trim();
+        if (query === "" || voice.searching)
+            return;
+        voice.searching = true;
+        voice.pageError = "";
+        extras.searchMeetings(query, function (rows) {
+            voice.searching = false;
+            voice.meetingResults = rows.map(Voice.meetingRow);
+            voice.searched = true;
+        }, function (name, message) {
+            voice.searching = false;
+            voice.failed("meeting_search", name, message);
+        });
+    }
+
+    function clearSearch() {
+        meetingSearchField.text = "";
+        voice.meetingQuery = "";
+        voice.meetingResults = [];
+        voice.searched = false;
+    }
+
     function saveMeeting(meetingId) {
         if (voice.daemon === null || voice.projects.length === 0)
             return;
-        const at = Math.max(0, Math.min(voice.projectIndex, voice.projects.length - 1));
+        const at = Math.max(0, Math.min(projectIndex, voice.projects.length - 1));
         voice.daemon.meetingToProject(String(meetingId),
-                                     String(voice.projects[at].id));
+                                      String(voice.projects[at].id));
+    }
+
+    // ── Transcribe a file ────────────────────────────────────────────────────
+
+    function pickTranscribeFile(url) {
+        const path = Drop.pathFromUrl(url);
+        if (path === "")
+            return;
+        if (!Voice.fileLooksAudio(path)) {
+            voice.transcribedText = "";
+            voice.transcribedError = "not-media";
+            return;
+        }
+        voice.transcribePath = path;
+        voice.startTranscribe();
+    }
+
+    function startTranscribe() {
+        const path = voice.transcribePath;
+        if (path === "" || voice.transcribing)
+            return;
+        voice.pageError = "";
+        voice.transcribedText = "";
+        voice.transcribedError = "";
+        voice.transcribedChars = 0;
+        voice.transcribeJob = "";
+        voice.transcribing = true;
+        extras.transcribe(path, function (job) {
+            voice.transcribeJob = String(job || "");
+        }, function (name, message) {
+            voice.transcribing = false;
+            voice.transcribedError = String(message || name || "invalid");
+            voice.failed("transcribe", name, message);
+        });
+    }
+
+    function onTranscribed(job, json) {
+        // Another surface's job is not this page's result. A job that failed
+        // instantly can signal before its method reply has named it, so a
+        // signal while this page is waiting and has no id yet is taken as ours.
+        if (voice.transcribeJob === "") {
+            if (!voice.transcribing)
+                return;
+            voice.transcribeJob = String(job);
+        } else if (String(job) !== voice.transcribeJob) {
+            return;
+        }
+        const result = Voice.transcriptionResult(json);
+        voice.transcribing = false;
+        voice.transcribedText = result.text;
+        voice.transcribedChars = result.chars;
+        voice.transcribedError = result.ok ? "" : result.error;
+        voice.note({ ev: "transcribe", state: "done", ok: result.ok,
+                     chars: result.chars });
+    }
+
+    function transcribeError(code) {
+        const name = String(code === undefined || code === null ? "" : code);
+        if (name === "")
+            return "";
+        if (name === "not-media")
+            return i18n("That file is not audio or video Hex can read.");
+        if (name === "no-speech")
+            return i18n("No speech was heard in that file.");
+        if (name === "hex-timeout")
+            return i18n("Hex took longer than 30 minutes, so the job was stopped.");
+        if (name === "hex-missing")
+            return i18n("Hex is not installed on this computer.");
+        if (name === "hex-io")
+            return i18n("Hex could not read that file.");
+        // A bus error's sentence is the daemon's own and is safe to show.
+        if (name.indexOf(" ") >= 0)
+            return name;
+        return i18n("Hex could not transcribe it: %1", name);
+    }
+
+    // ── The page's own bus and clipboard ─────────────────────────────────────
+
+    VoiceExtras {
+        id: extras
+        daemon: voice.daemon
+    }
+
+    Connections {
+        target: extras
+        function onTranscribed(job, json) { voice.onTranscribed(job, json) }
+        function onFailed(where, name, message) { voice.failed(where, name, message) }
+    }
+
+    Connections {
+        target: voice.daemon
+        function onDictationTextChanged() { voice.afterTextLoaded() }
+    }
+
+    // Copying needs a TextEdit to own the selection; it is never shown.
+    TextEdit {
+        id: clipboard
+        visible: false
+        width: 1
+        height: 1
+    }
+
+    Timer {
+        id: copiedTimer
+        interval: 1800
+        onTriggered: voice.copied = false
+    }
+
+    Timer {
+        id: pastedTimer
+        interval: 2200
+        onTriggered: voice.pasted = false
+    }
+
+    // A UI that asked within 30 s keeps the daemon's fast poll; this keeps it
+    // asking while the page is on screen, so a shortcut dictation shows at once.
+    Timer {
+        interval: 20000
+        repeat: true
+        running: voice.visible && voice.daemon !== null && voice.daemon.registered
+        onTriggered: {
+            if (voice.daemon !== null)
+                voice.daemon.loadVoice();
+        }
+    }
+
+    Dialogs.FileDialog {
+        id: transcriber
+        title: i18n("Choose an audio or video file")
+        fileMode: Dialogs.FileDialog.OpenFile
+        nameFilters: [
+            i18n("Audio and video (%1)", "*.wav *.m4a *.mp4 *.mov *.caf *.aiff *.aif *.mp3 *.flac *.ogg *.oga *.opus *.webm"),
+            i18n("All files (%1)", "*")
+        ]
+        onAccepted: voice.pickTranscribeFile(selectedFile)
+    }
+
+    Component.onCompleted: {
+        if (voice.daemon !== null) {
+            voice.daemon.loadVoice();
+            voice.reloadWords();
+            voice.reloadModels();
+            voice.reloadShortcut();
+        }
+    }
+
+    // A choice among a few: a chip, lit when it is the one (as NewSessionPage).
+    component Choice: Rectangle {
+        id: choice
+        property string label: ""
+        property string note: ""
+        property bool on: false
+        property bool usable: true
+        signal picked()
+        width: choiceRow.implicitWidth + Kirigami.Units.largeSpacing * 1.6
+        height: Math.round(Kirigami.Units.gridUnit * 1.6)
+        radius: height / 2
+        opacity: choice.usable ? 1 : 0.4
+        color: choice.on ? Qt.alpha("#f5c542", 0.22)
+             : choiceHover.hovered && choice.usable ? Qt.alpha(Kirigami.Theme.textColor, 0.14) : Qt.alpha(Kirigami.Theme.textColor, 0.06)
+        border.width: choice.on ? 1.5 : 1
+        border.color: choice.on ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.16)
+        Behavior on color { ColorAnimation { duration: 120 } }
+        Row {
+            id: choiceRow
+            anchors.centerIn: parent
+            spacing: 5
+            Text {
+                text: choice.label
+                color: Kirigami.Theme.textColor
+                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.7)
+                font.weight: choice.on ? Font.Bold : Font.Normal
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            Text {
+                visible: choice.note !== ""
+                text: choice.note
+                color: Kirigami.Theme.textColor
+                opacity: 0.5
+                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.58)
+                anchors.verticalCenter: parent.verticalCenter
+            }
+        }
+        HoverHandler { id: choiceHover; cursorShape: choice.usable ? Qt.PointingHandCursor : Qt.ArrowCursor }
+        TapHandler { onTapped: if (choice.usable) choice.picked() }
+        Accessible.role: Accessible.RadioButton
+        Accessible.name: choice.label
+        Accessible.checked: choice.on
+    }
+
+    // A step's name, as the game's menu headers are.
+    component Step: RowLayout {
+        property string label: ""
+        Layout.fillWidth: true
+        Layout.topMargin: Kirigami.Units.smallSpacing
+        spacing: Kirigami.Units.smallSpacing
+        Text {
+            text: parent.label
+            color: "#f5c542"
+            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.62)
+            font.weight: Font.Bold
+            font.capitalization: Font.AllUppercase
+            font.letterSpacing: 0.8
+        }
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: 1
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: Qt.alpha("#f5c542", 0.6) }
+                GradientStop { position: 1; color: Qt.alpha("#f5c542", 0.05) }
+            }
+        }
     }
 
     Controls.ScrollView {
@@ -62,6 +576,7 @@ Item {
         Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
 
         ColumnLayout {
+            id: body
             width: parent.width
             spacing: Kirigami.Units.smallSpacing
 
@@ -110,21 +625,177 @@ Item {
                 }
             }
 
+            // ── Dictate ─────────────────────────────────────────────────────
+            Step { label: i18n("Dictate") }
+
+            Rectangle {
+                id: dictateButton
+                Layout.fillWidth: true
+                implicitHeight: Math.round(Kirigami.Units.gridUnit * 5.2)
+                radius: 12
+                readonly property bool recording: voice.phase === "recording"
+                readonly property bool live: voice.hexRunning && voice.phase !== "transcribing"
+                opacity: voice.hexRunning ? 1 : 0.55
+                border.width: 2
+                border.color: dictateButton.recording ? "#ffd7d7" : "#fff2b8"
+                scale: dictateTap.pressed && dictateButton.live ? 0.985 : 1
+                Behavior on scale { NumberAnimation { duration: 80 } }
+                gradient: Gradient {
+                    GradientStop {
+                        position: 0
+                        color: dictateButton.recording ? "#ff7a7a"
+                             : dictateHover.hovered && dictateButton.live ? "#ffe07a" : "#f7d060"
+                    }
+                    GradientStop { position: 0.55; color: dictateButton.recording ? "#e0484c" : "#d9a02a" }
+                    GradientStop { position: 1; color: dictateButton.recording ? "#a01f28" : "#b97c0a" }
+                }
+
+                Rectangle {
+                    id: mic
+                    x: Kirigami.Units.gridUnit * 1.4
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.round(Kirigami.Units.gridUnit * 3.1)
+                    height: width
+                    radius: width / 2
+                    color: dictateButton.recording
+                           ? Qt.alpha("#ffffff", 0.2) : Qt.alpha("#2a1c00", 0.12)
+
+                    Canvas {
+                        id: micArt
+                        anchors.centerIn: parent
+                        width: Math.round(parent.width * 0.54)
+                        height: width
+                        property color ink: dictateButton.recording ? "#fff3f3" : "#2a1c00"
+                        onInkChanged: requestPaint()
+                        onPaint: {
+                            const c = getContext("2d"), w = width;
+                            c.reset();
+                            c.strokeStyle = micArt.ink;
+                            c.lineWidth = Math.max(1.8, w * 0.09);
+                            c.lineCap = "round";
+                            c.lineJoin = "round";
+                            // The capsule.
+                            c.beginPath();
+                            c.moveTo(w * 0.36, w * 0.24);
+                            c.arcTo(w * 0.36, w * 0.1, w * 0.5, w * 0.1, w * 0.14);
+                            c.lineTo(w * 0.64, w * 0.1);
+                            c.arcTo(w * 0.64, w * 0.1, w * 0.64, w * 0.24, w * 0.14);
+                            c.lineTo(w * 0.64, w * 0.46);
+                            c.arcTo(w * 0.64, w * 0.6, w * 0.5, w * 0.6, w * 0.14);
+                            c.lineTo(w * 0.36, w * 0.6);
+                            c.arcTo(w * 0.36, w * 0.6, w * 0.36, w * 0.46, w * 0.14);
+                            c.closePath();
+                            c.stroke();
+                            // The cradle and the stand.
+                            c.beginPath();
+                            c.arc(w * 0.5, w * 0.44, w * 0.3, 0, Math.PI);
+                            c.moveTo(w * 0.5, w * 0.74);
+                            c.lineTo(w * 0.5, w * 0.9);
+                            c.moveTo(w * 0.34, w * 0.9);
+                            c.lineTo(w * 0.66, w * 0.9);
+                            c.stroke();
+                        }
+                    }
+                }
+
+                // The recording pulse. Hex's status has no audio level to drive
+                // it from, so it is a heartbeat, not a meter.
+                Rectangle {
+                    anchors.centerIn: mic
+                    width: mic.width
+                    height: mic.width
+                    radius: width / 2
+                    color: "transparent"
+                    border.width: 2
+                    border.color: "#fff2b8"
+                    visible: dictateButton.recording
+                    SequentialAnimation on scale {
+                        running: dictateButton.recording && voice.playing
+                                 && voice.animationLevel !== "off"
+                        loops: Animation.Infinite
+                        NumberAnimation { from: 1; to: 1.55; duration: 850; easing.type: Easing.OutQuad }
+                        NumberAnimation { from: 1.55; to: 1; duration: 0 }
+                    }
+                    SequentialAnimation on opacity {
+                        running: dictateButton.recording && voice.playing
+                                 && voice.animationLevel !== "off"
+                        loops: Animation.Infinite
+                        NumberAnimation { from: 0.9; to: 0; duration: 850 }
+                        NumberAnimation { from: 0; to: 0.9; duration: 0 }
+                    }
+                }
+
+                ColumnLayout {
+                    anchors.left: mic.right
+                    anchors.leftMargin: Kirigami.Units.largeSpacing
+                    anchors.right: parent.right
+                    anchors.rightMargin: Kirigami.Units.largeSpacing
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 2
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: voice.stateText()
+                        color: dictateButton.recording ? "#fff3f3" : "#2a1c00"
+                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.95)
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: voice.stateNote()
+                        color: dictateButton.recording ? "#ffe3e3" : "#3a2a05"
+                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.66)
+                        wrapMode: Text.Wrap
+                    }
+                }
+
+                HoverHandler {
+                    id: dictateHover
+                    cursorShape: dictateButton.live ? Qt.PointingHandCursor : Qt.ArrowCursor
+                }
+                TapHandler {
+                    id: dictateTap
+                    onTapped: if (dictateButton.live || dictateButton.recording) voice.dictate()
+                }
+                Accessible.role: Accessible.Button
+                Accessible.name: voice.stateText()
+            }
+
+            // Where the text goes, and the shortcut that starts it anywhere.
+            Flow {
+                Layout.fillWidth: true
+                spacing: Kirigami.Units.smallSpacing
+
+                Choice {
+                    label: i18n("At the cursor")
+                    on: voice.target === ""
+                    usable: voice.phase === "idle"
+                    onPicked: voice.target = ""
+                }
+                Choice {
+                    label: i18n("To the chat")
+                    on: voice.target === "chat"
+                    usable: voice.phase === "idle"
+                    onPicked: voice.target = "chat"
+                }
+                PlasmaComponents.Button {
+                    visible: voice.phase === "recording"
+                    text: i18n("Cancel")
+                    icon.name: "dialog-cancel"
+                    onClicked: {
+                        if (voice.daemon !== null)
+                            voice.daemon.cancelDictation();
+                    }
+                }
+            }
+
             PlasmaComponents.Label {
                 Layout.fillWidth: true
-                visible: voice.daemon !== null && voice.hexRunning
-                text: {
-                    const parts = [];
-                    parts.push(i18n("Hex is running"));
-                    if (String(voice.status.model || "") !== "")
-                        parts.push(String(voice.status.model));
-                    if (String(voice.status.shortcut || "") !== "")
-                        parts.push(i18n("Key: %1", String(voice.status.shortcut)));
-                    if (String(voice.status.state || "idle") !== "idle")
-                        parts.push(String(voice.status.state));
-                    return parts.join(" · ");
-                }
-                opacity: 0.75
+                text: voice.shortcut !== ""
+                      ? i18n("Shortcut: %1", voice.shortcut)
+                      : i18n("Hex does not report its dictation shortcut here.")
+                opacity: 0.7
                 wrapMode: Text.Wrap
             }
 
@@ -136,11 +807,38 @@ Item {
                 wrapMode: Text.Wrap
             }
 
-            // ── Recent dictations ────────────────────────────────────────────
-            PlasmaComponents.Label {
+            Notice {
                 Layout.fillWidth: true
-                text: i18n("Recent dictations")
-                font.bold: true
+                visible: voice.pageError !== ""
+                kind: "error"
+                text: voice.pageError
+            }
+
+            // ── Recent ──────────────────────────────────────────────────────
+            Step { label: i18n("Recent") }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Kirigami.Units.smallSpacing
+
+                PlasmaComponents.Button {
+                    text: i18n("Paste last at the cursor")
+                    icon.name: "edit-paste"
+                    enabled: voice.daemon !== null && voice.hexRunning
+                             && voice.phase === "idle" && voice.extrasState !== "absent"
+                    onClicked: voice.pasteLast()
+                }
+                PlasmaComponents.Label {
+                    visible: voice.pasted
+                    text: i18n("Pasted")
+                    color: Kirigami.Theme.positiveTextColor
+                }
+                PlasmaComponents.Label {
+                    visible: voice.copied
+                    text: i18n("Copied")
+                    color: Kirigami.Theme.positiveTextColor
+                }
+                Item { Layout.fillWidth: true }
             }
 
             PlasmaComponents.Label {
@@ -178,6 +876,12 @@ Item {
                                 return parts.join(" · ");
                             }
                             elide: Text.ElideRight
+                        }
+                        PlasmaComponents.ToolButton {
+                            icon.name: "edit-copy"
+                            text: i18n("Copy")
+                            display: PlasmaComponents.AbstractButton.IconOnly
+                            onClicked: voice.copyEntry(dictation.modelData)
                         }
                         PlasmaComponents.Button {
                             text: voice.expanded[String(dictation.modelData.key || "")] === true
@@ -218,31 +922,206 @@ Item {
                 }
             }
 
-            // ── Meetings ─────────────────────────────────────────────────────
+            // ── Words ──────────────────────────────────────────────────────
+            Step {
+                label: i18n("Words")
+                visible: voice.extrasState !== "absent"
+            }
             PlasmaComponents.Label {
                 Layout.fillWidth: true
-                text: i18n("Meetings")
-                font.bold: true
+                visible: voice.extrasState !== "absent"
+                text: i18n("Names Hex should know: people, products, projects. It hears them better once they are here.")
+                opacity: 0.7
+                wrapMode: Text.Wrap
+            }
+            PlasmaComponents.Label {
+                Layout.fillWidth: true
+                visible: voice.extrasState !== "absent" && !voice.wordsLoaded
+                text: i18n("Reading the words…")
+                opacity: 0.6
+            }
+            PlasmaComponents.Label {
+                Layout.fillWidth: true
+                visible: voice.extrasState !== "absent" && voice.wordsLoaded
+                         && voice.words.length === 0
+                text: i18n("No words yet; add a name below.")
+                opacity: 0.6
+            }
+            Flow {
+                Layout.fillWidth: true
+                visible: voice.extrasState !== "absent"
+                spacing: Kirigami.Units.smallSpacing
+
+                Repeater {
+                    model: voice.words
+
+                    Rectangle {
+                        id: wordChip
+                        required property var modelData
+                        readonly property bool sure: voice.removing === modelData.term
+                        width: wordRow.implicitWidth + Kirigami.Units.smallSpacing * 2
+                        height: wordRow.implicitHeight + Kirigami.Units.smallSpacing / 2
+                        radius: height / 2
+                        color: wordChip.sure ? Qt.alpha("#e0484c", 0.18)
+                             : Qt.alpha(Kirigami.Theme.textColor, 0.07)
+                        border.width: 1
+                        border.color: wordChip.sure ? "#e0484c"
+                                    : Qt.alpha(Kirigami.Theme.textColor, 0.14)
+
+                        RowLayout {
+                            id: wordRow
+                            anchors.centerIn: parent
+                            spacing: 2
+                            Text {
+                                text: wordChip.modelData.term
+                                color: Kirigami.Theme.textColor
+                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.7)
+                                font.weight: Font.DemiBold
+                            }
+                            Text {
+                                visible: wordChip.modelData.soundsLike.length > 0
+                                text: wordChip.modelData.soundsLike.join(", ")
+                                color: Kirigami.Theme.textColor
+                                opacity: 0.5
+                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.58)
+                                elide: Text.ElideRight
+                            }
+                            PlasmaComponents.ToolButton {
+                                readonly property bool sure: wordChip.sure
+                                icon.name: sure ? "" : "dialog-close"
+                                text: sure ? i18n("Remove?") : i18n("Remove")
+                                display: sure ? PlasmaComponents.AbstractButton.TextOnly
+                                              : PlasmaComponents.AbstractButton.IconOnly
+                                onClicked: voice.removeWord(wordChip.modelData.term)
+                            }
+                        }
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: voice.extrasState !== "absent"
+                spacing: Kirigami.Units.smallSpacing
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: Math.round(Kirigami.Units.gridUnit * 2.1)
+                    radius: 8
+                    color: Qt.alpha(Kirigami.Theme.textColor, 0.06)
+                    border.width: wordField.activeFocus ? 1.5 : 1
+                    border.color: wordField.activeFocus ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.2)
+
+                    Controls.TextField {
+                        id: wordField
+                        anchors.fill: parent
+                        anchors.leftMargin: Kirigami.Units.largeSpacing
+                        anchors.rightMargin: Kirigami.Units.smallSpacing
+                        background: null
+                        verticalAlignment: TextInput.AlignVCenter
+                        color: Kirigami.Theme.textColor
+                        placeholderTextColor: Qt.alpha(Kirigami.Theme.textColor, 0.45)
+                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.7)
+                        placeholderText: i18n("A name Hex should know")
+                        onTextChanged: voice.wordDraft = text
+                        onAccepted: voice.addWord()
+                    }
+                }
+                PlasmaComponents.Button {
+                    text: i18n("Add")
+                    icon.name: "list-add"
+                    enabled: Voice.wordCheck(voice.wordDraft) === ""
+                    onClicked: voice.addWord()
+                }
+            }
+            PlasmaComponents.Label {
+                Layout.fillWidth: true
+                visible: voice.extrasState !== "absent" && voice.wordProblem() !== ""
+                text: voice.wordProblem()
+                color: Kirigami.Theme.negativeTextColor
+                wrapMode: Text.Wrap
             }
 
-            PlasmaComponents.Label {
+            // ── Meetings ───────────────────────────────────────────────────
+            Step { label: i18n("Meetings") }
+
+            RowLayout {
                 Layout.fillWidth: true
-                visible: String(voice.status.meeting
-                                ? voice.status.meeting.state : "idle") === "recording"
-                text: {
-                    const meeting = voice.status.meeting || {};
-                    return i18n("Recording: %1", String(meeting.title || ""));
+                spacing: Kirigami.Units.smallSpacing
+
+                PlasmaComponents.Button {
+                    text: voice.meetingRecording ? i18n("Stop the meeting")
+                                                 : i18n("Record a meeting")
+                    icon.name: voice.meetingRecording ? "media-playback-stop" : "media-record"
+                    enabled: voice.hexRunning
+                             && (voice.meetingRecording || !voice.meetingBusy)
+                    onClicked: voice.meetingRecording ? voice.stopMeeting() : voice.recordMeeting()
                 }
-                color: Kirigami.Theme.negativeTextColor
+                PlasmaComponents.Label {
+                    Layout.fillWidth: true
+                    text: voice.meetingLine
+                    opacity: voice.meetingBusy ? 1 : 0.7
+                    color: voice.meetingRecording ? Kirigami.Theme.negativeTextColor
+                                                  : Kirigami.Theme.textColor
+                    wrapMode: Text.Wrap
+                }
             }
 
             RowLayout {
                 Layout.fillWidth: true
-                visible: voice.meetings.length > 0 && voice.projects.length > 0
+                spacing: Kirigami.Units.smallSpacing
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: Math.round(Kirigami.Units.gridUnit * 2.1)
+                    radius: 8
+                    color: Qt.alpha(Kirigami.Theme.textColor, 0.06)
+                    border.width: meetingSearchField.activeFocus ? 1.5 : 1
+                    border.color: meetingSearchField.activeFocus ? "#f5c542"
+                                  : Qt.alpha(Kirigami.Theme.textColor, 0.2)
+
+                    Controls.TextField {
+                        id: meetingSearchField
+                        anchors.fill: parent
+                        anchors.leftMargin: Kirigami.Units.largeSpacing
+                        anchors.rightMargin: Kirigami.Units.smallSpacing
+                        background: null
+                        verticalAlignment: TextInput.AlignVCenter
+                        color: Kirigami.Theme.textColor
+                        placeholderTextColor: Qt.alpha(Kirigami.Theme.textColor, 0.45)
+                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.7)
+                        placeholderText: i18n("Search the transcripts…")
+                        onTextChanged: voice.meetingQuery = text
+                        onAccepted: voice.searchMeetings()
+                    }
+                }
+                PlasmaComponents.Button {
+                    text: i18n("Search")
+                    icon.name: "edit-find"
+                    enabled: voice.meetingQuery.trim() !== "" && !voice.searching
+                             && voice.extrasState !== "absent"
+                    onClicked: voice.searchMeetings()
+                }
+                PlasmaComponents.Button {
+                    visible: voice.searched
+                    text: i18n("Clear")
+                    onClicked: voice.clearSearch()
+                }
+            }
+
+            PlasmaComponents.Label {
+                Layout.fillWidth: true
+                visible: voice.searching
+                text: i18n("Searching Hex's transcripts…")
+                opacity: 0.7
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                visible: voice.shownMeetings.length > 0 && voice.projects.length > 0
                 spacing: Kirigami.Units.smallSpacing
 
                 PlasmaComponents.Label {
-                    text: i18n("Save to project")
+                    text: i18n("Send to project")
                     opacity: 0.7
                 }
                 PlasmaComponents.ComboBox {
@@ -257,13 +1136,15 @@ Item {
 
             PlasmaComponents.Label {
                 Layout.fillWidth: true
-                visible: voice.meetings.length === 0
-                text: i18n("No recorded meetings")
+                visible: voice.shownMeetings.length === 0
+                text: voice.searched ? i18n("No meeting matches that search.")
+                                     : i18n("No recorded meetings")
                 opacity: 0.6
+                wrapMode: Text.Wrap
             }
 
             Repeater {
-                model: voice.meetings
+                model: voice.shownMeetings
 
                 RowLayout {
                     required property var modelData
@@ -298,9 +1179,147 @@ Item {
                     }
 
                     PlasmaComponents.Button {
-                        text: i18n("Save to project")
+                        text: i18n("Send to project")
                         enabled: voice.projects.length > 0
                         onClicked: voice.saveMeeting(String(modelData.id || ""))
+                    }
+                }
+            }
+
+            // ── Model ──────────────────────────────────────────────────────
+            Step {
+                label: i18n("Model")
+                visible: voice.extrasState !== "absent"
+            }
+            PlasmaComponents.Label {
+                Layout.fillWidth: true
+                visible: voice.extrasState !== "absent"
+                text: i18n("The model Hex transcribes with. Only installed models can be chosen; Hex installs the others in its own window.")
+                opacity: 0.7
+                wrapMode: Text.Wrap
+            }
+            PlasmaComponents.Label {
+                Layout.fillWidth: true
+                visible: voice.extrasState !== "absent" && !voice.modelsLoaded
+                text: i18n("Reading the models…")
+                opacity: 0.6
+            }
+            PlasmaComponents.Label {
+                Layout.fillWidth: true
+                visible: voice.extrasState !== "absent" && voice.modelsLoaded
+                         && voice.models.length === 0
+                text: i18n("No models listed.")
+                opacity: 0.6
+            }
+            Flow {
+                Layout.fillWidth: true
+                visible: voice.extrasState !== "absent"
+                spacing: Kirigami.Units.smallSpacing
+
+                Repeater {
+                    model: voice.models
+                    Choice {
+                        required property var modelData
+                        label: modelData.label
+                        note: modelData.installed
+                              ? (voice.choosingModel === modelData.id
+                                 ? i18n("switching…") : modelData.size)
+                              : i18n("not installed")
+                        usable: modelData.installed && voice.phase === "idle"
+                                && voice.choosingModel === ""
+                        on: modelData.selected
+                        onPicked: voice.chooseModel(modelData.id)
+                    }
+                }
+            }
+
+            // ── Transcribe a file ──────────────────────────────────────────
+            Step {
+                label: i18n("Transcribe a file")
+                visible: voice.extrasState !== "absent"
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: voice.extrasState !== "absent"
+                spacing: Kirigami.Units.smallSpacing
+
+                PlasmaComponents.Button {
+                    text: i18n("Choose a file…")
+                    icon.name: "document-open"
+                    enabled: !voice.transcribing
+                    onClicked: transcriber.open()
+                }
+                PlasmaComponents.Label {
+                    Layout.fillWidth: true
+                    text: voice.transcribePath !== ""
+                          ? Drop.basename(voice.transcribePath)
+                          : i18n("Audio or video; nothing is pasted or saved to History.")
+                    opacity: 0.7
+                    elide: Text.ElideMiddle
+                }
+                PlasmaComponents.Button {
+                    visible: voice.transcribePath !== "" && !voice.transcribing
+                             && voice.transcribedText === ""
+                    text: i18n("Transcribe")
+                    enabled: true
+                    onClicked: voice.startTranscribe()
+                }
+            }
+            PlasmaComponents.Label {
+                Layout.fillWidth: true
+                visible: voice.transcribing
+                text: i18n("Hex is transcribing the file…")
+                opacity: 0.75
+            }
+            Notice {
+                Layout.fillWidth: true
+                visible: voice.transcribedError !== ""
+                kind: "error"
+                text: voice.transcribeError(voice.transcribedError)
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                visible: voice.transcribedText !== ""
+                implicitHeight: resultColumn.implicitHeight + Kirigami.Units.smallSpacing * 2
+                radius: Kirigami.Units.smallSpacing
+                color: Kirigami.Theme.alternateBackgroundColor
+
+                ColumnLayout {
+                    id: resultColumn
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: Kirigami.Units.smallSpacing
+                    spacing: Kirigami.Units.smallSpacing / 2
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Kirigami.Units.smallSpacing
+                        PlasmaComponents.Label {
+                            Layout.fillWidth: true
+                            text: i18n("%1 characters, not saved to History",
+                                       voice.transcribedChars)
+                            opacity: 0.6
+                        }
+                        PlasmaComponents.Button {
+                            text: i18n("Copy")
+                            icon.name: "edit-copy"
+                            onClicked: voice.copyText(voice.transcribedText)
+                        }
+                    }
+                    TextEdit {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.max(contentHeight, font.pixelSize * 1.4)
+                        text: voice.transcribedText
+                        readOnly: true
+                        selectByMouse: true
+                        activeFocusOnPress: false
+                        wrapMode: TextEdit.Wrap
+                        textFormat: TextEdit.PlainText
+                        color: Kirigami.Theme.textColor
+                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.76)
+                        selectionColor: Kirigami.Theme.highlightColor
+                        selectedTextColor: Kirigami.Theme.highlightedTextColor
                     }
                 }
             }

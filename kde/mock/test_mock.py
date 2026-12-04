@@ -200,15 +200,15 @@ class ContractShapeTest(BusTestCase):
     def test_version_status_and_snapshot(self):
         mock = self.spawn()
         self.assertEqual(mock.property("org.coucou.Daemon1", "ContractVersion"),
-                         "1.9")
+                         "1.10")
 
         status = mock.json_call("org.coucou.Daemon1", "Status")
-        self.assertEqual(status["contract"], "1.9")
+        self.assertEqual(status["contract"], "1.10")
         self.assertEqual(len(status["herdr"]["machines"]), 3)
         self.assertEqual(status["presenters"], 0)
 
         snapshot = mock.json_call("org.coucou.Sessions1", "Snapshot")
-        self.assertEqual(snapshot["contract"], "1.9")
+        self.assertEqual(snapshot["contract"], "1.10")
         self.assertIsInstance(snapshot["revision"], int)
         for key in ("machines", "projects", "sessions", "pending"):
             self.assertIsInstance(snapshot[key], list)
@@ -1131,6 +1131,126 @@ class VoiceBusTest(BusTestCase):
         self.assertDbusError("org.coucou.Error.NotFound", mock.call,
                              "org.coucou.Voice1", "MeetingToProject", "(ss)",
                              ("m-1", "nope"))
+
+    def test_vocabulary_models_shortcut_and_paste(self):
+        mock = self.spawn()
+        words = mock.json_call("org.coucou.Voice1", "Vocabulary")
+        terms = [word["term"] for word in words]
+        self.assertIn("Coucou", terms)
+        self.assertTrue(all("soundsLike" in word for word in words))
+
+        (added,) = mock.call("org.coucou.Voice1", "AddWord", "(s)",
+                             ("Zephyr",))
+        self.assertTrue(added)
+        words = mock.json_call("org.coucou.Voice1", "Vocabulary")
+        self.assertIn("Zephyr", [word["term"] for word in words])
+        (removed,) = mock.call("org.coucou.Voice1", "RemoveWord", "(s)",
+                               ("Zephyr",))
+        self.assertTrue(removed)
+        self.assertNotIn("Zephyr", [word["term"] for word in
+                                   mock.json_call("org.coucou.Voice1",
+                                                  "Vocabulary")])
+        self.assertDbusError("org.coucou.Error.NotFound", mock.call,
+                             "org.coucou.Voice1", "RemoveWord", "(s)",
+                             ("Zephyr",))
+        for bad in ("", "  ", "-x"):
+            self.assertDbusError("org.coucou.Error.Invalid", mock.call,
+                                 "org.coucou.Voice1", "AddWord", "(s)",
+                                 (bad,))
+
+        models = mock.json_call("org.coucou.Voice1", "Models")
+        selected = [model["id"] for model in models if model["selected"]]
+        self.assertEqual(selected, ["parakeet_unified_en"])
+        self.assertTrue(next(m for m in models
+                             if m["id"] == "parakeet_unified_en")["installed"])
+        (set_,) = mock.call("org.coucou.Voice1", "SetModel", "(s)",
+                            ("parakeet_v2",))
+        self.assertTrue(set_)
+        models = mock.json_call("org.coucou.Voice1", "Models")
+        self.assertEqual([m["id"] for m in models if m["selected"]],
+                         ["parakeet_v2"])
+        self.assertDbusError("org.coucou.Error.Unavailable", mock.call,
+                             "org.coucou.Voice1", "SetModel", "(s)",
+                             ("parakeet_v3",))
+        self.assertDbusError("org.coucou.Error.NotFound", mock.call,
+                             "org.coucou.Voice1", "SetModel", "(s)",
+                             ("nope",))
+
+        (shortcut,) = mock.call("org.coucou.Voice1", "Shortcut", "()", ())
+        self.assertEqual(shortcut, "Ctrl+Alt+Space")
+        (pasted,) = mock.call("org.coucou.Voice1", "PasteLast", "()", ())
+        self.assertTrue(pasted)
+        # The log carries lengths, never a word.
+        self.assertNotIn("Zephyr", mock.tail())
+        self.assertIn("termChars", mock.tail())
+
+    def test_transcribe_is_a_job_and_the_text_arrives_in_a_signal(self):
+        mock = self.spawn()
+        handle = tempfile.NamedTemporaryFile(suffix=".WAV", delete=False)
+        handle.write(b"RIFF-mock")
+        handle.close()
+        try:
+            signals = self.subscribe(mock, "org.coucou.Voice1", "Transcribed")
+            (job,) = mock.call("org.coucou.Voice1", "Transcribe", "(s)",
+                               (handle.name,))
+            self.assertTrue(job.startswith("tr-"))
+            self.assertTrue(wait_until(lambda: signals.items, 3.0),
+                            "no Transcribed\n" + mock.tail())
+            signal_job, raw = signals.items[0]
+            self.assertEqual(signal_job, job)
+            payload = json.loads(raw)
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["text"], self.transcript())
+            self.assertEqual(payload["chars"], len(self.transcript()))
+            self.assertIsNone(payload["error"])
+            # Path lengths only: a path is the user's business.
+            self.assertNotIn(handle.name, mock.tail())
+
+            text = tempfile.NamedTemporaryFile(suffix=".txt", delete=False)
+            text.close()
+            try:
+                self.assertDbusError("org.coucou.Error.Invalid", mock.call,
+                                     "org.coucou.Voice1", "Transcribe", "(s)",
+                                     (text.name,))
+            finally:
+                os.unlink(text.name)
+            self.assertDbusError("org.coucou.Error.NotFound", mock.call,
+                                 "org.coucou.Voice1", "Transcribe", "(s)",
+                                 (handle.name + ".missing.wav",))
+            self.assertDbusError("org.coucou.Error.Invalid", mock.call,
+                                 "org.coucou.Voice1", "Transcribe", "(s)",
+                                 ("relative.wav",))
+        finally:
+            os.unlink(handle.name)
+
+    def test_search_meetings_and_its_empty_query(self):
+        mock = self.spawn()
+        items = mock.json_call("org.coucou.Voice1", "SearchMeetings", "(s)",
+                               ("storage",))
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["title"], "Storage card review")
+        self.assertTrue(mock.json_call("org.coucou.Voice1", "SearchMeetings",
+                                       "(s)", ("zzz",)) == [])
+        self.assertDbusError("org.coucou.Error.Invalid", mock.call,
+                             "org.coucou.Voice1", "SearchMeetings", "(s)",
+                             ("  ",))
+
+    def test_the_writes_are_caller_checked_and_the_reads_are_not(self):
+        mock = self.spawn("--allow", "/nonexistent/plasmashell")
+        for member, signature, values in (
+                ("AddWord", "(s)", ("Kokkos",)),
+                ("RemoveWord", "(s)", ("Kokkos",)),
+                ("SetModel", "(s)", ("parakeet_v2",)),
+                ("PasteLast", "()", ()),
+                ("Transcribe", "(s)", ("/tmp/x.wav",))):
+            self.assertDbusError("org.coucou.Error.Refused", mock.call,
+                                 "org.coucou.Voice1", member, signature, values)
+        self.assertTrue(mock.json_call("org.coucou.Voice1", "Vocabulary"))
+        self.assertTrue(mock.json_call("org.coucou.Voice1", "Models"))
+        (shortcut,) = mock.call("org.coucou.Voice1", "Shortcut", "()", ())
+        self.assertTrue(shortcut)
+        self.assertTrue(mock.json_call("org.coucou.Voice1", "SearchMeetings",
+                                       "(s)", ("storage",)))
 
 
 class ScenarioElevenTest(BusTestCase):

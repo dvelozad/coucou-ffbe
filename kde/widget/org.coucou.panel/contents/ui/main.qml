@@ -747,6 +747,12 @@ PlasmoidItem {
                     current: root.page === "recap"
                     onChosen: root.page = "recap"
                 }
+                NavButton {
+                    mark: "links"
+                    name: i18n("Integrations")
+                    current: root.page === "links"
+                    onChosen: root.page = "links"
+                }
 
                 // Dictation into the chat or the session that is open; the
                 // button is only live where the text has somewhere to land.
@@ -946,7 +952,9 @@ PlasmoidItem {
                                            : root.page === "chat" ? chatLoader.item
                                            : root.page === "drop" ? dropLoader.item
                                            : root.page === "lab" ? labLoader.item
-                                           : root.page === "recap" ? recapLoader.item : voiceLoader.item
+                                           : root.page === "recap" ? recapLoader.item
+                                           : root.page === "links" ? linksLoader.item
+                                           : voiceLoader.item
                 readonly property real wants: pageHost.shown && pageHost.shown.wantedHeight !== undefined
                                               ? Number(pageHost.shown.wantedHeight) : 0
                 // A page that only changed its mind about its height waits a moment
@@ -1022,6 +1030,12 @@ PlasmoidItem {
                     anchors.fill: parent
                     active: root.page === "recap"
                     sourceComponent: recapPage
+                }
+                Loader {
+                    id: linksLoader
+                    anchors.fill: parent
+                    active: root.page === "links"
+                    sourceComponent: linksPage
                 }
                 }
             }
@@ -1118,6 +1132,8 @@ PlasmoidItem {
         id: voicePage
         VoicePage {
             daemon: daemon
+            animationLevel: root.animationLevel
+            playing: root.animationsAllowed && root.expanded
             onBack: root.page = "home"
         }
     }
@@ -1132,6 +1148,13 @@ PlasmoidItem {
     Component {
         id: recapPage
         RecapPage {
+            daemon: daemon
+        }
+    }
+
+    Component {
+        id: linksPage
+        IntegrationsPage {
             daemon: daemon
         }
     }

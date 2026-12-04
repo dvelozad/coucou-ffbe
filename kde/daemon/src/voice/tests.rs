@@ -693,6 +693,330 @@ async fn open_hex_reports_a_bad_pane_as_invalid() {
     }
 }
 
+// ── Vocabulary, models, shortcut, paste and transcribe (2.0) ─────────────────
+
+const VOCABULARY: &str = r#"{"version": 6, "status": "vocabulary", "entries": [
+  {"term": "Coucou", "sounds_like": ["cuckoo"]},
+  {"term": "Kokkos", "sounds_like": []}]}"#;
+
+const MODELS: &str = r#"{"version": 6, "status": "models", "models": [
+  {"id": "test_model", "name": "Test Model", "languages": ["en"],
+   "size": "731 MB", "installed": true, "selected": true},
+  {"id": "other_model", "name": "Other Model", "languages": ["fr"],
+   "size": "1.2 GB", "installed": false, "selected": false}]}"#;
+
+#[tokio::test]
+async fn vocabulary_lists_adds_and_removes_through_hex() {
+    let fake = Fake::new(|args: &[String]| match args[0].as_str() {
+        "vocabulary" if args[1] == "list" => Ok(Output::ok(VOCABULARY)),
+        "vocabulary" if args[1] == "add" || args[1] == "remove" => Ok(done()),
+        other => panic!("unexpected hex call: {other}"),
+    });
+    let app = voice(fake.clone());
+
+    let items = value(&app.vocabulary().await.expect("vocabulary"));
+    assert_eq!(items[0]["term"], "Coucou");
+    assert_eq!(items[0]["soundsLike"][0], "cuckoo");
+    assert_eq!(items[1]["soundsLike"].as_array().expect("array").len(), 0);
+
+    assert!(app.add_word("  Coucou  ").await.expect("added"));
+    assert!(app.remove_word("Kokkos").await.expect("removed"));
+
+    let calls = fake.commands();
+    assert_eq!(calls[0], "vocabulary list --json");
+    assert_eq!(calls[1], "vocabulary add Coucou --json");
+    assert_eq!(calls[2], "vocabulary remove Kokkos --json");
+}
+
+#[tokio::test]
+async fn a_word_hex_could_read_as_a_flag_is_refused_before_any_call() {
+    let fake = Fake::new(|_: &[String]| panic!("hex must not be called for a bad word"));
+    let app = voice(fake.clone());
+
+    let long = "x".repeat(201);
+    for bad in ["", "   ", "-v", "two\nlines", long.as_str()] {
+        match app.add_word(bad).await {
+            Err(Failure::Invalid(_)) => {}
+            other => panic!("{bad:?} should be Invalid, got {other:?}"),
+        }
+        match app.remove_word(bad).await {
+            Err(Failure::Invalid(_)) => {}
+            other => panic!("{bad:?} should be Invalid, got {other:?}"),
+        }
+    }
+    assert!(fake.calls().is_empty(), "no hex command was needed");
+}
+
+#[tokio::test]
+async fn models_are_listed_and_set_model_polls_the_new_model() {
+    let calls = Arc::new(AtomicU64::new(0));
+    let seen = calls.clone();
+    let fake = Fake::new(move |args: &[String]| match args[0].as_str() {
+        "model" if args[1] == "list" => Ok(Output::ok(MODELS)),
+        "model" if args[1] == "use" => Ok(done()),
+        "status" => {
+            let n = seen.fetch_add(1, Ordering::Relaxed);
+            let model = if n == 0 { "Other Model" } else { "Test Model" };
+            Ok(Output::ok(format!(
+                r#"{{"version": 6, "status": "status",
+                    "listener": {{"running": true, "shortcuts": [
+                      {{"name": "Dictation", "trigger": "Ctrl+Alt+Space"}}]}},
+                    "capture": {{"state": "idle"}},
+                    "meeting": {{"state": "idle", "title": null, "elapsed_seconds": null}},
+                    "model": {{"id": "test_model", "name": "{model}"}}}}"#
+            )))
+        }
+        other => panic!("unexpected hex call: {other}"),
+    });
+    let app = voice(fake.clone());
+
+    let models = value(&app.models().await.expect("models"));
+    assert_eq!(models[0]["name"], "Test Model");
+    assert_eq!(models[0]["installed"], true);
+    assert_eq!(models[1]["installed"], false);
+
+    app.set_model("  test_model  ").await.expect("set");
+    assert_eq!(value(&app.status_json())["model"], "Other Model");
+
+    let calls = fake.commands();
+    assert_eq!(calls[0], "model list --json");
+    assert_eq!(calls[1], "model use test_model --json");
+    assert_eq!(calls[2], "status --json");
+}
+
+#[tokio::test]
+async fn shortcut_prefers_the_bound_trigger_and_falls_back_to_the_setting() {
+    let fake = Fake::new(|args: &[String]| match args[0].as_str() {
+        "status" => Ok(running("idle")),
+        other => panic!("unexpected hex call: {other}"),
+    });
+    let app = voice(fake.clone());
+    app.poll().await;
+    assert_eq!(app.shortcut().await, "Ctrl+Alt+Space");
+    assert_eq!(fake.calls().len(), 1, "only the status poll was needed");
+
+    // X11: Hex omits the listener's shortcut list, so the stored setting is
+    // the only place the trigger exists.
+    let x11 = Fake::new(|args: &[String]| match args[0].as_str() {
+        "status" => Ok(Output::ok(
+            r#"{"version": 6, "status": "status", "listener": {"running": true},
+                "capture": {"state": "idle"},
+                "meeting": {"state": "idle"}, "model": {"name": "Test Model"}}"#,
+        )),
+        "settings" => Ok(Output::ok(
+            r#"{"version": 6, "status": "settings", "settings": [
+                {"key": "dictation_hotkey", "value": "control+option+space"}]}"#,
+        )),
+        other => panic!("unexpected hex call: {other}"),
+    });
+    let app = Voice::new(x11.clone(), Arc::new(Registry::default()), no_socket());
+    app.poll().await;
+    assert_eq!(app.shortcut().await, "control+option+space");
+    assert!(x11
+        .commands()
+        .contains(&"settings get dictation_hotkey --json".to_string()));
+
+    // Nothing to read is "", never an error.
+    let missing = Fake::new(|_: &[String]| Err(HexError::Missing));
+    let app = Voice::new(missing, Arc::new(Registry::default()), no_socket());
+    assert_eq!(app.shortcut().await, "");
+}
+
+#[tokio::test]
+async fn paste_last_is_one_hex_call_and_its_failure_is_a_bus_error() {
+    let fake = Fake::new(|args: &[String]| match args[0].as_str() {
+        "paste-last" => Ok(done()),
+        other => panic!("unexpected hex call: {other}"),
+    });
+    let app = voice(fake.clone());
+    assert!(app.paste_last().await.expect("pasted"));
+    assert_eq!(fake.commands(), ["paste-last --json"]);
+
+    let stopped = Fake::new(|_: &[String]| Ok(not_running()));
+    let app = voice(stopped);
+    match app.paste_last().await {
+        Err(Failure::Unavailable(code)) => assert_eq!(code, "hex-not-running"),
+        other => panic!("expected Unavailable, got {other:?}"),
+    }
+
+    let usage = Fake::new(|_: &[String]| Ok(Output::failed(2, "")));
+    let app = voice(usage);
+    match app.paste_last().await {
+        Err(Failure::Invalid(_)) => {}
+        other => panic!("expected Invalid, got {other:?}"),
+    }
+}
+
+/// A transcription starts with a fresh temp file the fake Hex never reads.
+fn sample_media(name: &str) -> (PathBuf, PathBuf) {
+    let dir = temp_dir();
+    let path = dir.join(name);
+    std::fs::write(&path, b"RIFF-test").expect("the file");
+    (dir, path)
+}
+
+async fn wait_transcribed(app: &Arc<Voice>, count: usize) -> Vec<(String, String)> {
+    let mut last = Vec::new();
+    for _ in 0..300 {
+        last = app.transcribed();
+        if last.len() >= count {
+            return last;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no Transcribed after 3 s: {last:?}");
+}
+
+#[tokio::test]
+async fn transcribe_returns_a_job_and_the_text_follows_in_a_signal() {
+    let (dir, path) = sample_media("sampled.WAV");
+    let fake = Fake::new(|args: &[String]| match args[0].as_str() {
+        "transcribe" => Ok(transcript("a transcribed sentence")),
+        other => panic!("unexpected hex call: {other}"),
+    });
+    let app = voice(fake.clone());
+
+    let job = app
+        .transcribe(path.to_str().expect("UTF-8"))
+        .await
+        .expect("started");
+    assert!(job.starts_with("tr-"), "{job}");
+
+    let signals = wait_transcribed(&app, 1).await;
+    assert_eq!(signals[0].0, job);
+    let payload = value(&signals[0].1);
+    assert_eq!(payload["ok"], true);
+    assert_eq!(payload["chars"], 22);
+    assert_eq!(payload["text"], "a transcribed sentence");
+    assert!(payload["error"].is_null());
+
+    let call = fake.commands().pop().expect("one call");
+    assert_eq!(
+        call,
+        format!("transcribe {} --json", path.display()),
+        "the chosen path reaches Hex as its own argument"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn transcribe_checks_the_file_before_hex_is_asked_anything() {
+    let fake = Fake::new(|_: &[String]| panic!("hex must not be called for a bad file"));
+    let app = voice(fake.clone());
+
+    let (dir, media) = sample_media("note.wav");
+    let text = dir.join("note.txt");
+    std::fs::write(&text, b"words").expect("the file");
+    let folder = dir.join("folder.wav");
+    std::fs::create_dir(&folder).expect("the directory");
+
+    for path in [dir.join("missing.wav"), text, folder] {
+        match app.transcribe(path.to_str().expect("UTF-8")).await {
+            Err(Failure::Invalid(_)) | Err(Failure::NotFound(_)) => {}
+            other => panic!("{} should be refused, got {other:?}", path.display()),
+        }
+    }
+    // A relative path would name something in the daemon's folder, not the
+    // user's.
+    match app.transcribe("note.wav").await {
+        Err(Failure::Invalid(_)) => {}
+        other => panic!("expected Invalid, got {other:?}"),
+    }
+    assert!(fake.calls().is_empty());
+    assert!(media.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_transcription_that_fails_or_times_out_is_a_job_result_not_a_bus_error() {
+    for (reply, expected) in [
+        (Ok(Output::failed(4, "")), "no-speech"),
+        (Err(HexError::Timeout), "hex-timeout"),
+        (Err(HexError::Missing), "hex-missing"),
+    ] {
+        let (dir, path) = sample_media("note.m4a");
+        let fake = Fake::new(move |_: &[String]| reply.clone());
+        let app = voice(fake);
+        let job = app
+            .transcribe(path.to_str().expect("UTF-8"))
+            .await
+            .expect("started");
+        let signals = wait_transcribed(&app, 1).await;
+        assert_eq!(signals[0].0, job);
+        let payload = value(&signals[0].1);
+        assert_eq!(payload["ok"], false, "{expected}");
+        assert_eq!(payload["error"], expected);
+        assert_eq!(payload["chars"], 0);
+        assert!(
+            payload.get("text").is_none(),
+            "a failed job carries no text"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// A Hex that takes its time, so four jobs can be in flight at once.
+struct SlowHex;
+
+impl Hex for SlowHex {
+    fn run(&self, _args: Vec<String>) -> BoxFuture<'_, Result<Output, HexError>> {
+        Box::pin(async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            Ok(transcript("slow"))
+        })
+    }
+}
+
+#[tokio::test]
+async fn only_a_few_transcriptions_run_at_once() {
+    let (dir, path) = sample_media("long.flac");
+    let hex: Arc<dyn Hex> = Arc::new(SlowHex);
+    let app = Voice::new(hex, Arc::new(Registry::default()), no_socket());
+    let raw = path.to_str().expect("UTF-8");
+
+    for _ in 0..super::MAX_TRANSCRIPTIONS {
+        app.transcribe(raw).await.expect("started");
+    }
+    match app.transcribe(raw).await {
+        Err(Failure::Unavailable(message)) => assert!(message.contains("transcriptions")),
+        other => panic!("expected Unavailable, got {other:?}"),
+    }
+    assert_eq!(
+        wait_transcribed(&app, super::MAX_TRANSCRIPTIONS)
+            .await
+            .len(),
+        4
+    );
+    // The slots free up when the jobs finish.
+    app.transcribe(raw).await.expect("a freed slot");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn search_meetings_returns_hexs_ranking_and_needs_a_query() {
+    let search = "1 matching passages for board (stemmed, fuzzy) in 1 meetings.\n\
+                  By meeting:\n\
+                  - 1790000600000-1003 \"Board review\" · 1 passages · best 4.2\n";
+    let fake = Fake::new(move |args: &[String]| match args[0].as_str() {
+        "meetings" if args[1] == "search" => Ok(Output::ok(search)),
+        "meetings" if args[1] == "list" => Ok(Output::ok(MEETINGS)),
+        other => panic!("unexpected hex call: {other}"),
+    });
+    let app = voice(fake.clone());
+
+    let items = value(&app.search_meetings("board").await.expect("search"));
+    assert_eq!(items.as_array().expect("array").len(), 1);
+    assert_eq!(items[0]["id"], "1790000600000-1003");
+    let calls = fake.commands();
+    assert_eq!(calls[0], "meetings search --limit 20 -- board");
+
+    match app.search_meetings("  ").await {
+        Err(Failure::Invalid(_)) => {}
+        other => panic!("an empty query should be Invalid, got {other:?}"),
+    }
+    assert_eq!(fake.calls().len(), 2, "the empty query reached no hex");
+}
+
 // ── The bus surface ──────────────────────────────────────────────────────────
 
 #[test]
@@ -771,6 +1095,114 @@ fn the_errors_are_under_the_daemons_name() {
             .as_str(),
         "org.coucou.Error.NotFound"
     );
+}
+
+// ── The 2.0 surface on a private bus ─────────────────────────────────────────
+
+async fn next_signal(stream: &mut zbus::proxy::SignalStream<'_>) -> zbus::Message {
+    use zbus::export::futures_core::Stream;
+    std::future::poll_fn(|cx| std::pin::Pin::new(&mut *stream).poll_next(cx))
+        .await
+        .expect("a signal")
+}
+
+/// `Vocabulary`, `Shortcut` and `Transcribe` answer on a private bus; a write
+/// from this test binary is refused until it is named in `COUCOUD_ALLOW_EXE`;
+/// and the transcription's text arrives as `Transcribed`.
+///
+/// Opt-in like the suite's other bus tests: `COUCOUD_TEST_BUS=1` and
+/// `dbus-run-session`. Run it alone, so the process-global allow-list is not
+/// shared with another test.
+#[tokio::test]
+async fn the_voice_surface_answers_and_refuses_a_caller() {
+    if std::env::var("COUCOUD_TEST_BUS").as_deref() != Ok("1") {
+        eprintln!("bus test skipped: run under dbus-run-session with COUCOUD_TEST_BUS=1");
+        return;
+    }
+    let dir = temp_dir();
+    let media = dir.join("sample.wav");
+    std::fs::write(&media, b"RIFF-test").expect("the file");
+    let fake = Fake::new(|args: &[String]| match args[0].as_str() {
+        "status" => Ok(running("idle")),
+        "vocabulary" if args[1] == "list" => Ok(Output::ok(VOCABULARY)),
+        "vocabulary" if args[1] == "add" => Ok(done()),
+        "transcribe" => Ok(transcript("a private bus sentence")),
+        other => panic!("unexpected hex call: {other}"),
+    });
+
+    let conn = zbus::Connection::session()
+        .await
+        .expect("a private session bus");
+    crate::caller::init(&conn);
+    let emitter = zbus::object_server::SignalEmitter::new(&conn, crate::OBJECT_PATH)
+        .expect("a signal emitter");
+    let app = Arc::new(Voice::with_emitter(
+        fake,
+        Arc::new(Registry::default()),
+        no_socket(),
+        Some(emitter),
+    ));
+    conn.object_server()
+        .at(crate::OBJECT_PATH, Voice1::new(app))
+        .await
+        .expect("serve Voice1");
+
+    let client = zbus::Connection::session().await.expect("a client");
+    let destination = conn.unique_name().expect("a unique name").to_string();
+    let proxy = zbus::Proxy::new(
+        &client,
+        destination.as_str(),
+        crate::OBJECT_PATH,
+        "org.coucou.Voice1",
+    )
+    .await
+    .expect("a proxy");
+
+    let status: String = proxy.call("Status", &()).await.expect("Status");
+    assert_eq!(value(&status)["hex"], "running");
+    let vocabulary: String = proxy.call("Vocabulary", &()).await.expect("Vocabulary");
+    assert_eq!(value(&vocabulary)[0]["term"], "Coucou");
+    let shortcut: String = proxy.call("Shortcut", &()).await.expect("Shortcut");
+    assert_eq!(shortcut, "Ctrl+Alt+Space");
+
+    // This test binary is not a Coucou UI.
+    match proxy.call::<_, _, bool>("AddWord", &("Kokkos",)).await {
+        Err(zbus::Error::MethodError(name, _, _)) => {
+            assert_eq!(name.as_str(), "org.coucou.Error.Refused")
+        }
+        other => panic!("expected org.coucou.Error.Refused, got {other:?}"),
+    }
+
+    let exe = std::env::current_exe().expect("the test binary");
+    std::env::set_var("COUCOUD_ALLOW_EXE", &exe);
+    let added: bool = proxy
+        .call("AddWord", &("Kokkos",))
+        .await
+        .expect("AddWord once allowed");
+    assert!(added);
+
+    let mut signals = proxy
+        .receive_signal("Transcribed")
+        .await
+        .expect("the signal");
+    let path = media.to_str().expect("UTF-8");
+    let job: String = proxy
+        .call("Transcribe", &(path,))
+        .await
+        .expect("Transcribe");
+    assert!(job.starts_with("tr-"), "{job}");
+    let message = tokio::time::timeout(Duration::from_secs(5), next_signal(&mut signals))
+        .await
+        .expect("a Transcribed within five seconds");
+    let (signal_job, json): (String, String) = message.body().deserialize().expect("two strings");
+    assert_eq!(signal_job, job);
+    let payload = value(&json);
+    assert_eq!(payload["ok"], true);
+    assert_eq!(payload["text"], "a private bus sentence");
+    assert_eq!(payload["chars"], 22);
+
+    std::env::remove_var("COUCOUD_ALLOW_EXE");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // ── Live, read-only, opt-in ──────────────────────────────────────────────────

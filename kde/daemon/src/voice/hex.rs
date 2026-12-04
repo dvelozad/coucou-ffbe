@@ -33,6 +33,10 @@ pub const RUN_TIMEOUT: Duration = Duration::from_secs(15);
 /// `dictation stop --print` waits up to 60 s for the transcript; its CLI waits
 /// 70 s. The daemon must outwait the CLI, or a slow model looks like a failure.
 pub const PRINT_TIMEOUT: Duration = Duration::from_secs(75);
+/// `hex transcribe` works on a file, not a microphone: a long meeting can take
+/// a while, and the contract promises a 30-minute limit rather than a stalled
+/// job forever.
+pub const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Output {
@@ -100,20 +104,52 @@ impl Real {
     /// puts it and where a user service's minimal PATH may not look), then
     /// whatever `$PATH` resolves at spawn time.
     pub fn discover() -> Self {
-        if let Some(bin) = std::env::var_os("HEX_BIN") {
+        Real::locate(
+            std::env::var_os("HEX_BIN"),
+            std::env::var_os("HOME"),
+            std::env::var_os("PATH"),
+        )
+    }
+
+    /// The same order, with the three environment values given. Split out so a
+    /// test can put a fake `hex` on a throwaway PATH without mutating the
+    /// process's environment, which other tests share.
+    fn locate(
+        hex_bin: Option<std::ffi::OsString>,
+        home: Option<std::ffi::OsString>,
+        path: Option<std::ffi::OsString>,
+    ) -> Self {
+        if let Some(bin) = hex_bin {
             return Real {
                 bin: PathBuf::from(bin),
             };
         }
-        if let Some(home) = std::env::var_os("HOME") {
+        if let Some(home) = home {
             let candidate = PathBuf::from(home).join(".local/bin/hex");
             if candidate.is_file() {
                 return Real { bin: candidate };
             }
         }
+        if let Some(path) = path {
+            for directory in std::env::split_paths(&path) {
+                let candidate = directory.join("hex");
+                if candidate.is_file() {
+                    return Real { bin: candidate };
+                }
+            }
+        }
         Real {
             bin: PathBuf::from("hex"),
         }
+    }
+
+    /// A script or binary at a known path, for the test that runs a fake
+    /// `hex` as a real child process. `discover`'s environment lookups are
+    /// deliberately not exercised: they are process-global and the suite runs
+    /// in parallel.
+    #[cfg(test)]
+    pub fn at(bin: impl Into<PathBuf>) -> Self {
+        Real { bin: bin.into() }
     }
 }
 
@@ -153,6 +189,7 @@ fn limit(args: &[String]) -> Duration {
         Some("status") => STATUS_TIMEOUT,
         Some("start") => START_TIMEOUT,
         Some("dictation") if is("stop") && is("--print") => PRINT_TIMEOUT,
+        Some("transcribe") => TRANSCRIBE_TIMEOUT,
         _ => RUN_TIMEOUT,
     }
 }
@@ -432,6 +469,127 @@ pub fn search_ids(text: &str) -> Vec<String> {
     ids
 }
 
+// ── `hex vocabulary list --json` ─────────────────────────────────────────────
+
+/// One vocabulary term. Hex stores "sounds like" spellings (its own snake_case
+/// `sounds_like`); the contract's JSON is camelCase like the rest of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VocabularyItem {
+    pub term: String,
+    pub sounds_like: Vec<String>,
+}
+
+/// Hex's `entries`. A row without a term is skipped rather than failing the
+/// whole list: a vocabulary with one odd entry is still useful to show.
+pub fn parse_vocabulary(output: &Output) -> Result<Vec<VocabularyItem>, ()> {
+    let value: Value = serde_json::from_str(&output.stdout).map_err(|_| ())?;
+    let entries = value.get("entries").and_then(Value::as_array).ok_or(())?;
+    let mut items = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let Some(term) = entry.get("term").and_then(Value::as_str) else {
+            continue;
+        };
+        let term = term.trim();
+        if term.is_empty() {
+            continue;
+        }
+        let sounds_like = entry
+            .get("sounds_like")
+            .or_else(|| entry.get("soundsLike"))
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|word| !word.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        items.push(VocabularyItem {
+            term: term.to_string(),
+            sounds_like,
+        });
+    }
+    Ok(items)
+}
+
+// ── `hex model list --json` ──────────────────────────────────────────────────
+
+/// What the Voice page needs to offer a model and say whether it can be used.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelItem {
+    pub id: String,
+    pub name: String,
+    pub languages: Vec<String>,
+    pub size: String,
+    pub installed: bool,
+    pub selected: bool,
+}
+
+pub fn parse_models(output: &Output) -> Result<Vec<ModelItem>, ()> {
+    let value: Value = serde_json::from_str(&output.stdout).map_err(|_| ())?;
+    let models = value.get("models").and_then(Value::as_array).ok_or(())?;
+    let mut items = Vec::with_capacity(models.len());
+    for model in models {
+        let Some(id) = model.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        if id.trim().is_empty() {
+            continue;
+        }
+        let languages = model
+            .get("languages")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        items.push(ModelItem {
+            id: id.to_string(),
+            name: model
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or(id)
+                .to_string(),
+            languages,
+            size: model
+                .get("size")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            installed: model
+                .get("installed")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            selected: model
+                .get("selected")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        });
+    }
+    Ok(items)
+}
+
+/// `hex settings get <key> --json`: the one row's value, when it is a string.
+/// Only used for the dictation shortcut, which Hex reports through the
+/// listener's bound shortcuts when it can, but not on X11.
+pub fn setting_value(output: &Output, key: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(&output.stdout).ok()?;
+    let rows = value.get("settings")?.as_array()?;
+    rows.iter()
+        .find(|row| row.get("key").and_then(Value::as_str) == Some(key))
+        .and_then(|row| row.get("value"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
 // ── Replies ──────────────────────────────────────────────────────────────────
 
 /// `dictation stop --print --json`'s text, when the reply is the transcript.
@@ -621,26 +779,188 @@ mod tests {
     }
 
     #[test]
-    fn the_long_wait_belongs_to_print_stop_only() {
-        let print = vec!["dictation", "stop", "--print", "--json"]
-            .into_iter()
-            .map(String::from)
-            .collect::<Vec<_>>();
-        let plain = vec!["dictation", "stop", "--json"]
-            .into_iter()
-            .map(String::from)
-            .collect::<Vec<_>>();
-        let status = vec!["status", "--json"]
-            .into_iter()
-            .map(String::from)
-            .collect::<Vec<_>>();
-        let start = vec!["start", "--json"]
-            .into_iter()
-            .map(String::from)
-            .collect::<Vec<_>>();
-        assert_eq!(limit(&print), PRINT_TIMEOUT);
-        assert_eq!(limit(&plain), RUN_TIMEOUT);
-        assert_eq!(limit(&status), STATUS_TIMEOUT);
-        assert_eq!(limit(&start), START_TIMEOUT);
+    fn the_long_wait_belongs_to_print_stop_and_transcribe() {
+        let commands = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            limit(&commands(&["dictation", "stop", "--print", "--json"])),
+            PRINT_TIMEOUT
+        );
+        assert_eq!(
+            limit(&commands(&["dictation", "stop", "--json"])),
+            RUN_TIMEOUT
+        );
+        assert_eq!(limit(&commands(&["status", "--json"])), STATUS_TIMEOUT);
+        assert_eq!(limit(&commands(&["start", "--json"])), START_TIMEOUT);
+        assert_eq!(
+            limit(&commands(&["transcribe", "/tmp/x.wav", "--json"])),
+            TRANSCRIBE_TIMEOUT
+        );
+    }
+    #[test]
+    fn vocabulary_entries_keep_their_sounds_like_spellings() {
+        let output = Output::ok(
+            serde_json::json!({
+                "entries": [
+                    {"term": "Coucou", "sounds_like": ["cuckoo", " kookoo "]},
+                    {"term": "  Kokkos  ", "soundsLike": ["kokos"]},
+                    {"term": "", "sounds_like": ["nothing"]},
+                    {"sounds_like": ["no term"]}
+                ]
+            })
+            .to_string(),
+        );
+        let items = parse_vocabulary(&output).expect("vocabulary");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].term, "Coucou");
+        assert_eq!(items[0].sounds_like, ["cuckoo", "kookoo"]);
+        assert_eq!(items[1].term, "Kokkos");
+        assert_eq!(items[1].sounds_like, ["kokos"]);
+        let out = serde_json::to_value(&items[0]).expect("JSON");
+        assert_eq!(out["soundsLike"][0], "cuckoo");
+        assert!(parse_vocabulary(&Output::ok("{}")).is_err());
+    }
+
+    #[test]
+    fn the_model_list_carries_what_can_be_chosen() {
+        let output = Output::ok(
+            serde_json::json!({
+                "models": [
+                    {"id": "test_model", "name": "Test Model", "languages": ["en"],
+                     "size": "731 MB", "installed": true, "selected": true},
+                    {"id": "other", "languages": ["fr", "de"], "size": "1.2 GB",
+                     "installed": false, "selected": false},
+                    {"name": "no id", "installed": true}
+                ]
+            })
+            .to_string(),
+        );
+        let items = parse_models(&output).expect("models");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].id, "test_model");
+        assert_eq!(items[0].name, "Test Model");
+        assert!(items[0].installed);
+        assert!(items[0].selected);
+        // A model without a literal name is still a row, named by its id.
+        assert_eq!(items[1].name, "other");
+        assert_eq!(items[1].languages, ["fr", "de"]);
+        assert!(!items[1].installed);
+        assert!(parse_models(&Output::ok("[]")).is_err());
+    }
+
+    #[test]
+    fn a_setting_row_is_read_by_key_and_only_as_a_string() {
+        let output = Output::ok(
+            serde_json::json!({
+                "settings": [
+                    {"key": "dictation_hotkey", "value": "control+option+space",
+                     "kind": "shortcut"},
+                    {"key": "sound_effects", "value": true, "kind": "bool"}
+                ]
+            })
+            .to_string(),
+        );
+        assert_eq!(
+            setting_value(&output, "dictation_hotkey").as_deref(),
+            Some("control+option+space")
+        );
+        assert!(setting_value(&output, "sound_effects").is_none());
+        assert!(setting_value(&output, "missing").is_none());
+        assert!(setting_value(&Output::failed(3, ""), "dictation_hotkey").is_none());
+    }
+
+    /// PATH discovery without touching the process's environment: a fake `hex`
+    /// in a throwaway home and PATH is found in the documented order.
+    #[test]
+    fn a_fake_hex_on_a_throwaway_path_is_found() {
+        let dir = std::env::temp_dir().join(format!(
+            "coucou-hex-locate-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or_default()
+        ));
+        let home = dir.join("home");
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).expect("a bin dir");
+        std::fs::create_dir_all(home.join(".local/bin")).expect("a home bin dir");
+        let on_path = bin.join("hex");
+        std::fs::write(&on_path, "#!/bin/sh\nexit 0\n").expect("the path script");
+        let in_home = home.join(".local/bin/hex");
+        std::fs::write(&in_home, "#!/bin/sh\nexit 0\n").expect("the home script");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&on_path, std::fs::Permissions::from_mode(0o700))
+                .expect("chmod");
+        }
+
+        // The installer's location wins over PATH.
+        let found = Real::locate(None, Some(home.clone().into()), Some(bin.clone().into()));
+        assert_eq!(found.bin, in_home);
+        // Without it, PATH is used.
+        std::fs::remove_file(&in_home).expect("remove the home script");
+        let found = Real::locate(None, Some(home.into()), Some(bin.into()));
+        assert_eq!(found.bin, on_path);
+        // HEX_BIN wins over both.
+        let explicit = dir.join("explicit-hex");
+        let found = Real::locate(
+            Some(explicit.clone().into()),
+            Some(dir.join("home").into()),
+            Some(dir.join("bin").into()),
+        );
+        assert_eq!(found.bin, explicit);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The real process path, with a script standing in for `hex`: arguments
+    /// reach it as separate words (never through a shell) and exit codes and
+    /// streams come back as they are.
+    #[tokio::test]
+    async fn a_script_is_run_with_its_arguments_intact() {
+        let dir = std::env::temp_dir().join(format!(
+            "coucou-hex-script-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&dir).expect("a temp dir");
+        let marker = dir.join("word.txt");
+        let script = dir.join("hex");
+        let body = format!(
+            "#!/bin/sh\nif [ \"$1\" = \"vocabulary\" ] && [ \"$2\" = \"add\" ]; then\n  printf '%s' \"$3\" > '{}'\n  exit 0\nfi\nexit 2\n",
+            marker.display()
+        );
+        std::fs::write(&script, body).expect("the script");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))
+                .expect("chmod");
+        }
+        let hex = Real::at(&script);
+        // Shell metacharacters must stay part of one argument, not run.
+        let word = "O'Brien $(touch /tmp/coucou-must-not-exist)";
+        let output = hex
+            .run(vec![
+                "vocabulary".to_string(),
+                "add".to_string(),
+                word.to_string(),
+                "--json".to_string(),
+            ])
+            .await
+            .expect("the script runs");
+        assert_eq!(output.code, 0);
+        assert_eq!(std::fs::read_to_string(&marker).expect("the marker"), word);
+        assert!(!std::path::Path::new("/tmp/coucou-must-not-exist").exists());
+
+        let missing = Real::at(dir.join("not-there"));
+        assert_eq!(
+            missing.run(vec!["status".to_string()]).await,
+            Err(Error::Missing)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

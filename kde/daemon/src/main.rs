@@ -4,12 +4,14 @@
 
 mod approvals;
 mod caller;
+mod changes;
 mod chat;
 mod codex;
 mod companion;
 mod dbus;
 mod harnesses;
 mod herdr;
+mod integrations;
 mod lab;
 mod math;
 mod recap;
@@ -23,7 +25,7 @@ mod voice;
 
 use std::sync::Arc;
 
-pub const CONTRACT: &str = "1.9";
+pub const CONTRACT: &str = "1.10";
 /// Overridden by COUCOUD_BUS_NAME, so tests and a second build never collide.
 pub const BUS_NAME: &str = "org.coucou.Daemon";
 pub const OBJECT_PATH: &str = "/org/coucou/Daemon";
@@ -50,9 +52,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     chat::start(&conn).await?;
     storage::start(&conn).await?;
     usage::start(&conn).await?;
+    changes::start(registry.clone(), &conn).await?;
     // After approvals (it listens to Approvals1), before the name is claimed.
     companion::start(registry.clone(), &conn).await?;
     lab::start(&conn).await?;
+    integrations::start(&conn).await?;
     voice::start(registry.clone(), &conn).await?;
     dbus::claim_name(&conn).await?;
     let name = std::env::var("COUCOUD_BUS_NAME").unwrap_or_else(|_| BUS_NAME.to_string());

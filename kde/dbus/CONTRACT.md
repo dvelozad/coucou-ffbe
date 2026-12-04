@@ -1,4 +1,4 @@
-# The coucoud D-Bus contract, version 1.9
+# The coucoud D-Bus contract, version 1.10
 
 Every UI (Plasma widget, Coucou window, KRunner runner, `coucouctl`) talks to the
 daemon only through this contract. It is **frozen** for Phase 1: a change is
@@ -807,3 +807,256 @@ holds; the next conversation does.
 `FilesOffered(json)`; `OfferedFiles()` returns the last one. Not
 caller-checked: nothing is copied, moved or uploaded, the user still chooses
 where on the Drop page.
+
+## Added in 1.10: changes
+
+A session page shows only the first changed lines of each edit; `Changes1` is
+the whole picture of what the session changed in its working folder, and the way
+out to the editor (FEATURES.md 1.5.4 and 3.6.3). It is a new interface rather
+than methods on `Sessions1`, because that interface is frozen and this package
+does not own it.
+
+### Diff
+
+`Changes1.Diff(session) -> s` returns
+
+```json
+{ "root": "/home/…/coucou-ffbe", "branch": "wt/changes",
+  "files": [
+    { "path": "kde/daemon/src/changes/mod.rs", "status": "modified",
+      "added": 12, "removed": 3, "binary": false,
+      "hunks": [
+        { "header": "@@ -1,4 +1,5 @@",
+          "lines": [ { "sign": " ", "text": "…" },
+                     { "sign": "-", "text": "…" },
+                     { "sign": "+", "text": "…" } ] } ] } ],
+  "truncated": false }
+```
+
+- `root` is the repository top (`git rev-parse --show-toplevel`) and `branch`
+  its current branch (`git rev-parse --abbrev-ref HEAD`). Both are null outside
+  a repository. A folder that is not a repository — or a repository with no
+  commit yet — answers `{ "root": null, "branch": null, "files": [],
+  "truncated": false }`; that is not an error.
+- `files` comes from `git diff HEAD --no-color --no-ext-diff` (staged and
+  unstaged changes against the last commit) plus the untracked files from
+  `git ls-files --others --exclude-standard`. `status` is one of `modified`,
+  `added`, `deleted`, `renamed`, `untracked`. A renamed file is listed once,
+  under its new `path`. A `path` is relative to `root`.
+- A hunk's `header` is git's own `@@ … @@` line; `lines` carry the sign `"+"`,
+  `"-"` or `" "`. `\ No newline at end of file` is a marker, not a line, and is
+  not returned.
+- **Caps.** At most 400 KB of diff is read; beyond it `truncated` is true and
+  the last file may be incomplete. At most 300 lines per file are returned, and
+  that file carries `"truncated": true` (an additive field a reader may ignore);
+  its `added`/`removed` still count every changed line. An untracked file shows
+  its first 200 lines and sets its own `truncated` when it has more. The caps
+  bound both the daemon's memory and the JSON a UI parses.
+- **Read-only.** The daemon runs only `git rev-parse`, `git diff` and `git
+  ls-files`, and never through a shell, so a path in the repository can never
+  become a command. `GIT_OPTIONAL_LOCKS=0` keeps a read from taking the index
+  lock, no pager or external diff is used, and a command that has not answered
+  after 5 s is killed.
+- **A session on another machine** answers from the same two commands over ssh
+  to that machine's herdr target, using the transcript reader's connection
+  options and its shared ControlMaster. The folder is passed as a quoted
+  argument to a fixed script, never built into it. An untracked file there is
+  listed with `status: "untracked"` but its content is not fetched.
+- An unknown session is `org.coucou.Error.NotFound`; a session with no working
+  folder, or a relative one, is `org.coucou.Error.Invalid`; a machine that
+  cannot be reached is `org.coucou.Error.Unavailable` with a sentence.
+
+### OpenEditor
+
+`Changes1.OpenEditor(session) -> b`, caller-checked, opens the session's folder.
+Locally it runs `code <folder>` when `code` is on `PATH`, else `xdg-open
+<folder>`; for a session on another machine it runs `code --remote
+ssh-remote+<target> <folder>`. The program is spawned without a shell and is
+never waited on. `true` means it was started. A refused caller is
+`org.coucou.Error.Refused`; no editor installed, or one that cannot be started,
+is `org.coucou.Error.Unavailable`.
+
+`ContractVersion` reports `2.0` once a daemon serves this interface.
+
+## Added in 1.10: voice
+
+The rest of Flow's Voice page, additive to `org.coucou.Voice1` (no new
+interface name; the batch is called 2.0). Each method exists only because Hex
+has the command behind it.
+
+| Method | Hex | Check |
+|---|---|---|
+| `Vocabulary() -> s` | `hex vocabulary list --json` | read |
+| `AddWord(word) -> b` | `hex vocabulary add <word> --json` | caller |
+| `RemoveWord(word) -> b` | `hex vocabulary remove <word> --json` | caller |
+| `Models() -> s` | `hex model list --json` | read |
+| `SetModel(id) -> b` | `hex model use <id> --json` | caller |
+| `Shortcut() -> s` | `hex status --json`, else `hex settings get dictation_hotkey` | read |
+| `PasteLast() -> b` | `hex paste-last --json` | caller |
+| `Transcribe(path) -> s` | `hex transcribe <path> --json` | caller |
+| `SearchMeetings(query) -> s` | `hex meetings search` | read |
+
+### Vocabulary
+
+```json
+[ { "term": "Coucou", "soundsLike": ["cuckoo", "kookoo"] } ]
+```
+
+A term's spellings are Hex's "sounds like" alternatives. `AddWord` and
+`RemoveWord` trim surrounding whitespace and refuse an empty word, one starting
+with `-` (clap would read it as a flag), one with a control character, or one
+over 200 characters, with `org.coucou.Error.Invalid`. A term Hex does not have
+on `RemoveWord` is `org.coucou.Error.NotFound`.
+
+### Models
+
+```json
+[ { "id": "parakeet_unified_en", "name": "Parakeet Unified English",
+    "languages": ["en"], "size": "731 MB",
+    "installed": true, "selected": true } ]
+```
+
+`selected` is the model Hex transcribes with. `SetModel` accepts only a model
+`Models` lists as installed; Hex's refusal is `org.coucou.Error.Unavailable`.
+`Models` is what the page draws, not a downloader: installing a model stays
+Hex's own window.
+
+### The dictation shortcut
+
+`Shortcut()` is read only and returns the trigger Hex has bound for dictation
+(`"Ctrl+Alt+Space"`), or `""` when Hex reports none. Hex's `status` omits the
+listener's shortcut list on X11; there the stored `dictation_hotkey` setting is
+the answer, in Hex's stored spelling. A page shows `""` as "Hex does not report
+a shortcut" rather than inventing one.
+
+### Paste last
+
+`PasteLast()` pastes Hex's last dictation at the current focus, exactly as
+Hex's own paste-last shortcut does. The daemon types nothing itself and returns
+no text; `b` is true when Hex accepted. Caller-checked, because it types into
+whatever has focus.
+
+### Transcribing a file
+
+`Transcribe(path)` starts a job and returns its opaque id at once. `path` must
+be an absolute path to an existing regular file whose extension is one Hex
+reads: `.wav .m4a .mp4 .mov .caf .aiff .aif .mp3 .flac .ogg .oga .opus .webm`
+(case-insensitive). A missing file is `org.coucou.Error.NotFound`; anything
+else is `Invalid`. At most four transcriptions run at once; a fifth is
+`Unavailable`. A job that has not answered after 30 minutes is stopped and
+reported as `hex-timeout`.
+
+The text arrives in a signal, not in the call's reply:
+
+```json
+Transcribed(job, json)
+
+{ "ok": true, "chars": 82, "text": "…", "error": null }
+{ "ok": false, "chars": 0, "error": "no-speech" }
+```
+
+`error` is Hex's own short code (`no-speech`, `feature-off`, …) or one of
+`hex-missing`, `hex-timeout`, `hex-io`. The text is present because the user
+picked that file; the daemon never logs it, never puts it in `StateChanged` and
+never saves it to History. A signal is visible to every listener on the session
+bus, which is why `Transcribe` is caller-checked.
+
+### Searching meetings
+
+`SearchMeetings(query)` is Hex's own ranked search (`hex meetings search`),
+reduced to the `Meeting` rows `Meetings` already returns, at most 20, in Hex's
+ranking order. An empty query is `Invalid`; `Meetings(query, limit)` stays the
+list-with-filter. Hex's search prints text rather than JSON, so the daemon maps
+the meeting ids in its reply to the structured list; a future structured search
+in Hex would remove that step.
+
+### Deliberately not added
+
+Snippets/transformations and Flow's styles have no method. Hex exposes no JSON
+command for them: `hex commands` only initialises and checks its configuration
+workspace, and the dictation style is a setting (`dictation_style`) with no
+list or apply command. Editing Hex's files is out of scope, so the page cannot
+offer them yet.
+
+## Added in 1.10: integrations
+
+`org.coucou.Integrations1` serves the two services this desktop already has:
+GitHub through the `gh` command line, and the phone through KDE Connect. It is
+read-only apart from one call, `Ping`. `Snapshot()` returns
+
+```json
+{ "github": { "available": true, "why": "", "login": "octocat",
+    "reviewRequests": [ { "repo": "owner/repo", "number": 12,
+                          "title": "Fix the thing", "author": "ada",
+                          "url": "https://github.com/owner/repo/pull/12",
+                          "updatedAt": "2026-12-04T09:00:00Z" } ],
+    "myPullRequests": [ { "repo": "me/proj", "number": 21, "title": "My change",
+                          "checks": "passing", "reviewDecision": "approved",
+                          "url": "https://github.com/me/proj/pull/21",
+                          "updatedAt": "2026-12-04T08:00:00Z" } ],
+    "notifications": 3, "asOf": "2026-12-04T09:02:10Z" },
+  "phone": { "available": true, "why": "", "asOf": "2026-12-04T09:02:10Z",
+    "devices": [ { "id": "abcdef0123456789", "name": "Pixel 7",
+                   "reachable": true, "paired": true, "battery": 80 } ] } }
+```
+
+- **A section that has not been read yet is absent.** A section whose tool is
+  missing, not logged in or not answering is present with `available: false`
+  and a short `why` ("gh is not installed", "gh is not logged in", "GitHub did
+  not answer", "KDE Connect did not answer"), and never carries an invented
+  number: `login` is `""`, `notifications` is `null`, both lists are `null`.
+- **`null` is not `[]`.** A list the daemon could not read is `null` and `why`
+  names the command that failed ("gh search prs failed"); an empty list means
+  the source answered and there is none.
+- GitHub is read **through `gh` only** (`gh api`, `gh search prs`), read-only,
+  at most once every **five minutes**, and only while a UI has called `Snapshot`
+  within the last **ten minutes**; a closed page therefore stops GitHub traffic
+  by itself. One command may run **20 seconds** at most.
+- **Everything from GitHub is untrusted plain text.** The daemon removes control
+  characters, collapses whitespace runs and caps each string (title 200
+  characters, repo 100, author 80, timestamp 40) and each list at **30** items.
+  A `url` is kept only when it starts with `https://github.com/` and has a path;
+  otherwise it is `""` and the row has no link. A UI draws these strings as
+  text, never as HTML or Markdown.
+- `checks` is `passing`, `failing`, `pending` or `none`; `reviewDecision` is
+  `approved`, `changes_requested`, `review_required` or `""` when GitHub does
+  not say. `number` is a number. Rows are newest first.
+- `notifications` counts **unread** notifications from one page of at most 100;
+  a user with more sees `100`, which is a badge, not an archive count. `null`
+  when it could not be read.
+- The phone's devices come from `kdeconnect-cli -l --id-name-only` (ids and
+  names, never the translated status words); `paired`, `reachable` and `battery`
+  come from KDE Connect's own D-Bus service
+  (`org.kde.kdeconnect`, `/modules/kdeconnect/devices/<id>[/battery]`).
+  `battery` is `null` when the phone has not reported one; `paired` and
+  `reachable` are `null` when that service does not answer, which is not the
+  same as `false`. Names are cleaned and capped like every other string.
+- `Changed(json)` carries the whole snapshot, exactly as `Snapshot` returns it,
+  at most once a minute, only when it changed. The first snapshot of a run is
+  not a change; a UI asks for it with `Snapshot`.
+- **`OpenUrl(url) -> b`** is caller-checked and opens a
+  `https://github.com/…` link with `xdg-open`, detached, never through a shell.
+  Any other URL is `org.coucou.Error.Invalid`; `false` means the desktop has no
+  `xdg-open` or it could not be started.
+- **`Ping(device) -> b`** is caller-checked: it is the one write. `device` must
+  be an id from the last snapshot and that device must be paired, otherwise
+  `false`; a malformed id is `org.coucou.Error.Invalid`; a missing
+  `kdeconnect-cli` is `org.coucou.Error.Unavailable`. It sends a KDE Connect
+  ping so the user can find a pending approval on the phone. Approval cards
+  themselves reach the phone through KDE Connect's own notification sync, which
+  is the user's setting; this interface does not send them.
+
+`ContractVersion` reports `2.0` once a daemon serves this interface. The
+interface list at the top of this file is not amended in this section, because
+sections are appended: the merge adds `org.coucou.Integrations1` (2.0) there.
+A UI that refuses a contract major it does not know must accept 2 before it
+talks to a daemon that serves this; the Plasma widget's `logic.js`
+`acceptsContract` is the one place that today accepts 1 only
+(kde/work/integrations.REPORT.md asks for the one-line change).
+
+### Transcriptions stay private
+
+`Voice1.Transcribed(job, json)` carries `{ ok, chars, error }` but never the
+text: a signal reaches every client on the session bus. The UI that started
+the job reads the text with `Voice1.Transcription(job)` (caller-checked, once,
+kept 30 minutes).
