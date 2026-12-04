@@ -97,6 +97,65 @@ impl Sessions {
         Ok(self.cli.machine_action(machine, args).await?)
     }
 
+    /// The conversation from the harness's files, or `none()`.
+    async fn from_files(&self, id: &str, session: &crate::registry::Session, limit: usize) -> Value {
+        let (Some(native), Some(home)) = (session.native_id.clone(), std::env::var_os("HOME")) else {
+            return crate::transcript::none();
+        };
+        let home = std::path::PathBuf::from(home);
+        let local = session.machine == LOCAL;
+        let cwd = session.cwd.clone();
+        match (session.kind.as_str(), local) {
+            ("claude", true) => tokio::task::spawn_blocking(move || {
+                let roots = crate::transcript::roots(&home);
+                match crate::transcript::find(&roots, &native) {
+                    Some(path) => crate::transcript::read(&path, limit, cwd.as_deref()),
+                    None => crate::transcript::none(),
+                }
+            })
+            .await
+            .unwrap_or_else(|_| crate::transcript::none()),
+            ("claude", false) => {
+                // The machine's ssh target is the one herdr itself uses.
+                let target = match self.cli.machine_list().await {
+                    Ok(profiles) => profiles
+                        .into_iter()
+                        .find(|profile| profile.label == session.machine && profile.enabled)
+                        .map(|profile| profile.target),
+                    Err(_) => None,
+                };
+                let Some(target) = target.filter(|target| !target.is_empty()) else {
+                    return crate::transcript::none();
+                };
+                match crate::remote::claude_tail(&target, id, &native).await {
+                    Some(text) => tokio::task::spawn_blocking(move || {
+                        crate::transcript::read_text(&text, limit, cwd.as_deref())
+                    })
+                    .await
+                    .unwrap_or_else(|_| crate::transcript::none()),
+                    None => crate::transcript::none(),
+                }
+            }
+            ("codex", true) => tokio::task::spawn_blocking(move || {
+                match crate::codex::find(&home.join(".codex/sessions"), &native) {
+                    Some(path) => crate::codex::read(&path, limit),
+                    None => crate::transcript::none(),
+                }
+            })
+            .await
+            .unwrap_or_else(|_| crate::transcript::none()),
+            ("opencode", true) => {
+                // Its conversation is read from its screen; its task list from its database.
+                let mut value = crate::transcript::none();
+                if let Some(tasks) = crate::codex::opencode_tasks(&home, &native).await {
+                    value["tasks"] = tasks;
+                }
+                value
+            }
+            _ => crate::transcript::none(),
+        }
+    }
+
     async fn screen_text(&self, session: &str, lines: u32) -> Result<String, Failure> {
         let (machine, pane) = self.target(session)?;
         let lines = lines.clamp(1, 2000);
@@ -147,9 +206,10 @@ impl Sessions {
             .map_err(|_| Failure::Unavailable("cannot serialise the session".into()))
     }
 
-    /// The conversation as the harness's terminal shows it (contract 1.2):
-    /// from the harness's transcript when it can be read here, otherwise from
-    /// its screen; what it is doing and its status lines always from the screen.
+    /// The conversation and the session's parts (contract 1.2 to 1.5): from the
+    /// harness's own files when they can be read (here, or over ssh for a
+    /// Claude session on another machine), otherwise from its screen; what it
+    /// is doing and its status lines always from the screen.
     async fn transcript(&self, session: String, limit: u32) -> Result<String, Failure> {
         let id = session;
         let session = self
@@ -159,24 +219,16 @@ impl Sessions {
         let limit = limit.clamp(1, 400) as usize;
         let kind = session.kind.clone();
         let has_pane = session.pane.is_some();
-        let mut value = tokio::task::spawn_blocking(move || {
-            let (Some(id), Some(home)) = (session.native_id.as_deref(), std::env::var_os("HOME"))
-            else {
-                return crate::transcript::none();
-            };
-            if session.machine != LOCAL || session.kind != "claude" {
-                return crate::transcript::none();
+        // Its files and its screen at the same time: on another machine each takes a while.
+        let (mut value, screen) = tokio::join!(self.from_files(&id, &session, limit), async {
+            if has_pane {
+                self.screen_text(&id, 160).await.ok()
+            } else {
+                None
             }
-            let roots = crate::transcript::roots(std::path::Path::new(&home));
-            match crate::transcript::find(&roots, id) {
-                Some(path) => crate::transcript::read(&path, limit, session.cwd.as_deref()),
-                None => crate::transcript::none(),
-            }
-        })
-        .await
-        .map_err(|_| Failure::Unavailable("cannot read the transcript".into()))?;
-        if has_pane {
-            if let Ok(text) = self.screen_text(&id, 160).await {
+        });
+        {
+            if let Some(text) = screen {
                 let view = crate::screen::parse(&kind, &text);
                 if value["source"] == "none" && !view.items.is_empty() {
                     let skip = view.items.len().saturating_sub(limit);
@@ -192,6 +244,16 @@ impl Sessions {
                 value["draft"] = json!(view.draft);
             }
         }
+        // What its files say about the context, when its screen does not.
+        if let Some(pct) = value.get("contextPct").cloned() {
+            if value["status"].get("contextPct").is_none() {
+                if !value["status"].is_object() {
+                    value["status"] = json!({});
+                }
+                value["status"]["contextPct"] = pct;
+            }
+        }
+        remember_tasks(&self.registry, &id, value.get("tasks"));
         Ok(value.to_string())
     }
 
@@ -575,5 +637,67 @@ mod tests {
         assert!(matches!(invalid, Failure::Invalid(_)));
         let down: Failure = HerdrError::Closed.into();
         assert!(matches!(down, Failure::Unavailable(_)));
+    }
+}
+
+
+/// The task list in short, kept on the session so a list of sessions can show
+/// progress without reading every conversation.
+fn remember_tasks(registry: &Arc<Registry>, id: &str, tasks: Option<&Value>) {
+    let short = tasks.filter(|tasks| tasks["total"].as_u64().unwrap_or(0) > 0).map(|tasks| {
+        let active = tasks["items"]
+            .as_array()
+            .and_then(|items| items.iter().find(|item| item["status"] == "active"))
+            .and_then(|item| item["text"].as_str())
+            .unwrap_or("");
+        json!({ "done": tasks["done"], "total": tasks["total"], "active": active })
+    });
+    if registry.get(id).is_some_and(|session| session.tasks == short) {
+        return;
+    }
+    registry.apply(Update::Edit(id.to_string(), Box::new(move |session| session.tasks = short)));
+}
+
+/// Now and then, look at the screens of the sessions that are at work and keep
+/// their task progress: all of this machine's, a few of the others'.
+pub async fn sweep(registry: Arc<Registry>, client: Client, cli: Cli) {
+    let mut round: u64 = 0;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(if round == 0 { 12 } else { 30 })).await;
+        round += 1;
+        let mut far = 0;
+        // The ones at work first: they are the ones whose list moves.
+        let mut sessions = registry.sessions();
+        sessions.sort_by_key(|session| !matches!(session.state, crate::registry::State::Working | crate::registry::State::Blocked));
+        for session in sessions {
+            let Some(pane) = session.pane.as_ref() else {
+                continue;
+            };
+            if session.kind != "claude" || matches!(session.state, crate::registry::State::Gone) {
+                continue;
+            }
+            let text = if session.machine == LOCAL {
+                client
+                    .call("pane.read", json!({"pane_id": pane.id, "source": "recent", "lines": 60, "strip_ansi": true}))
+                    .await
+                    .ok()
+                    .and_then(|result| result.pointer("/read/text").and_then(Value::as_str).map(str::to_string))
+            } else {
+                // Another machine costs a command each: every third round, the first few.
+                if round % 3 != 1 || far >= 12 {
+                    continue;
+                }
+                far += 1;
+                let args = ["pane", "read", pane.id.as_str(), "--source", "recent", "--lines", "60"].map(String::from);
+                cli.machine_action(&session.machine, &args).await.ok()
+            };
+            if let Some(text) = text {
+                let view = crate::screen::parse(&session.kind, &text);
+                // A screen that shows no panel says nothing about the tasks: keep what is known.
+                if !view.tasks.is_null() {
+                    remember_tasks(&registry, &session.id, Some(&view.tasks));
+                }
+            }
+        }
     }
 }

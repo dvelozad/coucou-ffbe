@@ -30,6 +30,7 @@ pub async fn start(registry: Arc<Registry>, conn: &zbus::Connection) -> zbus::Re
         )
         .await?;
     iface::forward_signals(registry.clone(), conn.clone());
+    tokio::spawn(iface::sweep(registry.clone(), client.clone(), cli.clone()));
     link::spawn(registry, client, cli);
     Ok(())
 }

@@ -72,6 +72,9 @@ pub struct Session {
     pub usage: Option<Value>,
     pub unit: Option<String>,
     pub sources: Vec<String>,
+    /// The session's task list in short ({ done, total, active }), when it keeps one.
+    #[serde(default)]
+    pub tasks: Option<Value>,
 }
 
 impl Session {
@@ -98,6 +101,7 @@ impl Session {
             usage: None,
             unit: None,
             sources: Vec::new(),
+            tasks: None,
         }
     }
 
@@ -190,8 +194,13 @@ impl Registry {
         {
             let mut inner = self.inner.lock().unwrap();
             match update {
-                Update::Upsert(session) => {
+                Update::Upsert(mut session) => {
                     let id = session.id.clone();
+                    // A feed that replaces a session knows nothing of its task
+                    // list: what the daemon learnt from its screen is kept.
+                    if session.tasks.is_none() {
+                        session.tasks = inner.sessions.get(&id).and_then(|old| old.tasks.clone());
+                    }
                     if inner.sessions.get(&id) != Some(&session) {
                         changes.push(Change::Changed(id.clone(), to_json(&session)));
                         inner.sessions.insert(id, session);
@@ -289,6 +298,16 @@ mod tests {
         assert_eq!(v["state"], "blocked");
         assert_eq!(v["blockedOn"], "approval");
         assert!(v.get("lastActivity").is_some());
+    }
+
+    #[test]
+    fn a_replaced_session_keeps_its_task_progress() {
+        let r = Registry::default();
+        let s = Session::new("local", "claude", "claude", "abc");
+        r.apply(Update::Upsert(s.clone()));
+        r.apply(Update::Edit(s.id.clone(), Box::new(|s| s.tasks = Some(serde_json::json!({"done": 1, "total": 3})))));
+        r.apply(Update::Upsert(s.clone()));
+        assert_eq!(r.get(&s.id).unwrap().tasks, Some(serde_json::json!({"done": 1, "total": 3})));
     }
 
     #[test]

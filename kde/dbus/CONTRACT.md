@@ -1,4 +1,4 @@
-# The coucoud D-Bus contract, version 1.4
+# The coucoud D-Bus contract, version 1.5
 
 Every UI (Plasma widget, Coucou window, KRunner runner, `coucouctl`) talks to the
 daemon only through this contract. It is **frozen** for Phase 1: a change is
@@ -374,3 +374,19 @@ Write, MultiEdit, AskUserQuestion, ExitPlanMode, Agent) for a local session;
 its screen's task panel for any session (it wins when shown), and
 `status.shells` beside `status.agents`. The calls that only keep the task list
 are not items. `tasks` is absent when the session has none.
+
+## Added in 1.5: more sources, and progress on the session
+
+- `Transcript` reads a **Claude session on another machine** from its own
+  files, over ssh to the target of that machine's herdr profile (one fixed,
+  read-only command that prints the tail of the session's file; answers kept
+  10 s, an unreachable machine left alone 90 s).
+- `Transcript` reads a local **Codex** session from its rollout file: the same
+  items, its `update_plan` as `tasks`, `request_user_input` as a `question`,
+  the context from its token counts.
+- A local **OpenCode** session's `tasks` come from its database (`todo`), read
+  only; its conversation still comes from its screen.
+- `Session.tasks`: `{ "done": 26, "total": 28, "active": "Track B: …" }` or
+  null. Kept by the daemon from the session's task panel (it looks at the
+  screens of sessions now and then) and from any `Transcript` call, so a list
+  of sessions can show progress.

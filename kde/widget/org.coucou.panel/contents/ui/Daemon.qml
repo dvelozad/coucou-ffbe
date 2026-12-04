@@ -578,10 +578,17 @@ Item {
         return null;
     }
 
+    // One read of a session at a time: a session on another machine can take
+    // seconds, and the page asks again before that.
+    property string transcriptAsking: ""
+
     function loadTranscript(sessionId) {
-        if (sessionId === "")
+        if (sessionId === "" || daemon.transcriptAsking === sessionId)
             return;
+        daemon.transcriptAsking = sessionId;
         daemon.call("org.coucou.Sessions1", "Transcript", [sessionId, 120], function (text) {
+            if (daemon.transcriptAsking === sessionId)
+                daemon.transcriptAsking = "";
             const raw = String(text === undefined || text === null ? "" : text);
             if (daemon.transcriptSession === sessionId && daemon.transcriptRaw === raw)
                 return;
@@ -598,6 +605,8 @@ Item {
             daemon.transcriptAgents = data && Array.isArray(data.agents) ? data.agents : [];
         }, function (error) {
             // An older daemon, or a session that left: the screen is shown instead.
+            if (daemon.transcriptAsking === sessionId)
+                daemon.transcriptAsking = "";
             daemon.transcriptSession = sessionId;
             daemon.transcriptRaw = "";
             daemon.transcriptSource = "none";

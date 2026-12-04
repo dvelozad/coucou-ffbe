@@ -5,12 +5,14 @@
 mod approvals;
 mod caller;
 mod chat;
+mod codex;
 mod companion;
 mod dbus;
 mod harnesses;
 mod herdr;
 mod math;
 mod registry;
+mod remote;
 mod screen;
 mod storage;
 mod transcript;
@@ -18,7 +20,7 @@ mod voice;
 
 use std::sync::Arc;
 
-pub const CONTRACT: &str = "1.4";
+pub const CONTRACT: &str = "1.5";
 /// Overridden by COUCOUD_BUS_NAME, so tests and a second build never collide.
 pub const BUS_NAME: &str = "org.coucou.Daemon";
 pub const OBJECT_PATH: &str = "/org/coucou/Daemon";

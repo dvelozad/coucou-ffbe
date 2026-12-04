@@ -95,9 +95,15 @@ pub fn tasks_value(tasks: &[Value], total: Option<u64>, done: Option<u64>, more:
 
 /// The last `limit` items of the conversation in `path`.
 pub fn read(path: &Path, limit: usize, cwd: Option<&str>) -> Value {
-    let Some(text) = tail(path) else {
-        return none();
-    };
+    match tail(path) {
+        Some(text) => read_text(&text, limit, cwd),
+        None => none(),
+    }
+}
+
+/// The same, from text already in hand (the tail of a file on another machine:
+/// its first line may be cut, and is then not JSON and skipped).
+pub fn read_text(text: &str, limit: usize, cwd: Option<&str>) -> Value {
     let mut items: Vec<Value> = Vec::new();
     let mut parts = Parts::default();
     for line in text.lines() {

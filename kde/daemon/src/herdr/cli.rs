@@ -26,6 +26,9 @@ pub const ACTION_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Clone, Debug, Deserialize)]
 pub struct Profile {
     pub label: String,
+    /// What ssh is given to reach it (a host alias or user@host).
+    #[serde(default)]
+    pub target: String,
     #[serde(default)]
     pub enabled: bool,
 }

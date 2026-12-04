@@ -92,6 +92,14 @@ Item {
         }
         Item { Layout.fillWidth: true; visible: row.state_ !== "working" }
         Text {
+            visible: row.session !== null && row.session.tasks !== undefined && row.session.tasks !== null
+                     && Number(row.session.tasks.total || 0) > 0
+            text: row.session && row.session.tasks ? "◼ " + Number(row.session.tasks.done || 0) + "/" + Number(row.session.tasks.total || 0) : ""
+            color: "#f5c542"
+            font.family: "monospace"
+            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.6)
+        }
+        Text {
             text: {
                 if (!row.session) return "";
                 const parts = [String(row.session.harnessLabel || row.session.harness || "")];

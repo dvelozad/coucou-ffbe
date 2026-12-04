@@ -317,9 +317,49 @@ Item {
                 elide: Text.ElideRight
             }
         }
+        // Its task list in short: a gauge, the count, and what it is on.
+        RowLayout {
+            Layout.fillWidth: true
+            visible: strip.session !== null && strip.session.tasks !== undefined && strip.session.tasks !== null
+                     && Number(strip.session.tasks.total || 0) > 0
+            spacing: Kirigami.Units.smallSpacing
+            Rectangle {
+                implicitWidth: Kirigami.Units.gridUnit * 3.2
+                implicitHeight: 5
+                radius: 2.5
+                color: "#33ffffff"
+                Rectangle {
+                    height: parent.height
+                    radius: 2.5
+                    width: strip.session && strip.session.tasks
+                           ? parent.width * Math.min(1, Number(strip.session.tasks.done || 0) / Math.max(1, Number(strip.session.tasks.total || 1))) : 0
+                    color: "#f5c542"
+                }
+            }
+            Text {
+                text: strip.session && strip.session.tasks
+                      ? Number(strip.session.tasks.done || 0) + "/" + Number(strip.session.tasks.total || 0) : ""
+                color: "#ffe9a3"
+                font.family: "monospace"
+                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.58)
+            }
+            Text {
+                Layout.fillWidth: true
+                visible: !strip.compact
+                text: strip.session && strip.session.tasks ? String(strip.session.tasks.active || "") : ""
+                textFormat: Text.PlainText
+                color: "#c9d3e6"
+                style: Text.Outline
+                styleColor: "#000000"
+                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.6)
+                elide: Text.ElideRight
+            }
+            Item { Layout.fillWidth: true; visible: strip.compact }
+        }
         Text {
             Layout.fillWidth: true
             visible: text !== "" && !strip.compact
+                     && !(strip.session && strip.session.tasks && String(strip.session.tasks.active || "") !== "")
             text: strip.session ? Logic.lastStep(strip.session) : ""
             textFormat: Text.PlainText
             color: "#7584a6"
