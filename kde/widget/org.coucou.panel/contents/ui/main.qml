@@ -534,7 +534,9 @@ PlasmoidItem {
         // ── As tall as the page needs ────────────────────────────────────────
         // Each page says how tall its content is (`wantedHeight`); the popup
         // takes that plus its own header and banners, between a floor and what
-        // the screen allows, and moves there smoothly.
+        // the screen allows. The window changes size in one step (resizing a
+        // popup frame by frame stutters: the shell lays it out and places it
+        // again each time); the motion is the page easing in.
         readonly property bool autoHeight: Plasmoid.configuration.autoHeight
         readonly property real floorHeight: Kirigami.Units.gridUnit * 15
         readonly property real ceilingHeight: Math.max(floorHeight, Math.min(Kirigami.Units.gridUnit * 60,
@@ -542,18 +544,17 @@ PlasmoidItem {
         // What is around the page inside the popup (header, cards, notices).
         readonly property real chrome: Math.max(0, popup.height - pageHost.height)
         property real tall: Kirigami.Units.gridUnit * 44
-        Behavior on tall {
-            enabled: popup.visible && root.animationLevel !== "off"
-            NumberAnimation { duration: 260; easing.type: Easing.OutCubic }
-        }
         function fit() {
             if (!popup.autoHeight)
                 return;
             const wants = pageHost.wants > 0 ? pageHost.wants : Kirigami.Units.gridUnit * 38;
-            popup.tall = Math.round(Math.max(popup.floorHeight, Math.min(popup.ceilingHeight, popup.chrome + wants)));
+            const next = Math.round(Math.max(popup.floorHeight, Math.min(popup.ceilingHeight, popup.chrome + wants)));
+            // Small changes (a line more or less) are not worth moving the window for.
+            if (Math.abs(next - popup.tall) >= Kirigami.Units.gridUnit * 1.2 || next === popup.floorHeight || next === popup.ceilingHeight)
+                popup.tall = next;
         }
-        // A pause, so a page that is still filling in does not make the popup twitch.
-        Timer { id: fitSoon; interval: 60; onTriggered: popup.fit() }
+        // A pause, so a page that is still filling in settles before the window moves once.
+        Timer { id: fitSoon; interval: 140; onTriggered: popup.fit() }
 
         Layout.minimumWidth: Kirigami.Units.gridUnit * 24
         Layout.minimumHeight: popup.autoHeight ? popup.tall : Kirigami.Units.gridUnit * 26
@@ -788,7 +789,16 @@ PlasmoidItem {
                 readonly property real wants: pageHost.shown && pageHost.shown.wantedHeight !== undefined
                                               ? Number(pageHost.shown.wantedHeight) : 0
                 onWantsChanged: fitSoon.restart()
-                onShownChanged: fitSoon.restart()
+                onShownChanged: { fitSoon.restart(); if (root.animationLevel !== "off") arrive.restart(); }
+
+                // A page arrives: it fades in and settles up a few pixels.
+                property real settle: 0
+                transform: Translate { y: pageHost.settle }
+                ParallelAnimation {
+                    id: arrive
+                    NumberAnimation { target: pageHost; property: "opacity"; from: 0; to: 1; duration: 200; easing.type: Easing.OutCubic }
+                    NumberAnimation { target: pageHost; property: "settle"; from: 10; to: 0; duration: 240; easing.type: Easing.OutCubic }
+                }
 
                 Loader {
                     id: homeLoader
