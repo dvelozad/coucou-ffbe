@@ -187,7 +187,7 @@ impl Companion {
             "herdr": { "connected": Value::Null, "protocol": Value::Null, "machines": machines },
             "relay": { "listening": crate::approvals::current().map(|a| a.relay_listening()) },
             "presenters": crate::approvals::current().map(|a| a.presenters()),
-            "hex": { "running": false },
+            "hex": { "running": crate::voice::hex_running() },
         })
     }
 

@@ -69,7 +69,7 @@ impl Daemon1 {
                 "herdr": { "connected": Value::Null, "protocol": Value::Null, "machines": [] },
                 "relay": { "listening": Value::Null },
                 "presenters": Value::Null,
-                "hex": { "running": false },
+                "hex": { "running": crate::voice::hex_running() },
             }),
         };
         if let (Some(map), Some(extra)) = (status.as_object_mut(), extra.as_object()) {

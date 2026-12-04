@@ -59,7 +59,6 @@ static CURRENT: OnceLock<Arc<Voice>> = OnceLock::new();
 /// the first poll, and false when Hex is stopped or missing.
 // The companion's status JSON is the caller (see the report's diff); until that
 // lands, nothing in the tree reads this.
-#[allow(dead_code)]
 pub fn hex_running() -> bool {
     CURRENT
         .get()

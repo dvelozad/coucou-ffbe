@@ -9,6 +9,7 @@ mod dbus;
 mod harnesses;
 mod herdr;
 mod registry;
+mod voice;
 
 use std::sync::Arc;
 
@@ -27,6 +28,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     harnesses::start(&conn).await?;
     // After approvals (it listens to Approvals1), before the name is claimed.
     companion::start(registry.clone(), &conn).await?;
+    voice::start(registry.clone(), &conn).await?;
     dbus::claim_name(&conn).await?;
     let name = std::env::var("COUCOUD_BUS_NAME").unwrap_or_else(|_| BUS_NAME.to_string());
     eprintln!("coucoud {} (contract {CONTRACT}) on {name}", env!("CARGO_PKG_VERSION"));
