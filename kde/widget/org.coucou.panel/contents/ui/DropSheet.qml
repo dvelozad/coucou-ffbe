@@ -18,6 +18,14 @@ Item {
 
     property var daemon: null
     property var files: []
+    // The companion who carries the files.
+    property var units: null
+    property string companionDir: ""
+    property string animationLevel: "full"
+    property bool playing: true
+    // As tall as what is on it.
+    readonly property real wantedHeight: column.implicitHeight + Kirigami.Units.largeSpacing
+    readonly property bool dragging: dropZone.containsDrag
 
     // "" | session | project | drive
     property string mode: ""
@@ -141,6 +149,7 @@ Item {
     }
 
     DropArea {
+        id: dropZone
         anchors.fill: parent
         onDropped: function (drop) {
             sheet.picked(Drop.pathsFromUrls(drop.urls));
@@ -148,32 +157,99 @@ Item {
     }
 
     ColumnLayout {
+        id: column
         anchors.fill: parent
-        spacing: Kirigami.Units.smallSpacing
+        spacing: Kirigami.Units.smallSpacing * 1.5
 
-        RowLayout {
+        // ── Where files land: the companion waits by a marked spot ───────────
+        Item {
+            id: landing
             Layout.fillWidth: true
-            spacing: Kirigami.Units.smallSpacing
+            implicitHeight: Kirigami.Units.gridUnit * (sheet.files.length === 0 ? 7.5 : 4.6)
+            Behavior on implicitHeight { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
 
-            PlasmaComponents.Label {
-                text: i18n("Drop")
-                font.bold: true
-                font.pointSize: Math.round(Kirigami.Theme.defaultFont.pointSize * 1.15)
+            Rectangle {
+                id: spot
+                anchors.fill: parent
+                radius: 8
+                color: sheet.dragging ? Qt.alpha("#f5c542", 0.16) : Qt.alpha(Kirigami.Theme.textColor, 0.045)
+                Behavior on color { ColorAnimation { duration: 140 } }
             }
-            Item { Layout.fillWidth: true }
-            PlasmaComponents.Button {
-                text: i18n("Choose files…")
-                icon.name: "document-open"
-                onClicked: picker.open()
+            // A dashed edge, walking while something is held over it.
+            Canvas {
+                id: dashes
+                anchors.fill: parent
+                property real walk: 0
+                property color ink: sheet.dragging ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.35)
+                onWalkChanged: requestPaint()
+                onInkChanged: requestPaint()
+                onWidthChanged: requestPaint()
+                onHeightChanged: requestPaint()
+                onPaint: {
+                    const c = getContext("2d"), r = 8, w = width - 2, h = height - 2;
+                    c.reset();
+                    c.strokeStyle = dashes.ink;
+                    c.lineWidth = sheet.dragging ? 2 : 1.5;
+                    c.setLineDash([7, 5]);
+                    c.lineDashOffset = -dashes.walk;
+                    c.beginPath();
+                    c.moveTo(1 + r, 1); c.lineTo(1 + w - r, 1); c.arcTo(1 + w, 1, 1 + w, 1 + r, r);
+                    c.lineTo(1 + w, 1 + h - r); c.arcTo(1 + w, 1 + h, 1 + w - r, 1 + h, r);
+                    c.lineTo(1 + r, 1 + h); c.arcTo(1, 1 + h, 1, 1 + h - r, r);
+                    c.lineTo(1, 1 + r); c.arcTo(1, 1, 1 + r, 1, r);
+                    c.stroke();
+                }
+                NumberAnimation on walk {
+                    running: sheet.dragging && sheet.playing && sheet.animationLevel !== "off"
+                    from: 0; to: 24; duration: 700; loops: Animation.Infinite
+                }
             }
-        }
+            Actor {
+                id: porter
+                x: Kirigami.Units.gridUnit * 1.2
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: Kirigami.Units.smallSpacing * 1.5
+                unit: sheet.units ? sheet.units.unitFor(sheet.companionDir) : null
+                density: sheet.files.length === 0 ? 1.0 : 0.72
+                // It cheers for what it is handed, and readies itself while you hold something over it.
+                state_: sheet.dragging ? "waiting" : sheet.transferState === "done" ? "success" : "idle"
+                level: sheet.animationLevel
+                playing: sheet.playing && sheet.visible
+                interactive: true
+            }
+            ColumnLayout {
+                anchors.left: porter.right
+                anchors.leftMargin: Kirigami.Units.largeSpacing * 1.5
+                anchors.right: parent.right
+                anchors.rightMargin: Kirigami.Units.largeSpacing
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 3
 
-        PlasmaComponents.Label {
-            Layout.fillWidth: true
-            visible: sheet.files.length === 0
-            text: i18n("Drag files here, or choose them above.")
-            opacity: 0.6
-            wrapMode: Text.Wrap
+                Text {
+                    Layout.fillWidth: true
+                    text: sheet.dragging ? i18n("Let go, kupo!")
+                        : sheet.files.length === 0 ? i18n("Drop files here")
+                        : i18np("%1 file ready", "%1 files ready", sheet.files.length)
+                    color: sheet.dragging ? "#f5c542" : Kirigami.Theme.textColor
+                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.95)
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: sheet.files.length === 0
+                    text: i18n("Then send them to a session, the chat, a project folder or your Drive. Nothing leaves this computer until you choose where.")
+                    color: Kirigami.Theme.textColor
+                    opacity: 0.6
+                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.66)
+                    wrapMode: Text.Wrap
+                }
+                PlasmaComponents.Button {
+                    text: sheet.files.length === 0 ? i18n("Choose files…") : i18n("Add more…")
+                    icon.name: "document-open"
+                    onClicked: picker.open()
+                }
+            }
         }
 
         // ── The files, and what can be done with each ────────────────────────
@@ -191,8 +267,10 @@ Item {
                     required property var modelData
                     width: chipRow.implicitWidth + Kirigami.Units.smallSpacing * 2
                     height: chipRow.implicitHeight + Kirigami.Units.smallSpacing
-                    radius: height / 2
-                    color: Kirigami.Theme.alternateBackgroundColor
+                    radius: 5
+                    color: Qt.alpha(Kirigami.Theme.textColor, 0.07)
+                    border.width: 1
+                    border.color: Qt.alpha("#f5c542", 0.35)
 
                     RowLayout {
                         id: chipRow
@@ -200,7 +278,7 @@ Item {
                         spacing: Kirigami.Units.smallSpacing / 2
 
                         Kirigami.Icon {
-                            source: "mail-attachment"
+                            source: Drop.iconFor(String(fileChip.modelData.name))
                             implicitWidth: Kirigami.Units.iconSizes.small
                             implicitHeight: implicitWidth
                         }
@@ -218,47 +296,92 @@ Item {
             }
         }
 
-        // ── The five destinations ────────────────────────────────────────────
-        RowLayout {
+        // ── Where to: four doors ─────────────────────────────────────────────
+        GridLayout {
             Layout.fillWidth: true
-            spacing: Kirigami.Units.smallSpacing
+            columns: width > Kirigami.Units.gridUnit * 30 ? 4 : 2
+            columnSpacing: Kirigami.Units.smallSpacing * 1.5
+            rowSpacing: Kirigami.Units.smallSpacing * 1.5
 
-            PlasmaComponents.Button {
-                Layout.fillWidth: true
-                text: i18n("Send to a session")
-                icon.name: "utilities-terminal"
-                enabled: sheet.files.length > 0 && sheet.sessionRows.length > 0
-                onClicked: sheet.mode = sheet.mode === "session" ? "" : "session"
-            }
-            PlasmaComponents.Button {
-                Layout.fillWidth: true
-                text: i18n("Attach to chat")
-                icon.name: "comment"
-                enabled: sheet.daemon !== null && sheet.daemon.chatAvailable
-                         && sheet.files.length > 0
-                onClicked: sheet.attachToChat()
-            }
-        }
+            Repeater {
+                model: [
+                    { key: "session", icon: "utilities-terminal", title: i18n("A session"),
+                      note: i18np("%1 open", "%1 open", sheet.sessionRows.length),
+                      ready: sheet.files.length > 0 && sheet.sessionRows.length > 0 },
+                    { key: "chat", icon: "comment", title: i18n("The chat"),
+                      note: i18n("Ask about them"),
+                      ready: sheet.daemon !== null && sheet.daemon.chatAvailable && sheet.files.length > 0 },
+                    { key: "project", icon: "folder-cloud", title: i18n("A project"),
+                      note: i18np("%1 project", "%1 projects", sheet.projectRows.length),
+                      ready: sheet.daemon !== null && sheet.daemon.storageAvailable
+                             && sheet.files.length > 0 && sheet.projectRows.length > 0 },
+                    { key: "drive", icon: "cloud-upload", title: i18n("Your Drive"),
+                      note: sheet.driveRows.length > 0 ? String(sheet.driveRows[0].label || sheet.driveRows[0].remote || "") : i18n("Not set up"),
+                      ready: sheet.daemon !== null && sheet.daemon.storageAvailable
+                             && sheet.files.length > 0 && sheet.driveRows.length > 0 }
+                ]
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Kirigami.Units.smallSpacing
+                FFWindow {
+                    id: door
+                    required property var modelData
+                    readonly property bool ready: door.modelData.ready === true
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    implicitHeight: Math.round(Kirigami.Units.gridUnit * 4.2)
+                    lit: sheet.mode === String(door.modelData.key)
+                    hot: doorHover.hovered && door.ready
+                    opacity: door.ready ? 1 : 0.45
+                    scale: doorTap.pressed && door.ready ? 0.97 : 1
+                    Behavior on scale { NumberAnimation { duration: 80 } }
 
-            PlasmaComponents.Button {
-                Layout.fillWidth: true
-                text: i18n("File to project")
-                icon.name: "folder-cloud"
-                enabled: sheet.daemon !== null && sheet.daemon.storageAvailable
-                         && sheet.files.length > 0 && sheet.projectRows.length > 0
-                onClicked: sheet.mode = sheet.mode === "project" ? "" : "project"
-            }
-            PlasmaComponents.Button {
-                Layout.fillWidth: true
-                text: i18n("Upload to Drive")
-                icon.name: "cloud-upload"
-                enabled: sheet.daemon !== null && sheet.daemon.storageAvailable
-                         && sheet.files.length > 0 && sheet.driveRows.length > 0
-                onClicked: sheet.mode = sheet.mode === "drive" ? "" : "drive"
+                    Column {
+                        anchors.centerIn: parent
+                        width: parent.width - Kirigami.Units.largeSpacing
+                        spacing: 2
+                        Kirigami.Icon {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            source: String(door.modelData.icon)
+                            width: Kirigami.Units.iconSizes.medium
+                            height: width
+                            color: "#ffffff"
+                            isMask: true
+                        }
+                        Text {
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            text: String(door.modelData.title)
+                            color: "#ffffff"
+                            style: Text.Outline
+                            styleColor: "#0a1030"
+                            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.72)
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            text: String(door.modelData.note)
+                            color: "#c9d3e6"
+                            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.58)
+                            elide: Text.ElideRight
+                        }
+                    }
+                    HoverHandler { id: doorHover; cursorShape: door.ready ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                    TapHandler {
+                        id: doorTap
+                        onTapped: {
+                            if (!door.ready)
+                                return;
+                            const key = String(door.modelData.key);
+                            if (key === "chat")
+                                sheet.attachToChat();
+                            else
+                                sheet.mode = sheet.mode === key ? "" : key;
+                        }
+                    }
+                    Accessible.role: Accessible.Button
+                    Accessible.name: String(door.modelData.title)
+                }
             }
         }
 

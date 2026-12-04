@@ -241,3 +241,15 @@ function recentFiles(items, limit) {
         return item && String(item.path || "") !== "";
     }).slice(0, max);
 }
+
+/** A theme icon for a file, by what it is. */
+function iconFor(name) {
+    var ext = (/\.([A-Za-z0-9]+)$/.exec(String(name || "")) || ["", ""])[1].toLowerCase();
+    if (/^(png|jpe?g|gif|svg|webp|bmp|tiff?)$/.test(ext)) return "image-x-generic";
+    if (ext === "pdf") return "application-pdf";
+    if (/^(py|js|ts|rs|c|cc|cpp|h|hpp|f90|f|sh|qml|json|toml|ya?ml|lmp|in)$/.test(ext)) return "text-x-script";
+    if (/^(zip|tar|gz|bz2|xz|7z)$/.test(ext)) return "application-x-archive";
+    if (/^(csv|dat|xvg|xlsx?|h5|nc)$/.test(ext)) return "x-office-spreadsheet";
+    if (/^(tex|md|txt|log|docx?)$/.test(ext)) return "text-x-generic";
+    return "mail-attachment";
+}

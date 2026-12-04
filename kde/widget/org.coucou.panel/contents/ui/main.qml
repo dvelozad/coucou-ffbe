@@ -531,12 +531,36 @@ PlasmoidItem {
         onVisibleChanged: if (visible) Qt.callLater(popup.applyBackdrop)
         Window.onWindowChanged: Qt.callLater(popup.applyBackdrop)
 
+        // ── As tall as the page needs ────────────────────────────────────────
+        // Each page says how tall its content is (`wantedHeight`); the popup
+        // takes that plus its own header and banners, between a floor and what
+        // the screen allows, and moves there smoothly.
+        readonly property bool autoHeight: Plasmoid.configuration.autoHeight
+        readonly property real floorHeight: Kirigami.Units.gridUnit * 15
+        readonly property real ceilingHeight: Math.max(floorHeight, Math.min(Kirigami.Units.gridUnit * 60,
+                                                       (Screen.desktopAvailableHeight || 1080) - Kirigami.Units.gridUnit * 5))
+        // What is around the page inside the popup (header, cards, notices).
+        readonly property real chrome: Math.max(0, popup.height - pageHost.height)
+        property real tall: Kirigami.Units.gridUnit * 44
+        Behavior on tall {
+            enabled: popup.visible && root.animationLevel !== "off"
+            NumberAnimation { duration: 260; easing.type: Easing.OutCubic }
+        }
+        function fit() {
+            if (!popup.autoHeight)
+                return;
+            const wants = pageHost.wants > 0 ? pageHost.wants : Kirigami.Units.gridUnit * 38;
+            popup.tall = Math.round(Math.max(popup.floorHeight, Math.min(popup.ceilingHeight, popup.chrome + wants)));
+        }
+        // A pause, so a page that is still filling in does not make the popup twitch.
+        Timer { id: fitSoon; interval: 60; onTriggered: popup.fit() }
+
         Layout.minimumWidth: Kirigami.Units.gridUnit * 24
-        Layout.minimumHeight: Kirigami.Units.gridUnit * 26
+        Layout.minimumHeight: popup.autoHeight ? popup.tall : Kirigami.Units.gridUnit * 26
         Layout.preferredWidth: Kirigami.Units.gridUnit * 42
-        Layout.preferredHeight: Kirigami.Units.gridUnit * 44
+        Layout.preferredHeight: popup.autoHeight ? popup.tall : Kirigami.Units.gridUnit * 44
         Layout.maximumWidth: Kirigami.Units.gridUnit * 60
-        Layout.maximumHeight: Kirigami.Units.gridUnit * 60
+        Layout.maximumHeight: popup.autoHeight ? popup.tall : Kirigami.Units.gridUnit * 60
 
         header: PlasmaExtras.PlasmoidHeading {
             contentItem: RowLayout {
@@ -751,35 +775,53 @@ PlasmoidItem {
             }
 
             Item {
+                id: pageHost
                 Layout.fillWidth: true
                 Layout.fillHeight: true
 
+                // How tall the page on show wants to be; 0 when it does not say.
+                readonly property var shown: root.page === "home" ? homeLoader.item
+                                           : root.page === "detail" ? detailLoader.item
+                                           : root.page === "new" ? newLoader.item
+                                           : root.page === "chat" ? chatLoader.item
+                                           : root.page === "drop" ? dropLoader.item : voiceLoader.item
+                readonly property real wants: pageHost.shown && pageHost.shown.wantedHeight !== undefined
+                                              ? Number(pageHost.shown.wantedHeight) : 0
+                onWantsChanged: fitSoon.restart()
+                onShownChanged: fitSoon.restart()
+
                 Loader {
+                    id: homeLoader
                     anchors.fill: parent
                     active: root.page === "home"
                     sourceComponent: homePage
                 }
                 Loader {
+                    id: detailLoader
                     anchors.fill: parent
                     active: root.page === "detail"
                     sourceComponent: detailPage
                 }
                 Loader {
+                    id: newLoader
                     anchors.fill: parent
                     active: root.page === "new"
                     sourceComponent: newSessionPage
                 }
                 Loader {
+                    id: chatLoader
                     anchors.fill: parent
                     active: root.page === "chat"
                     sourceComponent: chatPage
                 }
                 Loader {
+                    id: dropLoader
                     anchors.fill: parent
                     active: root.page === "drop"
                     sourceComponent: dropPage
                 }
                 Loader {
+                    id: voiceLoader
                     anchors.fill: parent
                     active: root.page === "voice"
                     sourceComponent: voicePage
@@ -845,6 +887,11 @@ PlasmoidItem {
         id: chatPage
         ChatPage {
             daemon: daemon
+            look: looks.look
+            units: units
+            companionDir: root.companionDir
+            animationLevel: root.animationLevel
+            playing: root.animationsAllowed && root.expanded
             onSounded: function (kind) { sounds.play(String(kind)) }
         }
     }
@@ -853,6 +900,10 @@ PlasmoidItem {
         id: dropPage
         DropSheet {
             daemon: daemon
+            units: units
+            companionDir: root.companionDir
+            animationLevel: root.animationLevel
+            playing: root.animationsAllowed && root.expanded
             files: root.droppedFiles
             onPicked: function (paths) { root.addDroppedFiles(paths) }
             onFilesEdited: function (paths) { root.droppedFiles = paths }

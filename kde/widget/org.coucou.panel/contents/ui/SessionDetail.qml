@@ -33,6 +33,8 @@ Item {
     property var look: null
     property int toolLines: 3
     property real stripOpacity: 1
+    // A conversation takes all the room there is.
+    readonly property real wantedHeight: Kirigami.Units.gridUnit * 60
     readonly property var session: (daemon !== null && sessionId !== "" && daemon.byId[sessionId] !== undefined)
                                     ? daemon.byId[sessionId] : null
     readonly property bool mine: daemon !== null && daemon.transcriptSession === sessionId

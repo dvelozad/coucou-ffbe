@@ -27,6 +27,7 @@ KCM.SimpleKCM {
     property string cfg_listStyle: "battles"
     property string cfg_spaceFold: "open"
     property string cfg_tabLayout: "columns"
+    property alias cfg_autoHeight: autoBox.checked
     property alias cfg_popupOpacity: popupSlider.value
     property alias cfg_groundOpacity: groundSlider.value
     property alias cfg_stripOpacity: stripSlider.value
@@ -142,6 +143,12 @@ KCM.SimpleKCM {
                 valueRole: "value"
                 Component.onCompleted: currentIndex = page.indexOf(choices, page.cfg_spaceFold, "value")
                 onActivated: page.cfg_spaceFold = String(currentValue)
+            }
+
+            Controls.CheckBox {
+                id: autoBox
+                Kirigami.FormData.label: i18n("Popup height:")
+                text: i18n("As tall as the page needs")
             }
 
             Kirigami.Separator {

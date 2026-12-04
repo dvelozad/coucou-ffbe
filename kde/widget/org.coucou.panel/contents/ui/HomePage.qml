@@ -26,6 +26,8 @@ Item {
     property string companionDir: ""
     property string companionState: "idle"
     property real stripOpacity: 1
+    // What the page needs: its tabs, controls and storage line, and the whole list.
+    readonly property real wantedHeight: Kirigami.Units.gridUnit * 7 + Math.max(Kirigami.Units.gridUnit * 6, list.contentHeight)
 
     signal openSession(string sessionId)
     signal startService()

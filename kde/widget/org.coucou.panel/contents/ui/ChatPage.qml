@@ -12,12 +12,28 @@ import QtQuick.Controls as Controls
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
 import "../code/chat.js" as Chat
+import "../code/markdown.js" as Md
 import "../code/drop.js" as Drop
 
 Item {
     id: chat
 
     property var daemon: null
+    // The conversation's look (Look.qml), and the companion who keeps this page.
+    property var look: null
+    property var units: null
+    property string companionDir: ""
+    property string animationLevel: "full"
+    property bool playing: true
+    // Short while there is nothing said; then as tall as the talk, to a limit.
+    readonly property real wantedHeight: chat.turns.length === 0
+        ? Kirigami.Units.gridUnit * 19
+        : Kirigami.Units.gridUnit * 9 + conversation.contentHeight
+    readonly property var starters: [
+        i18n("What needs me right now?"),
+        i18n("Summarise what my sessions did today"),
+        i18n("Which sessions are stuck, and why?")
+    ]
     signal sounded(string kind)
 
     readonly property var models: daemon !== null ? daemon.chatModels : []
@@ -117,14 +133,37 @@ Item {
             Layout.fillWidth: true
             spacing: Kirigami.Units.smallSpacing
 
-            PlasmaComponents.ToolButton {
+            FFWindow {
                 id: modelButton
-                text: chat.modelId !== ""
-                      ? Chat.modelLabel(chat.models, chat.modelId) : i18n("Choose a model")
-                icon.name: "arrow-down"
-                display: PlasmaComponents.AbstractButton.TextBesideIcon
-                enabled: !chat.streaming && chat.models.length > 0
-                onClicked: modelMenu.open()
+                lit: false
+                hot: modelHover.hovered
+                opacity: !chat.streaming && chat.models.length > 0 ? 1 : 0.6
+                implicitWidth: modelRow.implicitWidth + Kirigami.Units.gridUnit * 1.2
+                implicitHeight: Math.round(Kirigami.Units.gridUnit * 1.7)
+                Row {
+                    id: modelRow
+                    anchors.centerIn: parent
+                    spacing: 6
+                    Text {
+                        text: chat.modelId !== "" ? Chat.modelLabel(chat.models, chat.modelId) : i18n("Choose a model")
+                        color: "#ffffff"
+                        style: Text.Outline
+                        styleColor: "#0a1030"
+                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.68)
+                        font.weight: Font.DemiBold
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Text {
+                        text: "▾"
+                        color: "#ffe9a3"
+                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.66)
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                }
+                HoverHandler { id: modelHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: if (!chat.streaming && chat.models.length > 0) modelMenu.open() }
+                Accessible.role: Accessible.Button
+                Accessible.name: i18n("Model")
             }
 
             Item { Layout.fillWidth: true }
@@ -156,12 +195,13 @@ Item {
             id: scroll
             Layout.fillWidth: true
             Layout.fillHeight: true
+            visible: chat.turns.length > 0
             Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
 
             ListView {
                 id: conversation
                 clip: true
-                spacing: Kirigami.Units.smallSpacing * 2
+                spacing: Kirigami.Units.largeSpacing
                 model: chat.turns
 
                 delegate: Column {
@@ -179,120 +219,75 @@ Item {
                         text: turnItem.body
                     }
 
-                    // A user turn: their words, selectable, on the right.
+                    // What was asked: a band with the prompt's mark, as on a session's page.
                     Rectangle {
                         visible: turnItem.mine
-                        x: turnItem.width - width
-                        width: Math.min(turnItem.width * 0.85,
-                                        userMetrics.width + Kirigami.Units.smallSpacing * 2)
-                        height: turnItem.mine ? userText.height + Kirigami.Units.smallSpacing * 2 : 0
-                        radius: Kirigami.Units.smallSpacing
-                        color: Kirigami.Theme.alternateBackgroundColor
+                        width: turnItem.width
+                        height: turnItem.mine ? userText.height + Kirigami.Units.smallSpacing * 2.5 : 0
+                        radius: 6
+                        color: Qt.alpha(chat.look.text, 0.08)
 
+                        Text {
+                            x: Kirigami.Units.smallSpacing * 1.5
+                            y: Kirigami.Units.smallSpacing * 1.25
+                            text: "❯"
+                            color: chat.look.user
+                            font.pixelSize: chat.look.size
+                            font.bold: true
+                        }
                         TextEdit {
                             id: userText
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.top: parent.top
-                            anchors.margins: Kirigami.Units.smallSpacing
+                            x: Math.round(Kirigami.Units.gridUnit * 1.3)
+                            y: Kirigami.Units.smallSpacing * 1.25
+                            width: parent.width - x - Kirigami.Units.smallSpacing * 2
                             text: turnItem.body
                             readOnly: true
                             selectByMouse: true
                             activeFocusOnPress: false
                             wrapMode: TextEdit.Wrap
                             textFormat: TextEdit.PlainText
-                            color: Kirigami.Theme.textColor
+                            color: chat.look.text
+                            font.family: chat.look.font
+                            font.pixelSize: chat.look.size
+                            font.weight: Font.DemiBold
                             selectionColor: Kirigami.Theme.highlightColor
                             selectedTextColor: Kirigami.Theme.highlightedTextColor
                             height: Math.max(contentHeight, font.pixelSize * 1.4)
                         }
                     }
 
-                    // An assistant turn: plain text and code blocks, then its
-                    // own copy button and the model that answered.
+                    // The answer: formatted as a session's conversation is
+                    // (paragraphs, lists, code, equations), then who answered.
                     Column {
                         id: answer
                         visible: !turnItem.mine
                         width: turnItem.width
                         spacing: Kirigami.Units.smallSpacing
 
-                        Repeater {
-                            model: Chat.splitBlocks(turnItem.body)
-
-                            Column {
-                                id: block
-                                required property var modelData
-                                width: answer.width
-                                spacing: 0
-
-                                TextEdit {
-                                    visible: String(block.modelData.kind) !== "code"
-                                    width: block.width
-                                    height: visible ? Math.max(contentHeight, font.pixelSize * 1.4) : 0
-                                    text: String(block.modelData.text || "")
-                                    readOnly: true
-                                    selectByMouse: true
-                                    activeFocusOnPress: false
-                                    wrapMode: TextEdit.Wrap
-                                    textFormat: TextEdit.PlainText
-                                    color: Kirigami.Theme.textColor
-                                    selectionColor: Kirigami.Theme.highlightColor
-                                    selectedTextColor: Kirigami.Theme.highlightedTextColor
-                                }
-
-                                Rectangle {
-                                    visible: String(block.modelData.kind) === "code"
-                                    width: block.width
-                                    height: visible
-                                            ? codeColumn.implicitHeight + Kirigami.Units.smallSpacing * 2 : 0
-                                    radius: Kirigami.Units.smallSpacing
-                                    color: Kirigami.Theme.alternateBackgroundColor
-                                    border.width: 1
-                                    border.color: Kirigami.Theme.disabledTextColor
-
-                                    Column {
-                                        id: codeColumn
-                                        x: Kirigami.Units.smallSpacing
-                                        y: Kirigami.Units.smallSpacing
-                                        width: parent.width - Kirigami.Units.smallSpacing * 2
-
-                                        RowLayout {
-                                            width: parent.width
-                                            spacing: Kirigami.Units.smallSpacing
-
-                                            PlasmaComponents.Label {
-                                                Layout.fillWidth: true
-                                                text: String(block.modelData.lang || "") !== ""
-                                                      ? String(block.modelData.lang) : i18n("Code")
-                                                font.family: "monospace"
-                                                opacity: 0.6
-                                            }
-                                            PlasmaComponents.ToolButton {
-                                                icon.name: "edit-copy"
-                                                text: i18n("Copy")
-                                                display: PlasmaComponents.AbstractButton.IconOnly
-                                                onClicked: chat.copyText(block.modelData.text)
-                                            }
-                                        }
-
-                                        TextEdit {
-                                            id: codeText
-                                            width: parent.width
-                                            height: Math.max(contentHeight, font.pixelSize * 1.4)
-                                            text: String(block.modelData.text || "")
-                                            readOnly: true
-                                            selectByMouse: true
-                                            activeFocusOnPress: false
-                                            wrapMode: TextEdit.WrapAnywhere
-                                            textFormat: TextEdit.PlainText
-                                            font.family: "monospace"
-                                            color: Kirigami.Theme.textColor
-                                            selectionColor: Kirigami.Theme.highlightColor
-                                            selectedTextColor: Kirigami.Theme.highlightedTextColor
-                                        }
-                                    }
-                                }
+                        TextEdit {
+                            x: Kirigami.Units.smallSpacing
+                            width: answer.width - Kirigami.Units.smallSpacing * 2
+                            height: Math.max(contentHeight, font.pixelSize * 1.4)
+                            visible: !turnItem.mine
+                            text: {
+                                if (turnItem.mine)
+                                    return "";
+                                chat.daemon.mathRev;
+                                const look = Object.assign({}, chat.look, { maxWidth: answer.width - Kirigami.Units.gridUnit * 2 });
+                                return Md.render(turnItem.body, look,
+                                                 (tex, display) => chat.daemon.mathFor(tex, display, chat.look.text, chat.look.size * 12));
                             }
+                            textFormat: TextEdit.RichText
+                            readOnly: true
+                            selectByMouse: true
+                            activeFocusOnPress: false
+                            wrapMode: TextEdit.Wrap
+                            color: chat.look.text
+                            font.family: chat.look.font
+                            font.pixelSize: chat.look.size
+                            selectionColor: Kirigami.Theme.highlightColor
+                            selectedTextColor: Kirigami.Theme.highlightedTextColor
+                            onLinkActivated: function (link) { Qt.openUrlExternally(link) }
                         }
 
                         RowLayout {
@@ -316,8 +311,18 @@ Item {
                                         line = i18n("Answering…");
                                     return line;
                                 }
-                                opacity: 0.6
+                                readonly property bool busy: turnItem.modelData && turnItem.modelData.done === false
+                                color: busy ? "#d97757" : Kirigami.Theme.textColor
+                                font.weight: busy ? Font.DemiBold : Font.Normal
+                                opacity: busy ? 1 : 0.6
                                 elide: Text.ElideRight
+                                SequentialAnimation on opacity {
+                                    running: turnItem.modelData && turnItem.modelData.done === false
+                                             && chat.playing && chat.animationLevel !== "off"
+                                    loops: Animation.Infinite
+                                    NumberAnimation { to: 0.5; duration: 800 }
+                                    NumberAnimation { to: 1; duration: 800 }
+                                }
                             }
                             PlasmaComponents.ToolButton {
                                 icon.name: "edit-copy"
@@ -337,14 +342,87 @@ Item {
             }
         }
 
-        // Nothing said yet: say what this page is for.
-        PlasmaComponents.Label {
+        // Nothing said yet: the companion asks, with a few ways to start.
+        Item {
             Layout.fillWidth: true
+            Layout.fillHeight: true
             visible: chat.turns.length === 0
-            text: i18n("Ask about your sessions, or about a file you dropped here.")
-            opacity: 0.6
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
+
+            Actor {
+                id: host
+                x: Kirigami.Units.gridUnit * 1.2
+                anchors.bottom: speech.bottom
+                unit: chat.units ? chat.units.unitFor(chat.companionDir) : null
+                density: 1.1
+                state_: "idle"
+                level: chat.animationLevel
+                playing: chat.playing && chat.visible
+                interactive: true
+            }
+            FFWindow {
+                id: speech
+                anchors.left: host.right
+                anchors.leftMargin: Kirigami.Units.largeSpacing
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                height: speechColumn.implicitHeight + Kirigami.Units.largeSpacing * 2
+                Column {
+                    id: speechColumn
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: Kirigami.Units.largeSpacing
+                    spacing: Kirigami.Units.smallSpacing * 1.5
+                    Text {
+                        width: parent.width
+                        text: i18n("Kupo! What shall we look into?")
+                        color: "#ffffff"
+                        style: Text.Outline
+                        styleColor: "#0a1030"
+                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.86)
+                        font.weight: Font.DemiBold
+                        wrapMode: Text.Wrap
+                    }
+                    Text {
+                        width: parent.width
+                        text: i18n("Ask about your sessions, or about a file you dropped here.")
+                        color: "#c9d3e6"
+                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.66)
+                        wrapMode: Text.Wrap
+                    }
+                    // The game's menu: pick a line to start from.
+                    Repeater {
+                        model: chat.starters
+                        Item {
+                            id: starter
+                            required property string modelData
+                            width: speechColumn.width
+                            height: Math.round(Kirigami.Units.gridUnit * 1.35)
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 4
+                                color: starterHover.hovered ? Qt.rgba(1, 1, 1, 0.16) : "transparent"
+                            }
+                            Text {
+                                x: starterHover.hovered ? 8 : 4
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "▸  " + starter.modelData
+                                color: starterHover.hovered ? "#ffe9a3" : "#eef2fb"
+                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.72)
+                                Behavior on x { NumberAnimation { duration: 100 } }
+                            }
+                            HoverHandler { id: starterHover; cursorShape: Qt.PointingHandCursor }
+                            TapHandler {
+                                onTapped: {
+                                    input.text = starter.modelData;
+                                    input.forceActiveFocus();
+                                    input.cursorPosition = input.text.length;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // ── Attachments from a drop ──────────────────────────────────────────

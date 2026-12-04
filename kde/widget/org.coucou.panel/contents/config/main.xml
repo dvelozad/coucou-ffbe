@@ -48,6 +48,10 @@
          it) or "stacked" (one under the other). -->
     <entry name="tabLayout" type="String"><default>columns</default></entry>
     <entry name="spaceFold" type="String"><default>open</default></entry>
+    <!-- The popup is as tall as its page needs (and no taller than the
+         screen allows), changing smoothly from page to page. Off: one height,
+         set by dragging the popup's edge. -->
+    <entry name="autoHeight" type="Bool"><default>true</default></entry>
     <entry name="popupOpacity" type="Int"><default>100</default></entry>
     <entry name="groundOpacity" type="Int"><default>100</default></entry>
     <entry name="stripOpacity" type="Int"><default>100</default></entry>

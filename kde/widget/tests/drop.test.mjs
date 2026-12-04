@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 
 const src = readFileSync(new URL("../org.coucou.panel/contents/code/drop.js", import.meta.url), "utf8")
   .replace(".pragma library", "");
-const names = ["basename", "pathFromUrl", "pathsFromUrls", "fileChips", "transferOptions",
+const names = ["iconFor", "basename", "pathFromUrl", "pathsFromUrls", "fileChips", "transferOptions",
   "optionsWithFlag", "refusal", "progressPercent", "uploadTarget", "looksShared",
   "destinations", "sessionChoices", "providerToken", "providerNote", "sizeText",
   "projectForWorkspace", "projectById", "recentFiles"];
@@ -172,4 +172,13 @@ test("the card shows only the newest few files", () => {
   const items = [{ path: "/a" }, { path: "/b" }, { path: "/c" }, { path: "" }];
   assert.deepEqual(D.recentFiles(items, 2).map((i) => i.path), ["/a", "/b"]);
   assert.equal(D.recentFiles(items, 0).length, 3);
+});
+
+test("a file's icon follows what it is", () => {
+    assert.equal(D.iconFor("fig_rdf.PNG"), "image-x-generic");
+    assert.equal(D.iconFor("paper.pdf"), "application-pdf");
+    assert.equal(D.iconFor("in.lmp"), "text-x-script");
+    assert.equal(D.iconFor("run.tar"), "application-x-archive");
+    assert.equal(D.iconFor("density.dat"), "x-office-spreadsheet");
+    assert.equal(D.iconFor("README"), "mail-attachment");
 });
