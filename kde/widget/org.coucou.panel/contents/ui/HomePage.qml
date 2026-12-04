@@ -357,14 +357,17 @@ Item {
                             id: space
                             required property string sid
                             readonly property var row: home.byId[space.sid] || ({})
+                            required property int index
                             readonly property string mood: Home.mood(space.row)
+                            // Room above every space but the first, to tell them apart.
+                            readonly property real lead: space.index > 0 ? Math.round(Kirigami.Units.gridUnit * 0.75) : 3
                             width: list.width
-                            height: Math.round(Kirigami.Units.gridUnit * 1.9)
+                            height: Math.round(Kirigami.Units.gridUnit * 1.75) + space.lead
 
                             // The space's plate: lit where something happens, gold where herdr is looking.
                             Rectangle {
                                 anchors.fill: parent
-                                anchors.topMargin: 3
+                                anchors.topMargin: space.lead
                                 radius: 5
                                 color: space.mood === "quiet" ? Qt.alpha(Kirigami.Theme.textColor, spaceHover.hovered ? 0.09 : 0.045)
                                                               : Qt.alpha(home.moodColor(space.mood), spaceHover.hovered ? 0.2 : 0.12)
@@ -391,7 +394,7 @@ Item {
                                 anchors.left: parent.left
                                 anchors.leftMargin: Kirigami.Units.smallSpacing * 2.5
                                 anchors.verticalCenter: parent.verticalCenter
-                                anchors.verticalCenterOffset: 1.5
+                                anchors.verticalCenterOffset: space.lead / 2
                                 spacing: Kirigami.Units.smallSpacing
                                 Canvas {
                                     width: Math.round(Kirigami.Units.gridUnit * 0.5)
