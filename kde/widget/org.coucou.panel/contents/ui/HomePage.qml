@@ -23,6 +23,7 @@ Item {
     property bool playing: true
     property string companionDir: ""
     property string companionState: "idle"
+    property real stripOpacity: 1
 
     signal openSession(string sessionId)
     signal startService()
@@ -254,6 +255,7 @@ Item {
                     dimmed: home.current !== null && home.current.machine.reachable === false
                     order: index
                     instant: !arriving.running
+                    backdrop: home.stripOpacity
                     onOpened: home.openSession(one.sid)
                 }
 

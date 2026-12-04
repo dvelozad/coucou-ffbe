@@ -208,6 +208,7 @@ PlasmoidItem {
         monoFont: Plasmoid.configuration.monoFont
         textSize: Plasmoid.configuration.textSize
         lineSpacing: Plasmoid.configuration.lineSpacing
+        groundOpacity: Plasmoid.configuration.groundOpacity
     }
 
     Units {
@@ -513,6 +514,23 @@ PlasmoidItem {
     fullRepresentation: PlasmaExtras.Representation {
         id: popup
 
+        // The popup's own background is Plasma's (the theme's dialog frame, with
+        // the compositor's blur behind it). It is the window's first item: fading
+        // it lets more of the blurred desktop through. Nothing else is touched,
+        // and a Plasma that arranges its popup differently is left as it is.
+        readonly property real backdrop: Math.max(0, Math.min(100, Plasmoid.configuration.popupOpacity)) / 100
+        function applyBackdrop() {
+            const w = popup.Window.window;
+            if (!w || !w.contentItem || w.contentItem.children.length === 0)
+                return;
+            const first = w.contentItem.children[0];
+            if (String(first).indexOf("DialogBackground") >= 0)
+                first.opacity = popup.backdrop;
+        }
+        onBackdropChanged: popup.applyBackdrop()
+        onVisibleChanged: if (visible) Qt.callLater(popup.applyBackdrop)
+        Window.onWindowChanged: Qt.callLater(popup.applyBackdrop)
+
         Layout.minimumWidth: Kirigami.Units.gridUnit * 24
         Layout.minimumHeight: Kirigami.Units.gridUnit * 26
         Layout.preferredWidth: Kirigami.Units.gridUnit * 42
@@ -775,6 +793,7 @@ PlasmoidItem {
         id: homePage
         HomePage {
             daemon: daemon
+            stripOpacity: Plasmoid.configuration.stripOpacity / 100
             units: units
             animationLevel: root.animationLevel
             playing: root.animationsAllowed && root.expanded
@@ -791,6 +810,7 @@ PlasmoidItem {
         id: detailPage
         SessionDetail {
             daemon: daemon
+            stripOpacity: Plasmoid.configuration.stripOpacity / 100
             look: looks.look
             toolLines: Plasmoid.configuration.toolLines
             sessionId: root.detailId

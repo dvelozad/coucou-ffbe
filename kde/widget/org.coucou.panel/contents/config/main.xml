@@ -34,5 +34,12 @@
     <entry name="textSize" type="Int"><default>0</default></entry>
     <entry name="lineSpacing" type="Int"><default>130</default></entry>
     <entry name="toolLines" type="Int"><default>3</default></entry>
+    <!-- Transparency, in percent of opaque. popupOpacity fades the popup's own
+         background (the desktop behind it stays blurred by the compositor);
+         groundOpacity the conversation's colour-scheme ground; stripOpacity
+         the battle strips' window and art. -->
+    <entry name="popupOpacity" type="Int"><default>100</default></entry>
+    <entry name="groundOpacity" type="Int"><default>100</default></entry>
+    <entry name="stripOpacity" type="Int"><default>100</default></entry>
   </group>
 </kcfg>

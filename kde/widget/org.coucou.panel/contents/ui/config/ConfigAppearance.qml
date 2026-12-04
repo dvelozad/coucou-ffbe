@@ -24,6 +24,9 @@ KCM.SimpleKCM {
     property alias cfg_textSize: sizeBox.value
     property alias cfg_lineSpacing: lineBox.value
     property alias cfg_toolLines: toolBox.value
+    property alias cfg_popupOpacity: popupSlider.value
+    property alias cfg_groundOpacity: groundSlider.value
+    property alias cfg_stripOpacity: stripSlider.value
 
     readonly property var families: [i18n("The desktop's font")].concat(Qt.fontFamilies())
     readonly property var paletteModel: Palettes.NAMES.map(row => ({ value: row[0], label: row[1] }))
@@ -42,6 +45,7 @@ KCM.SimpleKCM {
         monoFont: page.cfg_monoFont
         textSize: page.cfg_textSize
         lineSpacing: page.cfg_lineSpacing
+        groundOpacity: page.cfg_groundOpacity
     }
 
     ColumnLayout {
@@ -90,6 +94,37 @@ KCM.SimpleKCM {
                 Kirigami.FormData.label: i18n("Lines of a tool's result:")
                 from: 0; to: 3
             }
+
+            Kirigami.Separator {
+                Kirigami.FormData.isSection: true
+                Kirigami.FormData.label: i18n("Transparency and blur")
+            }
+            RowLayout {
+                Kirigami.FormData.label: i18n("Popup background:")
+                Controls.Slider { id: popupSlider; from: 0; to: 100; stepSize: 5; Layout.preferredWidth: Kirigami.Units.gridUnit * 12 }
+                Controls.Label { text: i18n("%1 %", popupSlider.value) }
+            }
+            RowLayout {
+                Kirigami.FormData.label: i18n("Conversation ground:")
+                Controls.Slider { id: groundSlider; from: 0; to: 100; stepSize: 5; Layout.preferredWidth: Kirigami.Units.gridUnit * 12 }
+                Controls.Label { text: i18n("%1 %", groundSlider.value) }
+            }
+            RowLayout {
+                Kirigami.FormData.label: i18n("Battle strips:")
+                Controls.Slider { id: stripSlider; from: 0; to: 100; stepSize: 5; Layout.preferredWidth: Kirigami.Units.gridUnit * 12 }
+                Controls.Label { text: i18n("%1 %", stripSlider.value) }
+            }
+            Controls.Label {
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 22
+                text: i18n("100 % is opaque. What shows through the popup is blurred by the desktop's own Blur effect; its strength is set for all windows in Desktop Effects. The conversation ground applies to a colour scheme other than “Follow the desktop”.")
+                wrapMode: Text.Wrap
+                opacity: 0.7
+            }
+            Controls.Button {
+                text: i18n("Desktop Effects…")
+                icon.name: "preferences-desktop-effects"
+                onClicked: Qt.openUrlExternally("systemsettings://kcm_kwin_effects")
+            }
         }
 
         // The sample.
@@ -97,7 +132,7 @@ KCM.SimpleKCM {
             Layout.fillWidth: true
             implicitHeight: sample.implicitHeight + Kirigami.Units.largeSpacing * 2
             radius: 6
-            color: looks.look.framed ? looks.look.bg : Kirigami.Theme.backgroundColor
+            color: looks.look.framed ? Qt.alpha(looks.look.bg, looks.look.groundAlpha) : Kirigami.Theme.backgroundColor
             border.width: 1
             border.color: Qt.alpha(Kirigami.Theme.textColor, 0.15)
 

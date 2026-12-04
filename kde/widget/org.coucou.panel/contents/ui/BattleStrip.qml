@@ -41,6 +41,8 @@ Item {
     property bool interactive: true
     property real textInset: 0
     property real foeHp: -1
+    // How opaque the window and its art are (0 to 1); the fighters and words stay solid.
+    property real backdrop: 1
 
     signal opened()
 
@@ -87,7 +89,7 @@ Item {
         id: frame
         anchors.fill: parent
         radius: 7
-        color: "#06183a"
+        color: Qt.alpha("#06183a", strip.backdrop)
         border.width: 1.5
         border.color: strip.state_ === "blocked" ? "#f5c542"
                     : hover.hovered ? "#eef2fb" : Qt.alpha("#c9d3e6", 0.75)
@@ -104,12 +106,13 @@ Item {
             asynchronous: true
             cache: true
             smooth: true
-            opacity: status === Image.Ready ? (strip.fight.live ? 0.95 : 0.5) : 0
+            opacity: status === Image.Ready ? (strip.fight.live ? 0.95 : 0.5) * strip.backdrop : 0
             Behavior on opacity { NumberAnimation { duration: 400 } }
         }
         // Words on the left stay readable: the ground falls off into the frame's navy.
         Rectangle {
             anchors.fill: parent
+            opacity: 0.35 + 0.65 * strip.backdrop
             gradient: Gradient {
                 orientation: Gradient.Horizontal
                 GradientStop { position: 0; color: "#f2041430" }

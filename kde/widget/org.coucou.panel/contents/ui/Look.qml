@@ -12,6 +12,8 @@ QtObject {
     property string monoFont: ""
     property int textSize: 0
     property int lineSpacing: 130
+    // How opaque a colour scheme's ground is, in percent.
+    property int groundOpacity: 100
 
     function mix(amount) {
         return String(Qt.tint(Kirigami.Theme.backgroundColor, Qt.alpha(Kirigami.Theme.textColor, amount)));
@@ -33,10 +35,10 @@ QtObject {
         com: self.mix(0.5),
         num: String(Kirigami.Theme.neutralTextColor)
     })
-    readonly property var look: Palettes.look(self.system, {
+    readonly property var look: Object.assign(Palettes.look(self.system, {
         palette: self.palette, font: self.textFont, mono: self.monoFont,
         size: self.textSize, line: self.lineSpacing,
         fallbackFont: Kirigami.Theme.defaultFont.family, fallbackMono: "monospace",
         fallbackSize: Math.round(Kirigami.Units.gridUnit * 0.76)
-    })
+    }), { groundAlpha: Math.max(0, Math.min(100, self.groundOpacity)) / 100 })
 }

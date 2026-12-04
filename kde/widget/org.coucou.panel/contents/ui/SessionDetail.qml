@@ -32,6 +32,7 @@ Item {
     // lines of a tool's result show.
     property var look: null
     property int toolLines: 3
+    property real stripOpacity: 1
     readonly property var session: (daemon !== null && sessionId !== "" && daemon.byId[sessionId] !== undefined)
                                     ? daemon.byId[sessionId] : null
     readonly property bool mine: daemon !== null && daemon.transcriptSession === sessionId
@@ -114,6 +115,7 @@ Item {
                 anchors.fill: parent
                 instant: true
                 interactive: false
+                backdrop: detail.stripOpacity
                 textInset: Kirigami.Units.gridUnit * 2
                 session: detail.session
                 units: detail.units
@@ -254,7 +256,7 @@ Item {
                 z: -1
                 visible: talk.look.framed
                 radius: 6
-                color: talk.look.bg
+                color: Qt.alpha(talk.look.bg, talk.look.groundAlpha)
             }
             leftMargin: talk.look.framed ? Kirigami.Units.smallSpacing : 0
             topMargin: talk.look.framed ? Kirigami.Units.smallSpacing : 0
