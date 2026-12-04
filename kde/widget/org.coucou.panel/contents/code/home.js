@@ -98,20 +98,59 @@ function machineCounts(group) {
     return { live: live, waiting: waiting, total: group ? group.count : 0 };
 }
 
+function tally(sessions) {
+    var working = 0, waiting = 0, unseen = 0;
+    sessions.forEach(function (s) {
+        if (s.state === "working") working += 1;
+        if (s.state === "blocked" || s.state === "error") waiting += 1;
+        if (s.state === "done" && s.seen === false) unseen += 1;
+    });
+    return { working: working, waiting: waiting, unseen: unseen };
+}
+
+/** What a space or tab is up to, for its marker: waiting | working | unseen | focused | quiet. */
+function mood(row) {
+    if (Number(row.waiting) > 0) return "waiting";
+    if (Number(row.working) > 0) return "working";
+    if (Number(row.unseen) > 0) return "unseen";
+    return row.focused ? "focused" : "quiet";
+}
+
+/** Whether a space starts folded: "open" | "folded" | "active" (open only where something happens). */
+function startsFolded(policy, space) {
+    if (policy === "folded") return true;
+    if (policy === "active") return mood(space) === "quiet";
+    return false;
+}
+
+/** The machine's spaces, for a bar to pick from: [{ key, label, focused, total, working, waiting, unseen }]. */
+function spaces(group) {
+    return ((group && group.workspaces) || []).map(function (w) {
+        var t = tally(w.sessions);
+        return { key: "space:" + String(w.workspace.id), label: String(w.workspace.label || ""),
+                 focused: w.workspace.focused === true, total: w.sessions.length,
+                 working: t.working, waiting: t.waiting, unseen: t.unseen };
+    });
+}
+
 /**
  * One machine as herdr lays it out: its spaces, their tabs, the sessions in
  * each. A flat list of rows for one column:
- *   { kind: "space", key, label, focused, total, working, waiting, folded, tab }
- *   { kind: "tab", key, label, total }
+ *   { kind: "space", key, label, focused, total, working, waiting, unseen, folded, tab }
+ *   { kind: "tab", key, label, total, working, waiting, unseen }
  *   { kind: "session", key, session, workspace, tab }
  * Spaces and tabs keep herdr's order; sessions inside a tab put the ones that
  * need a person first. A space with a single tab names it on its own line
- * (`tab`) instead of a tab row. `folded` is { spaceKey: true }.
+ * (`tab`) instead of a tab row.
+ *   folded: { spaceKey: true | false }, what the reader chose
+ *   policy: how a space starts when the reader chose nothing (startsFolded)
+ *   only:   "" for every space, or one space's key (shown open, without its header)
  */
-function outline(group, folded) {
+function outline(group, folded, policy, only) {
     var rows = [];
     ((group && group.workspaces) || []).forEach(function (w) {
         var space = w.workspace, key = "space:" + String(space.id);
+        if (only && only !== key) return;
         var labels = {}, order = [];
         (space.tabs || []).forEach(function (t) { labels[String(t.id)] = String(t.label || ""); order.push(String(t.id)); });
         var byTab = {};
@@ -122,21 +161,22 @@ function outline(group, folded) {
         });
         var tabs = order.filter(function (id) { return byTab[id] !== undefined; });
         Object.keys(byTab).forEach(function (id) { if (tabs.indexOf(id) < 0) tabs.push(id); });
-        var working = 0, waiting = 0;
-        w.sessions.forEach(function (s) {
-            if (s.state === "working") working += 1;
-            if (s.state === "blocked" || s.state === "error") waiting += 1;
-        });
-        var closed = !!(folded && folded[key]);
+        var t = tally(w.sessions);
         var single = tabs.length === 1;
-        rows.push({ kind: "space", key: key, label: String(space.label || ""), focused: space.focused === true,
-                    total: w.sessions.length, working: working, waiting: waiting, folded: closed,
-                    tab: single ? tabName(labels[tabs[0]], tabs[0]) : "" });
-        if (closed) return;
+        var head = { kind: "space", key: key, label: String(space.label || ""), focused: space.focused === true,
+                     total: w.sessions.length, working: t.working, waiting: t.waiting, unseen: t.unseen,
+                     tab: single ? tabName(labels[tabs[0]], tabs[0]) : "" };
+        var chosen = folded ? folded[key] : undefined;
+        head.folded = only ? false : (chosen !== undefined ? !!chosen : startsFolded(policy, head));
+        if (!only) rows.push(head);
+        if (head.folded) return;
         tabs.forEach(function (id) {
             var name = tabName(labels[id], id);
-            if (!single)
-                rows.push({ kind: "tab", key: "tab:" + String(space.id) + "/" + id, label: name, total: byTab[id].length });
+            if (!single || only) {
+                var tt = tally(byTab[id]);
+                rows.push({ kind: "tab", key: "tab:" + String(space.id) + "/" + id, label: name, total: byTab[id].length,
+                            working: tt.working, waiting: tt.waiting, unseen: tt.unseen });
+            }
             battles({ workspaces: [{ workspace: space, sessions: byTab[id] }] }).forEach(function (b) {
                 rows.push({ kind: "session", key: String(b.session.id), session: b.session,
                             workspace: String(space.label || ""), tab: name });

@@ -24,6 +24,8 @@ KCM.SimpleKCM {
     property alias cfg_textSize: sizeBox.value
     property alias cfg_lineSpacing: lineBox.value
     property alias cfg_toolLines: toolBox.value
+    property string cfg_spaceView: "sections"
+    property string cfg_spaceFold: "open"
     property alias cfg_popupOpacity: popupSlider.value
     property alias cfg_groundOpacity: groundSlider.value
     property alias cfg_stripOpacity: stripSlider.value
@@ -93,6 +95,38 @@ KCM.SimpleKCM {
                 id: toolBox
                 Kirigami.FormData.label: i18n("Lines of a tool's result:")
                 from: 0; to: 3
+            }
+
+            Kirigami.Separator {
+                Kirigami.FormData.isSection: true
+                Kirigami.FormData.label: i18n("Spaces on Home")
+            }
+            Controls.ComboBox {
+                id: viewBox
+                Kirigami.FormData.label: i18n("Show spaces as:")
+                readonly property var choices: [
+                    { value: "sections", label: i18n("Sections, one under the other") },
+                    { value: "bar", label: i18n("A bar to pick one from") }
+                ]
+                model: choices
+                textRole: "label"
+                valueRole: "value"
+                Component.onCompleted: currentIndex = page.indexOf(choices, page.cfg_spaceView, "value")
+                onActivated: page.cfg_spaceView = String(currentValue)
+            }
+            Controls.ComboBox {
+                id: foldBox
+                Kirigami.FormData.label: i18n("Sections start:")
+                readonly property var choices: [
+                    { value: "open", label: i18n("Open") },
+                    { value: "folded", label: i18n("Folded") },
+                    { value: "active", label: i18n("Open only where something is happening") }
+                ]
+                model: choices
+                textRole: "label"
+                valueRole: "value"
+                Component.onCompleted: currentIndex = page.indexOf(choices, page.cfg_spaceFold, "value")
+                onActivated: page.cfg_spaceFold = String(currentValue)
             }
 
             Kirigami.Separator {

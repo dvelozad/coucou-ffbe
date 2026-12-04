@@ -793,6 +793,9 @@ PlasmoidItem {
         id: homePage
         HomePage {
             daemon: daemon
+            spaceView: Plasmoid.configuration.spaceView
+            spaceFold: Plasmoid.configuration.spaceFold
+            onOptionChosen: function (name, value) { if (name === "spaceView") Plasmoid.configuration.spaceView = value; }
             stripOpacity: Plasmoid.configuration.stripOpacity / 100
             units: units
             animationLevel: root.animationLevel

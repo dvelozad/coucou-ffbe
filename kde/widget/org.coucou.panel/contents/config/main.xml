@@ -38,6 +38,12 @@
          background (the desktop behind it stays blurred by the compositor);
          groundOpacity the conversation's colour-scheme ground; stripOpacity
          the battle strips' window and art. -->
+    <!-- How herdr's spaces show on Home: "sections" (every space, one under
+         the other) or "bar" (a row of spaces to pick from). And how they
+         start: "open", "folded", or "active" (open only where something is
+         working, waiting, or in focus). -->
+    <entry name="spaceView" type="String"><default>sections</default></entry>
+    <entry name="spaceFold" type="String"><default>open</default></entry>
     <entry name="popupOpacity" type="Int"><default>100</default></entry>
     <entry name="groundOpacity" type="Int"><default>100</default></entry>
     <entry name="stripOpacity" type="Int"><default>100</default></entry>

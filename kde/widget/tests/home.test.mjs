@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const src = readFileSync(new URL("../org.coucou.panel/contents/code/home.js", import.meta.url), "utf8").replace(".pragma library", "");
-const H = new Function(`${src}; return { outline, tabName, battles };`)();
+const H = new Function(`${src}; return { outline, tabName, battles, spaces, mood, startsFolded };`)();
 
 const s = (id, state, tab) => ({ id, state, seen: true, pane: tab ? { tab } : null });
 const group = { workspaces: [
@@ -26,7 +26,7 @@ test("spaces, then their tabs in herdr's order, then sessions by urgency", () =>
 });
 
 test("a folded space keeps its line and its counts", () => {
-    const rows = H.outline(group, { "space:w1": true });
+    const rows = H.outline(group, { "space:w1": true }, "open", "");
     assert.deepEqual(rows.map(r => r.kind), ["space", "space", "session", "space", "session"]);
     assert.equal(rows[0].folded, true);
     assert.equal(rows[0].waiting, 1);
@@ -37,4 +37,28 @@ test("tab names", () => {
     assert.equal(H.tabName("3", "w1:t3"), "Tab 3");
     assert.equal(H.tabName("", "w1:t4"), "Tab 4");
     assert.equal(H.tabName("", ""), "");
+});
+
+test("how spaces start, and what the reader chose wins", () => {
+    const kinds = (rows) => rows.filter(r => r.kind === "space").map(r => r.folded);
+    assert.deepEqual(kinds(H.outline(group, {}, "folded", "")), [true, true, true]);
+    assert.deepEqual(kinds(H.outline(group, {}, "active", "")), [false, true, true]);
+    assert.deepEqual(kinds(H.outline(group, { "space:w1": true, "space:w2": false }, "active", "")), [true, false, true]);
+});
+
+test("one space alone: no header, its tabs named, always open", () => {
+    const rows = H.outline(group, { "space:w2": true }, "folded", "space:w2");
+    assert.deepEqual(rows.map(r => r.kind + ":" + (r.label || r.key)), ["tab:main", "session:e"]);
+});
+
+test("markers: waiting over working over finished over focus", () => {
+    const list = H.spaces(group);
+    assert.deepEqual(list.map(x => x.label), ["EMAIL", "PHD", "Other"]);
+    assert.equal(H.mood(list[0]), "waiting");
+    assert.equal(H.mood({ working: 2 }), "working");
+    assert.equal(H.mood({ unseen: 1, focused: true }), "unseen");
+    assert.equal(H.mood({ focused: true }), "focused");
+    assert.equal(H.mood(list[1]), "quiet");
+    const tab = H.outline(group, {}, "open", "").find(r => r.kind === "tab");
+    assert.deepEqual([tab.working, tab.waiting], [1, 1]);
 });
