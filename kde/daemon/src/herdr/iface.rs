@@ -183,6 +183,10 @@ impl Sessions {
                     value["source"] = json!("screen");
                     value["items"] = json!(view.items[skip..]);
                 }
+                // The harness's own task panel, when it shows one, is the truth.
+                if !view.tasks.is_null() {
+                    value["tasks"] = view.tasks;
+                }
                 value["activity"] = view.activity;
                 value["status"] = view.status;
                 value["draft"] = json!(view.draft);

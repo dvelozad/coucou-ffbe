@@ -47,7 +47,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DBUS_DIR = os.path.normpath(os.path.join(HERE, "..", "dbus"))
 DEFAULT_FIXTURE = os.path.join(HERE, "fixtures", "default.json")
 
-CONTRACT = "1.3"
+CONTRACT = "1.4"
 DEFAULT_NAME = "org.coucou.Daemon"
 OBJECT_PATH = "/org/coucou/Daemon"
 

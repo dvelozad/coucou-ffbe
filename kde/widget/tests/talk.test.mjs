@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const src = readFileSync(new URL("../org.coucou.panel/contents/code/talk.js", import.meta.url), "utf8").replace(".pragma library", "");
-const Talk = new Function(`${src}; return { dot, moreText, lineRole, opens, diffLine, chips };`)();
+const Talk = new Function(`${src}; return { dot, moreText, lineRole, opens, diffLine, chips, taskRows, taskProgress, diffNote };`)();
 
 test("a tool's dot follows its result", () => {
     assert.equal(Talk.dot({ result: "error" }), "error");
@@ -35,4 +35,17 @@ test("status lines become chips", () => {
     assert.equal(c[1].tone, "bad");
     assert.equal(c[3].tone, "warn");
     assert.deepEqual(Talk.chips({}, -1), []);
+});
+
+test("a task list: doing, to do, a few done, the rest counted", () => {
+    const tasks = { total: 28, done: 26, more: 23, items: [
+        { text: "c", status: "done" }, { text: "a", status: "active" }, { text: "d", status: "done" },
+        { text: "b", status: "pending" }, { text: "e", status: "done" }] };
+    const got = Talk.taskRows(tasks, 2);
+    assert.deepEqual(got.rows.map(r => r.text), ["a", "b", "c", "d"]);
+    assert.equal(got.hidden, 24);
+    assert.ok(Math.abs(Talk.taskProgress(tasks) - 26 / 28) < 1e-9);
+    assert.equal(Talk.taskProgress(null), 0);
+    assert.equal(Talk.diffNote({ added: 2, removed: 1 }), "+2 −1");
+    assert.equal(Talk.diffNote({ added: 40, created: true }), "new file · 40 lines");
 });

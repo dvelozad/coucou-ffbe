@@ -108,6 +108,10 @@ Item {
     property var transcriptActivity: null
     property var transcriptStatus: ({})
     property string transcriptDraft: ""
+    // The parts of a session that are not lines: its task list ({ items, done,
+    // total, more } or null) and the sub-agents it started.
+    property var transcriptTasks: null
+    property var transcriptAgents: []
     property string screenError: ""
 
     signal reaction(string mood)
@@ -590,6 +594,8 @@ Item {
             daemon.transcriptActivity = data && data.activity ? data.activity : null;
             daemon.transcriptStatus = data && data.status ? data.status : ({});
             daemon.transcriptDraft = data && data.draft ? String(data.draft) : "";
+            daemon.transcriptTasks = data && data.tasks ? data.tasks : null;
+            daemon.transcriptAgents = data && Array.isArray(data.agents) ? data.agents : [];
         }, function (error) {
             // An older daemon, or a session that left: the screen is shown instead.
             daemon.transcriptSession = sessionId;
@@ -599,6 +605,8 @@ Item {
             daemon.transcriptActivity = null;
             daemon.transcriptStatus = ({});
             daemon.transcriptDraft = "";
+            daemon.transcriptTasks = null;
+            daemon.transcriptAgents = [];
         });
     }
 

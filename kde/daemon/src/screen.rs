@@ -14,6 +14,8 @@ const ITEM_MAX: usize = 4000;
 
 pub struct View {
     pub items: Vec<Value>,
+    /// The task list the screen shows, in `transcript::tasks_value`'s shape, or null.
+    pub tasks: Value,
     pub activity: Value,
     pub status: Value,
     pub draft: String,
@@ -28,6 +30,13 @@ pub fn parse(kind: &str, text: &str) -> View {
     };
     let mut status = Map::new();
     read_status(kind, footer, composer, &mut status);
+    // Claude Code's task panel sits at the end of the body: taken out first.
+    let (body, tasks) = if kind == "codex" || kind == "opencode" {
+        (body.to_vec(), Value::Null)
+    } else {
+        task_panel(body)
+    };
+    let body = &body[..];
     let (items, activity) = match kind {
         "codex" => body_marked(body, &["›"], &["•"], "└"),
         "opencode" => body_opencode(body),
@@ -41,6 +50,7 @@ pub fn parse(kind: &str, text: &str) -> View {
         .join("\n");
     View {
         items,
+        tasks,
         activity,
         status: Value::Object(status),
         draft,
@@ -100,6 +110,54 @@ fn split_opencode<'a>(lines: &'a [&'a str]) -> (&'a [&'a str], &'a [&'a str], &'
     (&lines[..open], &lines[open..close], &lines[close + 1..])
 }
 
+// ── The task panel ──────────────────────────────────────────────────────────
+
+/// "26/28 tasks done · 2 in progress", then "◼ doing", "◻ to do", "✔ done" and
+/// "… +23 tasks (done)". Returns the body without those lines, and the list.
+fn task_panel<'a>(lines: &[&'a str]) -> (Vec<&'a str>, Value) {
+    let mut rest = Vec::with_capacity(lines.len());
+    let mut tasks: Vec<Value> = Vec::new();
+    let (mut total, mut done, mut more) = (None, None, 0u64);
+    for line in lines {
+        let inner = line.trim_start();
+        let indent = line.len() - inner.len();
+        let mark = inner.chars().next().unwrap_or(' ');
+        let after = inner[mark.len_utf8().min(inner.len())..].trim();
+        if indent <= 6 && matches!(mark, '◼' | '◻' | '✔' | '☐' | '☒' | '☑') && !after.is_empty() {
+            let status = match mark {
+                '◼' => "active",
+                '✔' | '☒' | '☑' => "done",
+                _ => "pending",
+            };
+            tasks.push(json!({ "text": after, "status": status }));
+            continue;
+        }
+        if indent <= 6 && inner.contains(" tasks done") {
+            let counts = inner.split_whitespace().next().unwrap_or("");
+            if let Some((a, b)) = counts.split_once('/') {
+                if let (Ok(a), Ok(b)) = (a.parse::<u64>(), b.parse::<u64>()) {
+                    done = Some(a);
+                    total = Some(b);
+                    continue;
+                }
+            }
+        }
+        if indent <= 6 && inner.starts_with("… +") && inner.contains(" task") {
+            more = inner[inner.find('+').unwrap_or(0) + 1..]
+                .split_whitespace()
+                .next()
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0);
+            continue;
+        }
+        rest.push(*line);
+    }
+    if tasks.is_empty() && total.is_none() {
+        return (rest, Value::Null);
+    }
+    (rest, crate::transcript::tasks_value(&tasks, total, done, more))
+}
+
 // ── The status lines ────────────────────────────────────────────────────────
 
 /// The number just before the first '%' after `label` (any label when empty).
@@ -155,6 +213,13 @@ fn read_status(kind: &str, footer: &[&str], composer: &[&str], out: &mut Map<Str
             let mode = rest.split(['(', '·']).next().unwrap_or("").trim();
             if !mode.is_empty() {
                 out.insert("mode".into(), json!(mode.trim_end_matches(" on")));
+            }
+            for part in line.split(" · ") {
+                if let Some(count) = part.trim().strip_suffix(" shell").or_else(|| part.trim().strip_suffix(" shells")) {
+                    if let Ok(n) = count.trim().parse::<u32>() {
+                        out.insert("shells".into(), json!(n));
+                    }
+                }
             }
             if let Some(at) = line.find(" agent") {
                 let count: String = line[..at].chars().rev().take_while(char::is_ascii_digit).collect();
@@ -423,6 +488,22 @@ mod tests {
         assert_eq!(view.status["mode"], "bypass permissions");
         assert_eq!(view.status["agents"], 1);
         assert!(!serde_json::to_string(&view.items).unwrap().contains("Planck"));
+        assert!(view.tasks.is_null());
+    }
+
+    #[test]
+    fn the_task_panel_is_a_part_not_text() {
+        let view = parse("claude", "● Working on it.\n\n✻ Whirlpooling… (3m 4s · ↓ 20.3k tokens)\n\n  26/28 tasks done · 2 in progress\n  ◼ Track B: acoustic background\n  ◻ Validate the deck\n  ✔ Build on Otter\n  … +23 tasks (done)\n\n────────────────\n❯\n────────────────\n  ⏵⏵ bypass permissions on · ← 9 agents · 1 shell · ctrl+t to hide tasks · ↓ to manage");
+        assert_eq!(view.items.len(), 1);
+        assert_eq!(view.activity["text"], "Whirlpooling… (3m 4s · ↓ 20.3k tokens)");
+        assert_eq!(view.tasks["total"], 28);
+        assert_eq!(view.tasks["done"], 26);
+        assert_eq!(view.tasks["more"], 23);
+        assert_eq!(view.tasks["items"][0], json!({ "text": "Track B: acoustic background", "status": "active" }));
+        assert_eq!(view.tasks["items"].as_array().unwrap().len(), 3);
+        assert_eq!(view.status["agents"], 9);
+        assert_eq!(view.status["shells"], 1);
+        assert_eq!(view.status["mode"], "bypass permissions");
     }
 
     #[test]

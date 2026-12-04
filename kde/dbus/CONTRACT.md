@@ -1,4 +1,4 @@
-# The coucoud D-Bus contract, version 1.3
+# The coucoud D-Bus contract, version 1.4
 
 Every UI (Plasma widget, Coucou window, KRunner runner, `coucouctl`) talks to the
 daemon only through this contract. It is **frozen** for Phase 1: a change is
@@ -346,3 +346,31 @@ formula, display mode, colour and scale. An inline formula is drawn with a
 strut, so its picture is one text line tall and sits on the line when centred
 on it. A UI shows the source when the answer is not ok (no LaTeX installed, or
 a formula LaTeX refuses).
+
+## Added in 1.4: a session's parts
+
+What a harness shows as its own interface is given as parts of the
+`Transcript` object, not as lines of text, so a UI draws them itself:
+
+```json
+{ "tasks": { "items": [ { "text": "Track B: acoustic background", "status": "active" } ],   // pending | active | done
+             "done": 26, "total": 28, "more": 23 },        // `more`: finished ones not listed
+  "agents": [ { "name": "Read the docs", "type": "Explore", "state": "done", "background": false } ] }   // running | done | error
+```
+
+and as items of their own kinds:
+
+```json
+{ "kind": "tool", "tool": "Edit", "text": "src/main.rs", "result": "ok",
+  "diff": { "added": 2, "removed": 1, "created": false, "more": 0,
+            "lines": [ { "sign": "-", "text": "    1" }, { "sign": "+", "text": "    2" } ] } }
+{ "kind": "question", "questions": [ { "header": "Pick", "question": "Which?", "options": ["A", "B"] } ],
+  "answer": "…", "result": "ok" }
+{ "kind": "plan", "text": "Markdown of the plan", "result": "ok" }
+```
+
+Sources: Claude Code's transcript (TodoWrite, TaskCreate/TaskUpdate, Edit,
+Write, MultiEdit, AskUserQuestion, ExitPlanMode, Agent) for a local session;
+its screen's task panel for any session (it wins when shown), and
+`status.shells` beside `status.agents`. The calls that only keep the task list
+are not items. `tasks` is absent when the session has none.

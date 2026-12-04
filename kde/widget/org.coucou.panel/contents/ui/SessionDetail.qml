@@ -39,6 +39,10 @@ Item {
     readonly property bool talking: mine && daemon.transcriptSource !== "none" && daemon.transcriptSource !== ""
     readonly property var status: mine && daemon.transcriptStatus ? daemon.transcriptStatus : ({})
     readonly property var activity: mine ? daemon.transcriptActivity : null
+    readonly property var tasks: mine ? daemon.transcriptTasks : null
+    readonly property var agents: mine ? daemon.transcriptAgents : []
+    // The task list starts open; the reader may fold it.
+    property bool tasksOpen: true
     // How full the context is: the harness's own number, else its status line's.
     readonly property real contextPct: {
         if (session !== null && session.usage && session.usage.contextPct !== undefined && session.usage.contextPct !== null)
@@ -217,6 +221,165 @@ Item {
             }
         }
 
+        // ── The task list the agent keeps, as a part of the page ────────────
+        Rectangle {
+            id: quest
+            Layout.fillWidth: true
+            visible: detail.tasks !== null && Number(detail.tasks.total || 0) > 0
+            readonly property var shown: Talk.taskRows(detail.tasks, 2)
+            implicitHeight: questColumn.implicitHeight + Kirigami.Units.smallSpacing * 2.5
+            radius: 6
+            color: Qt.alpha(Kirigami.Theme.textColor, 0.05)
+            border.width: 1
+            border.color: Qt.alpha("#f5c542", 0.35)
+
+            ColumnLayout {
+                id: questColumn
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Kirigami.Units.smallSpacing * 1.25
+                anchors.leftMargin: Kirigami.Units.largeSpacing
+                anchors.rightMargin: Kirigami.Units.largeSpacing
+                spacing: 3
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Kirigami.Units.smallSpacing
+                    Text {
+                        text: i18n("Tasks")
+                        color: "#f5c542"
+                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.66)
+                        font.weight: Font.Bold
+                        font.capitalization: Font.AllUppercase
+                        font.letterSpacing: 0.6
+                    }
+                    Text {
+                        text: detail.tasks ? Number(detail.tasks.done || 0) + " / " + Number(detail.tasks.total || 0) : ""
+                        color: Kirigami.Theme.textColor
+                        font.family: "monospace"
+                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.66)
+                    }
+                    // How far along, as the game's gauge.
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: 7
+                        radius: 3.5
+                        color: Qt.alpha(Kirigami.Theme.textColor, 0.12)
+                        Rectangle {
+                            height: parent.height
+                            radius: 3.5
+                            width: parent.width * Talk.taskProgress(detail.tasks)
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0; color: "#f5c542" }
+                                GradientStop { position: 1; color: "#7dffb0" }
+                            }
+                            Behavior on width { NumberAnimation { duration: 500; easing.type: Easing.OutCubic } }
+                        }
+                    }
+                    Text {
+                        text: detail.tasksOpen ? "▾" : "▸"
+                        color: Kirigami.Theme.textColor
+                        opacity: 0.6
+                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.7)
+                    }
+                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: detail.tasksOpen = !detail.tasksOpen }
+                }
+                Repeater {
+                    model: detail.tasksOpen ? quest.shown.rows : []
+                    RowLayout {
+                        id: taskRow
+                        required property var modelData
+                        readonly property string status: String(taskRow.modelData.status || "pending")
+                        Layout.fillWidth: true
+                        spacing: Kirigami.Units.smallSpacing
+                        Text {
+                            Layout.alignment: Qt.AlignTop
+                            text: taskRow.status === "done" ? "✔" : taskRow.status === "active" ? "◼" : "◻"
+                            color: taskRow.status === "done" ? Kirigami.Theme.positiveTextColor
+                                 : taskRow.status === "active" ? "#f5c542" : Kirigami.Theme.textColor
+                            opacity: taskRow.status === "pending" ? 0.55 : 1
+                            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.68)
+                            SequentialAnimation on opacity {
+                                running: taskRow.status === "active" && detail.playing && detail.animationLevel !== "off"
+                                loops: Animation.Infinite
+                                NumberAnimation { to: 0.35; duration: 700 }
+                                NumberAnimation { to: 1; duration: 700 }
+                            }
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: String(taskRow.modelData.text || "")
+                            textFormat: Text.PlainText
+                            color: Kirigami.Theme.textColor
+                            opacity: taskRow.status === "done" ? 0.5 : taskRow.status === "active" ? 1 : 0.8
+                            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.68)
+                            font.weight: taskRow.status === "active" ? Font.DemiBold : Font.Normal
+                            font.strikeout: taskRow.status === "done"
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+                Text {
+                    visible: detail.tasksOpen && quest.shown.hidden > 0
+                    text: i18np("+ %1 more done", "+ %1 more done", quest.shown.hidden)
+                    color: Kirigami.Theme.textColor
+                    opacity: 0.45
+                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.62)
+                }
+            }
+        }
+
+        // ── The sub-agents it started ───────────────────────────────────────
+        Flow {
+            Layout.fillWidth: true
+            visible: detail.agents.length > 0
+            spacing: Kirigami.Units.smallSpacing
+            Repeater {
+                model: detail.agents.slice(-8)
+                Rectangle {
+                    id: member
+                    required property var modelData
+                    readonly property string state_: String(member.modelData.state || "running")
+                    width: Math.min(memberRow.implicitWidth + Kirigami.Units.largeSpacing, Kirigami.Units.gridUnit * 16)
+                    height: Math.round(Kirigami.Units.gridUnit * 1.25)
+                    radius: 4
+                    color: Qt.alpha(member.state_ === "running" ? "#7dffb0" : Kirigami.Theme.textColor, member.state_ === "running" ? 0.13 : 0.06)
+                    border.width: 1
+                    border.color: Qt.alpha(member.state_ === "error" ? Kirigami.Theme.negativeTextColor
+                                           : member.state_ === "running" ? "#7dffb0" : Kirigami.Theme.textColor, 0.35)
+                    Row {
+                        id: memberRow
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: Kirigami.Units.smallSpacing * 1.5
+                        spacing: 5
+                        Text {
+                            text: member.state_ === "running" ? "◆" : member.state_ === "error" ? "✕" : "✔"
+                            color: member.state_ === "error" ? Kirigami.Theme.negativeTextColor
+                                 : member.state_ === "running" ? "#7dffb0" : Kirigami.Theme.textColor
+                            opacity: member.state_ === "done" ? 0.5 : 1
+                            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.6)
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        Text {
+                            width: Math.min(implicitWidth, Kirigami.Units.gridUnit * 13)
+                            text: String(member.modelData.name || member.modelData.type || i18n("Sub-agent"))
+                            textFormat: Text.PlainText
+                            color: Kirigami.Theme.textColor
+                            opacity: member.state_ === "done" ? 0.6 : 0.95
+                            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.62)
+                            elide: Text.ElideRight
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
+                }
+            }
+        }
+
         PlasmaComponents.Label {
             Layout.fillWidth: true
             visible: detail.actionError !== ""
@@ -295,7 +458,7 @@ Item {
                 Text {
                     x: Math.round(talk.gutter * 0.28)
                     y: line.gap + 1
-                    visible: line.kind !== "note"
+                    visible: line.kind !== "note" && line.kind !== "question" && line.kind !== "plan"
                     text: line.kind === "user" ? "❯" : "●"
                     font.pixelSize: line.kind === "user" ? talk.body : Math.round(talk.body * 0.72)
                     font.bold: true
@@ -388,6 +551,162 @@ Item {
                         opacity: 0.4
                         font.family: talk.look.mono
                         font.pixelSize: talk.mono
+                    }
+
+                    // An edit, as its diff.
+                    Rectangle {
+                        id: diffBox
+                        readonly property var diff: line.kind === "tool" && line.modelData.diff ? line.modelData.diff : null
+                        Layout.fillWidth: true
+                        visible: diffBox.diff !== null && detail.toolLines > 0
+                        implicitHeight: diffColumn.implicitHeight + 8
+                        radius: 4
+                        color: talk.look.codeBg
+                        Column {
+                            id: diffColumn
+                            x: 6; y: 4
+                            width: parent.width - 12
+                            Text {
+                                text: Talk.diffNote(diffBox.diff)
+                                color: talk.look.dim
+                                font.family: talk.look.mono
+                                font.pixelSize: talk.mono
+                            }
+                            Repeater {
+                                model: diffBox.diff ? (diffBox.diff.lines || []) : []
+                                Text {
+                                    required property var modelData
+                                    width: diffColumn.width
+                                    textFormat: Text.PlainText
+                                    text: String(modelData.sign) + " " + String(modelData.text)
+                                    color: modelData.sign === "+" ? talk.look.ok : talk.look.bad
+                                    font.family: talk.look.mono
+                                    font.pixelSize: talk.mono
+                                    elide: Text.ElideRight
+                                    maximumLineCount: 1
+                                }
+                            }
+                            Text {
+                                visible: diffBox.diff !== null && Number(diffBox.diff.more || 0) > 0
+                                text: diffBox.diff ? "… +" + Number(diffBox.diff.more || 0) + " more changed lines" : ""
+                                color: talk.look.dim
+                                font.family: talk.look.mono
+                                font.pixelSize: talk.mono
+                            }
+                        }
+                    }
+
+                    // A question it asked the user, with what was answered.
+                    FFWindow {
+                        Layout.fillWidth: true
+                        visible: line.kind === "question"
+                        lit: true
+                        implicitHeight: askColumn.implicitHeight + Kirigami.Units.largeSpacing * 1.5
+                        ColumnLayout {
+                            id: askColumn
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: Kirigami.Units.largeSpacing * 0.75
+                            anchors.leftMargin: Kirigami.Units.largeSpacing
+                            anchors.rightMargin: Kirigami.Units.largeSpacing
+                            spacing: 4
+                            Repeater {
+                                model: line.kind === "question" ? (line.modelData.questions || []) : []
+                                ColumnLayout {
+                                    id: ask
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    spacing: 3
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: String(ask.modelData.question || "")
+                                        textFormat: Text.PlainText
+                                        color: "#ffffff"
+                                        font.pixelSize: talk.body
+                                        font.weight: Font.DemiBold
+                                        wrapMode: Text.Wrap
+                                    }
+                                    Flow {
+                                        Layout.fillWidth: true
+                                        spacing: 5
+                                        Repeater {
+                                            model: ask.modelData.options || []
+                                            Rectangle {
+                                                required property var modelData
+                                                // The option that was chosen is the lit one.
+                                                readonly property bool chosen: String(line.modelData.answer || "").indexOf('"' + String(modelData) + '"') >= 0
+                                                width: optionText.implicitWidth + 14
+                                                height: optionText.implicitHeight + 6
+                                                radius: 4
+                                                color: chosen ? "#f5c542" : Qt.rgba(1, 1, 1, 0.12)
+                                                Text {
+                                                    id: optionText
+                                                    anchors.centerIn: parent
+                                                    text: String(modelData)
+                                                    textFormat: Text.PlainText
+                                                    color: parent.chosen ? "#2a1c00" : "#dfe7fb"
+                                                    font.pixelSize: talk.mono
+                                                    font.weight: parent.chosen ? Font.Bold : Font.Normal
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: line.kind === "question"
+                                text: line.kind !== "question" ? ""
+                                      : String(line.modelData.answer || "") === "" ? i18n("Waiting for an answer")
+                                      : String(line.modelData.answer)
+                                textFormat: Text.PlainText
+                                color: "#c9d3e6"
+                                font.pixelSize: talk.mono
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 4
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+
+                    // A plan it proposed.
+                    Rectangle {
+                        Layout.fillWidth: true
+                        visible: line.kind === "plan"
+                        implicitHeight: planColumn.implicitHeight + Kirigami.Units.largeSpacing * 1.5
+                        radius: 6
+                        color: Qt.alpha(talk.look.user, 0.08)
+                        border.width: 1
+                        border.color: Qt.alpha(talk.look.user, 0.5)
+                        ColumnLayout {
+                            id: planColumn
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: Kirigami.Units.largeSpacing * 0.75
+                            anchors.leftMargin: Kirigami.Units.largeSpacing
+                            anchors.rightMargin: Kirigami.Units.largeSpacing
+                            spacing: 4
+                            Text {
+                                text: i18n("Plan")
+                                color: talk.look.user
+                                font.pixelSize: talk.mono
+                                font.weight: Font.Bold
+                                font.capitalization: Font.AllUppercase
+                                font.letterSpacing: 0.6
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                textFormat: Text.RichText
+                                wrapMode: Text.Wrap
+                                text: line.kind === "plan" ? Md.render(String(line.modelData.text || ""), talk.look, null) : ""
+                                color: talk.look.text
+                                font.family: talk.look.font
+                                font.pixelSize: talk.body
+                                onLinkActivated: function (link) { Qt.openUrlExternally(link) }
+                            }
+                        }
                     }
 
                     // A note: a quiet rule across.
