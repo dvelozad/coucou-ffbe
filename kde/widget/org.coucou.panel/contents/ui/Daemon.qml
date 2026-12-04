@@ -99,6 +99,11 @@ Item {
 
     property string screenSession: ""
     property string screenText: ""
+    // The open session's conversation (contract 1.2); source "none" means "show the screen".
+    property string transcriptSession: ""
+    property string transcriptSource: ""
+    property string transcriptRaw: ""
+    property var transcriptItems: []
     property string screenError: ""
 
     signal reaction(string mood)
@@ -538,6 +543,28 @@ Item {
             }
         }, function (error) {
             daemon.note({ ev: "mark_seen_error", error: error });
+        });
+    }
+
+    function loadTranscript(sessionId) {
+        if (sessionId === "")
+            return;
+        daemon.call("org.coucou.Sessions1", "Transcript", [sessionId, 120], function (text) {
+            const raw = String(text === undefined || text === null ? "" : text);
+            if (daemon.transcriptSession === sessionId && daemon.transcriptRaw === raw)
+                return;
+            let data = null;
+            try { data = JSON.parse(raw); } catch (e) { data = null; }
+            daemon.transcriptSession = sessionId;
+            daemon.transcriptRaw = raw;
+            daemon.transcriptSource = data && data.source ? String(data.source) : "none";
+            daemon.transcriptItems = data && Array.isArray(data.items) ? data.items : [];
+        }, function (error) {
+            // An older daemon, or a session that left: the screen is shown instead.
+            daemon.transcriptSession = sessionId;
+            daemon.transcriptRaw = "";
+            daemon.transcriptSource = "none";
+            daemon.transcriptItems = [];
         });
     }
 

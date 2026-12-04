@@ -18,6 +18,15 @@
       <arg name="lines" type="u" direction="in"/>
       <arg name="text" type="s" direction="out"/>
     </method>
+    <!-- Added in 1.2. The conversation as the harness's terminal shows it:
+         JSON { source: "transcript" | "none", items: [TranscriptItem] }, the
+         last `limit` items. Never logged. "none" when the harness's files
+         cannot be read here (another machine, another format). -->
+    <method name="Transcript">
+      <arg name="session" type="s" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
     <!-- Bring the session's pane forward in herdr (or its terminal window). -->
     <method name="Focus">
       <arg name="session" type="s" direction="in"/>

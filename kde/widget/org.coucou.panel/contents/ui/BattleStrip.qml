@@ -36,6 +36,11 @@ Item {
     property string workspaceLabel: ""
     // Appear at once (a strip scrolled into view), without the entrance.
     property bool instant: false
+    // As the head of the session's page: not a button, room on the left for
+    // the way back, and the foe's bar (how much of the context is left).
+    property bool interactive: true
+    property real textInset: 0
+    property real foeHp: -1
 
     signal opened()
 
@@ -254,8 +259,8 @@ Item {
     ColumnLayout {
         anchors.left: parent.left
         anchors.verticalCenter: parent.verticalCenter
-        anchors.leftMargin: Kirigami.Units.largeSpacing * 1.5
-        width: parent.width * 0.5
+        anchors.leftMargin: Kirigami.Units.largeSpacing * 1.5 + strip.textInset
+        width: parent.width * 0.5 - strip.textInset
         spacing: 1
 
         Text {
@@ -333,6 +338,24 @@ Item {
         Behavior on opacity { NumberAnimation { duration: 140 } }
     }
 
-    HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
-    TapHandler { id: tap; onTapped: strip.opened() }
+    // The foe's bar: full when the session's context is empty.
+    Item {
+        visible: strip.foeHp >= 0 && strip.fight.foe !== "none" && strip.fight.foe !== "defeated"
+        x: 3 + field.foeHome - width / 2
+        y: Kirigami.Units.smallSpacing * 1.5
+        width: Kirigami.Units.gridUnit * 5
+        height: 7
+        Rectangle { anchors.fill: parent; radius: 3.5; color: "#0b1020"; border.color: "#e8ecf5"; border.width: 1 }
+        Rectangle {
+            x: 1.5; y: 1.5
+            height: parent.height - 3
+            radius: 2
+            width: Math.max(0, (parent.width - 3) * Math.min(1, strip.foeHp))
+            color: strip.foeHp > 0.5 ? "#6fe08a" : strip.foeHp > 0.2 ? "#f5c542" : "#ff6b6b"
+            Behavior on width { NumberAnimation { duration: 500; easing.type: Easing.OutCubic } }
+        }
+    }
+
+    HoverHandler { id: hover; enabled: strip.interactive; cursorShape: Qt.PointingHandCursor }
+    TapHandler { id: tap; enabled: strip.interactive; onTapped: strip.opened() }
 }

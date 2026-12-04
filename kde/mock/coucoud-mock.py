@@ -47,7 +47,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DBUS_DIR = os.path.normpath(os.path.join(HERE, "..", "dbus"))
 DEFAULT_FIXTURE = os.path.join(HERE, "fixtures", "default.json")
 
-CONTRACT = "1.1"
+CONTRACT = "1.2"
 DEFAULT_NAME = "org.coucou.Daemon"
 OBJECT_PATH = "/org/coucou/Daemon"
 
@@ -1570,6 +1570,8 @@ class Mock:
                 return {"session": args[0]}
             if member == "ReadScreen":
                 return {"session": args[0], "lines": args[1]}
+            if member == "Transcript":
+                return {"session": args[0], "limit": args[1]}
             if member == "Reply":
                 return {"session": args[0], "textChars": len(str(args[1])),
                         "submit": args[2]}
@@ -1669,6 +1671,17 @@ class Mock:
     def h_Get(self, params, invocation, caller):
         session = self.session_or_404(params.unpack()[0])
         self.return_json(invocation, session)
+
+    def h_Transcript(self, params, invocation, caller):
+        session_id, limit = params.unpack()
+        session = self.session_or_404(session_id)
+        items = [{"kind": "user", "at": "", "text": "Work on: %s" % session.get("title", "session")}]
+        for step in session.get("steps", []):
+            items.append({"kind": "tool", "at": step.get("at", ""), "tool": "Bash",
+                          "text": step.get("text", ""), "result": "ok",
+                          "detail": ["ok"], "more": 0})
+        items.append({"kind": "assistant", "at": "", "text": "Done with **%d** steps." % (len(items) - 1)})
+        self.return_json(invocation, {"source": "transcript", "items": items[-max(1, int(limit)):]})
 
     def h_ReadScreen(self, params, invocation, caller):
         session_id, lines = params.unpack()

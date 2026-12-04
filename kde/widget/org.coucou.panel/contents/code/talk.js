@@ -1,0 +1,45 @@
+// The session page's conversation: small pure helpers for how an item reads.
+.pragma library
+
+/** A colour role for a tool's dot: running | ok | error. */
+function dot(item) {
+    var r = String((item && item.result) || "");
+    return r === "error" ? "error" : r === "running" ? "running" : "ok";
+}
+
+/** "+3 lines" under a tool's result, or "". */
+function moreText(item) {
+    var n = Number((item && item.more) || 0);
+    return n > 0 ? "… +" + n + (n === 1 ? " line" : " lines") : "";
+}
+
+/** A result line's role, so diffs and failures read at a glance. */
+function lineRole(line) {
+    var t = String(line || "");
+    if (/^\+(?!\+)/.test(t)) return "added";
+    if (/^-(?!-)/.test(t)) return "removed";
+    if (/\b(error|failed|fatal|panicked|traceback)\b/i.test(t)) return "bad";
+    if (/\b(ok|passed|success|done)\b/i.test(t)) return "good";
+    return "plain";
+}
+
+/** Whether an item starts a new turn (more room above it). */
+function opens(items, index) {
+    if (index <= 0) return false;
+    var a = String(items[index - 1].kind), b = String(items[index].kind);
+    return b === "user" || (a === "user") || (a === "tool" && b === "assistant");
+}
+
+/** "3 files  +12 −3" from a session's diffs, or "". */
+function diffLine(diffs) {
+    var list = diffs || [];
+    if (!list.length) return "";
+    var a = 0, r = 0;
+    list.forEach(function (d) { a += Number(d.added || 0); r += Number(d.removed || 0); });
+    return list.length + (list.length === 1 ? " file" : " files") + "  +" + a + " −" + r;
+}
+
+/** Text made safe inside styled text. */
+function escape(text) {
+    return String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}

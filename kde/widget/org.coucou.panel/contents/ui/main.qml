@@ -783,6 +783,9 @@ PlasmoidItem {
         SessionDetail {
             daemon: daemon
             sessionId: root.detailId
+            units: units
+            animationLevel: root.animationLevel
+            playing: root.animationsAllowed && root.expanded
             onBack: root.page = "home"
             onSounded: function (kind) { sounds.play(String(kind)) }
         }

@@ -1,8 +1,14 @@
 // i18n is injected by Plasma, so it is not declared in this file.
 // qmllint disable unqualified
-// One session, opened from the tree: its steps, the tail of its screen, a reply
-// box, the keys a blocked prompt understands, and its diffs. The screen tail is
-// asked for again every four seconds while the page is open, as plain text.
+// One session. On top, its battle, larger than on Home and still going: every
+// step the agent takes is a strike, and the foe's bar is how much of the
+// context is left. Under it, the conversation as the harness's own terminal
+// shows it: what was asked, what the agent said, each tool call on one line
+// with the head of its result. No thinking, no machinery. At the bottom, a
+// reply. Anything more belongs in the terminal: "Continue in terminal".
+//
+// When the conversation cannot be read here (another machine, another
+// harness), the tail of the screen is shown instead.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -10,14 +16,23 @@ import QtQuick.Layouts
 import QtQuick.Controls as Controls
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
+import "../code/anim.js" as Anim
+import "../code/talk.js" as Talk
 
 Item {
     id: detail
 
     property var daemon: null
+    property var units: null
+    property string animationLevel: "full"
+    property bool playing: true
     property string sessionId: ""
     readonly property var session: (daemon !== null && sessionId !== "" && daemon.byId[sessionId] !== undefined)
                                     ? daemon.byId[sessionId] : null
+    readonly property bool mine: daemon !== null && daemon.transcriptSession === sessionId
+    readonly property bool talking: mine && daemon.transcriptSource === "transcript"
+    readonly property var items: talking ? daemon.transcriptItems : []
+    readonly property bool blocked: session !== null && session.state === "blocked"
 
     signal back()
     signal sounded(string kind)
@@ -29,7 +44,9 @@ Item {
         if (daemon === null || sessionId === "")
             return;
         detail.actionError = "";
-        daemon.readScreen(sessionId);
+        daemon.loadTranscript(sessionId);
+        if (!detail.talking)
+            daemon.readScreen(sessionId);
     }
 
     function sendReply() {
@@ -44,6 +61,7 @@ Item {
     onSessionIdChanged: {
         detail.seenFor = "";
         detail.actionError = "";
+        talk.follow = true;
         if (sessionId !== "")
             refresh();
     }
@@ -61,15 +79,12 @@ Item {
         }
     }
 
-    // The screen tail, refreshed while this page is up.
+    // Read again while this page is up: often while it works, seldom at rest.
     Timer {
-        interval: 4000
+        interval: detail.session !== null && (detail.session.state === "working" || detail.blocked) ? 2500 : 8000
         repeat: true
         running: detail.visible && detail.sessionId !== "" && detail.daemon !== null
                  && detail.daemon.registered
-        // The first read is Component.onCompleted / onSessionIdChanged; this
-        // timer is the four-second refresh, not a second start.
-        triggeredOnStart: false
         onTriggered: detail.refresh()
     }
 
@@ -77,52 +92,73 @@ Item {
         anchors.fill: parent
         spacing: Kirigami.Units.smallSpacing
 
-        RowLayout {
+        // ── The battle ──────────────────────────────────────────────────────
+        Item {
             Layout.fillWidth: true
-            spacing: Kirigami.Units.smallSpacing
+            implicitHeight: Kirigami.Units.gridUnit * 7.4
 
-            PlasmaComponents.ToolButton {
-                icon.name: "go-previous"
-                text: i18n("Back")
-                display: PlasmaComponents.AbstractButton.IconOnly
-                onClicked: detail.back()
+            BattleStrip {
+                anchors.fill: parent
+                instant: true
+                interactive: false
+                textInset: Kirigami.Units.gridUnit * 2
+                session: detail.session
+                units: detail.units
+                unitDir: detail.session !== null && detail.daemon !== null
+                         ? detail.daemon.unitFor(detail.session, Anim.localUnit(detail.session.id)) : ""
+                level: detail.animationLevel
+                playing: detail.playing && detail.visible
+                foeHp: detail.session !== null && detail.session.usage
+                       && detail.session.usage.contextPct !== undefined && detail.session.usage.contextPct !== null
+                       ? 1 - Number(detail.session.usage.contextPct) / 100 : -1
             }
-
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 0
-                PlasmaComponents.Label {
-                    Layout.fillWidth: true
-                    text: detail.session ? String(detail.session.title || "") : i18n("This session is gone")
-                    font.bold: true
-                    elide: Text.ElideRight
-                }
-                PlasmaComponents.Label {
-                    Layout.fillWidth: true
-                    visible: detail.session !== null
-                    text: {
-                        if (!detail.session)
-                            return "";
-                        const parts = [];
-                        parts.push(String(detail.session.harnessLabel || detail.session.harness || ""));
-                        if (detail.session.model)
-                            parts.push(String(detail.session.model));
-                        parts.push(String(detail.session.state || ""));
-                        return parts.join(" · ");
+            // The way back, on the window's edge.
+            FFWindow {
+                x: Kirigami.Units.smallSpacing * 1.5
+                anchors.verticalCenter: parent.verticalCenter
+                width: Kirigami.Units.gridUnit * 1.7
+                height: width
+                lit: false
+                hot: backHover.hovered
+                Canvas {
+                    anchors.centerIn: parent
+                    width: parent.width * 0.34; height: parent.height * 0.42
+                    onPaint: {
+                        const c = getContext("2d");
+                        c.reset();
+                        c.beginPath(); c.moveTo(width, 0); c.lineTo(0, height / 2); c.lineTo(width, height); c.closePath();
+                        c.fillStyle = "#ffffff"; c.fill();
                     }
-                    opacity: 0.75
-                    elide: Text.ElideRight
                 }
+                HoverHandler { id: backHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: detail.back() }
+                Accessible.role: Accessible.Button
+                Accessible.name: i18n("Back")
             }
-
-            PlasmaComponents.Button {
+            // More than a widget should hold: go on where the session lives.
+            FFWindow {
                 visible: detail.session !== null && detail.session.pane !== undefined && detail.session.pane !== null
-                text: i18n("Open in herdr")
-                icon.name: "window-new"
-                onClicked: {
-                    if (detail.daemon && detail.sessionId !== "")
-                        detail.daemon.focusSession(detail.sessionId);
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Kirigami.Units.smallSpacing * 1.5
+                width: goLabel.implicitWidth + Kirigami.Units.gridUnit * 1.2
+                height: Kirigami.Units.gridUnit * 1.6
+                lit: goHover.hovered
+                Text {
+                    id: goLabel
+                    anchors.centerIn: parent
+                    text: i18n("Continue in terminal")
+                    color: "#ffffff"
+                    style: Text.Outline
+                    styleColor: "#0a1030"
+                    font.family: Kirigami.Theme.defaultFont.family
+                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.66)
+                    font.weight: Font.DemiBold
                 }
+                HoverHandler { id: goHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: if (detail.daemon && detail.sessionId !== "") detail.daemon.focusSession(detail.sessionId) }
+                Accessible.role: Accessible.Button
+                Accessible.name: goLabel.text
             }
         }
 
@@ -134,193 +170,273 @@ Item {
             wrapMode: Text.Wrap
         }
 
-        PlasmaComponents.ScrollView {
-            id: scroll
+        // ── The conversation ────────────────────────────────────────────────
+        ListView {
+            id: talk
             Layout.fillWidth: true
             Layout.fillHeight: true
-                // Cards wrap; a horizontal scroll bar here only fights the vertical one.
-                Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
+            visible: detail.talking
+            clip: true
+            spacing: 0
+            model: detail.items
+            boundsBehavior: Flickable.StopAtBounds
+            Controls.ScrollBar.vertical: PlasmaComponents.ScrollBar {}
 
-            ColumnLayout {
-                width: scroll.availableWidth
-                spacing: Kirigami.Units.smallSpacing
+            // Stay at the newest line unless the reader went up to look.
+            property bool follow: true
+            onMovementEnded: follow = atYEnd
+            onCountChanged: if (follow) Qt.callLater(talk.positionViewAtEnd)
+            onModelChanged: if (follow) Qt.callLater(talk.positionViewAtEnd)
+            onHeightChanged: if (follow) Qt.callLater(talk.positionViewAtEnd)
 
-                PlasmaComponents.Label {
-                    Layout.fillWidth: true
-                    visible: detail.session !== null && detail.session.cwd
-                    text: detail.session ? String(detail.session.cwd) : ""
-                    font.family: "monospace"
-                    opacity: 0.65
-                    elide: Text.ElideMiddle
+            readonly property real gutter: Math.round(Kirigami.Units.gridUnit * 1.1)
+            readonly property int mono: Math.round(Kirigami.Units.gridUnit * 0.66)
+            readonly property int body: Math.round(Kirigami.Units.gridUnit * 0.76)
+
+            delegate: Item {
+                id: line
+                required property var modelData
+                required property int index
+                readonly property string kind: String(line.modelData.kind || "")
+                readonly property real gap: Talk.opens(detail.items, line.index) ? Kirigami.Units.largeSpacing
+                                                                                 : Kirigami.Units.smallSpacing
+                width: talk.width - Kirigami.Units.largeSpacing
+                height: content.implicitHeight + line.gap
+
+                // What the user asked: a band, with the prompt's mark.
+                Rectangle {
+                    visible: line.kind === "user"
+                    x: 0; y: line.gap - 3
+                    width: parent.width
+                    height: content.implicitHeight + 6
+                    radius: 5
+                    color: Qt.alpha(Kirigami.Theme.textColor, 0.07)
                 }
 
-                PlasmaComponents.Label {
-                    Layout.fillWidth: true
-                    text: i18n("Steps")
+                // The mark in the gutter.
+                Text {
+                    x: Math.round(talk.gutter * 0.28)
+                    y: line.gap + 1
+                    visible: line.kind !== "note"
+                    text: line.kind === "user" ? "❯" : "●"
+                    font.pixelSize: line.kind === "user" ? talk.body : Math.round(talk.body * 0.72)
                     font.bold: true
-                }
-
-                Repeater {
-                    model: detail.session && detail.session.steps ? detail.session.steps : []
-
-                    RowLayout {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        spacing: Kirigami.Units.smallSpacing
-
-                        PlasmaComponents.Label {
-                            text: {
-                                const at = Date.parse(String(modelData.at || ""));
-                                return isNaN(at) ? "" : Qt.formatTime(new Date(at), "hh:mm");
-                            }
-                            opacity: 0.55
-                            font.family: "monospace"
-                        }
-                        PlasmaComponents.Label {
-                            text: String(modelData.kind || "")
-                            opacity: 0.55
-                        }
-                        PlasmaComponents.Label {
-                            Layout.fillWidth: true
-                            text: String(modelData.text || "")
-                            wrapMode: Text.Wrap
-                        }
+                    color: {
+                        if (line.kind === "user") return "#f5c542";
+                        if (line.kind === "assistant") return Kirigami.Theme.textColor;
+                        const d = Talk.dot(line.modelData);
+                        return d === "error" ? Kirigami.Theme.negativeTextColor
+                             : d === "running" ? "#f5c542" : Kirigami.Theme.positiveTextColor;
+                    }
+                    SequentialAnimation on opacity {
+                        running: line.kind === "tool" && Talk.dot(line.modelData) === "running"
+                                 && detail.playing && detail.animationLevel !== "off"
+                        loops: Animation.Infinite
+                        NumberAnimation { to: 0.25; duration: 500 }
+                        NumberAnimation { to: 1; duration: 500 }
                     }
                 }
 
-                PlasmaComponents.Label {
-                    Layout.fillWidth: true
-                    visible: detail.daemon !== null && detail.daemon.screenError !== ""
-                    text: detail.daemon ? i18n("Screen unavailable: %1", detail.daemon.screenError) : ""
-                    opacity: 0.7
-                    wrapMode: Text.Wrap
-                }
+                ColumnLayout {
+                    id: content
+                    x: line.kind === "note" ? 0 : talk.gutter
+                    y: line.gap
+                    width: parent.width - x - Kirigami.Units.smallSpacing
+                    spacing: 1
 
-                PlasmaComponents.Label {
-                    Layout.fillWidth: true
-                    text: i18n("Screen")
-                    font.bold: true
-                }
-
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: screenText.height + Kirigami.Units.smallSpacing * 2
-                    radius: Kirigami.Units.smallSpacing
-                    color: Kirigami.Theme.alternateBackgroundColor
-                    border.width: 1
-                    border.color: Kirigami.Theme.disabledTextColor
-
+                    // Said: the user's words plain, the agent's as Markdown.
                     TextEdit {
-                        id: screenText
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.margins: Kirigami.Units.smallSpacing
-                        text: detail.daemon && detail.daemon.screenSession === detail.sessionId
-                              ? detail.daemon.screenText : ""
+                        Layout.fillWidth: true
+                        visible: line.kind === "user" || line.kind === "assistant"
+                        text: visible ? String(line.modelData.text || "") : ""
+                        textFormat: line.kind === "assistant" ? TextEdit.MarkdownText : TextEdit.PlainText
                         readOnly: true
                         selectByMouse: true
                         activeFocusOnPress: false
-                        wrapMode: TextEdit.WrapAnywhere
-                        textFormat: TextEdit.PlainText
-                        font.family: "monospace"
+                        wrapMode: TextEdit.Wrap
                         color: Kirigami.Theme.textColor
+                        font.family: Kirigami.Theme.defaultFont.family
+                        font.pixelSize: talk.body
+                        font.weight: line.kind === "user" ? Font.DemiBold : Font.Normal
                         selectionColor: Kirigami.Theme.highlightColor
                         selectedTextColor: Kirigami.Theme.highlightedTextColor
-                        height: Math.min(Math.max(contentHeight, font.pixelSize * 1.5),
-                                         Kirigami.Units.gridUnit * 12)
+                        onLinkActivated: function (link) { Qt.openUrlExternally(link) }
                     }
-                }
 
-                PlasmaComponents.Label {
-                    Layout.fillWidth: true
-                    text: i18n("Reply")
-                    font.bold: true
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Kirigami.Units.smallSpacing
-
-                    PlasmaComponents.TextField {
-                        id: replyField
+                    // A tool call: Name(what it is about), on one line.
+                    Text {
                         Layout.fillWidth: true
-                        placeholderText: i18n("Type a reply and press Enter")
-                        onAccepted: detail.sendReply()
+                        visible: line.kind === "tool"
+                        textFormat: Text.StyledText
+                        text: visible ? "<b>" + Talk.escape(String(line.modelData.tool || "")) + "</b>"
+                                        + "<font color=\"" + Qt.alpha(Kirigami.Theme.textColor, 0.6) + "\">("
+                                        + Talk.escape(String(line.modelData.text || "")) + ")</font>" : ""
+                        color: Kirigami.Theme.textColor
+                        font.family: "monospace"
+                        font.pixelSize: talk.mono
+                        elide: Text.ElideRight
+                        maximumLineCount: 1
                     }
-                    PlasmaComponents.Button {
-                        text: i18n("Send")
-                        enabled: replyField.text.trim() !== ""
-                        onClicked: detail.sendReply()
-                    }
-                }
-
-                PlasmaComponents.Label {
-                    Layout.fillWidth: true
-                    text: i18n("Answer keys")
-                    font.bold: true
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Kirigami.Units.smallSpacing
-
+                    // The head of its result, hanging under it.
                     Repeater {
-                        model: [
-                            { key: "up", label: "↑" },
-                            { key: "down", label: "↓" },
-                            { key: "enter", label: "Enter" },
-                            { key: "esc", label: "Esc" },
-                            { key: "y", label: "y" },
-                            { key: "n", label: "n" }
-                        ]
-
-                        PlasmaComponents.Button {
+                        model: line.kind === "tool" ? (line.modelData.detail || []) : []
+                        Text {
                             required property var modelData
-                            text: modelData.label
-                            enabled: detail.daemon !== null
-                            onClicked: {
-                                if (detail.daemon && detail.sessionId !== "")
-                                    detail.daemon.sendKey(detail.sessionId, modelData.key);
-                            }
-                        }
-                    }
-                }
-
-                PlasmaComponents.Label {
-                    Layout.fillWidth: true
-                    visible: detail.session !== null && detail.session.diffs
-                             && detail.session.diffs.length > 0
-                    text: i18n("Diffs")
-                    font.bold: true
-                }
-
-                Repeater {
-                    model: detail.session && detail.session.diffs ? detail.session.diffs : []
-
-                    RowLayout {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        spacing: Kirigami.Units.smallSpacing
-
-                        PlasmaComponents.Label {
+                            required property int index
+                            readonly property string role: Talk.lineRole(modelData)
                             Layout.fillWidth: true
-                            text: String(modelData.file || "")
+                            textFormat: Text.PlainText
+                            text: (index === 0 ? "⎿  " : "    ") + String(modelData)
+                            color: role === "added" || role === "good" ? Kirigami.Theme.positiveTextColor
+                                 : role === "removed" || role === "bad" || Talk.dot(line.modelData) === "error"
+                                   ? Kirigami.Theme.negativeTextColor
+                                 : Kirigami.Theme.textColor
+                            opacity: role === "plain" && Talk.dot(line.modelData) !== "error" ? 0.55 : 0.9
                             font.family: "monospace"
-                            elide: Text.ElideMiddle
-                        }
-                        PlasmaComponents.Label {
-                            text: "+" + String(modelData.added || 0)
-                            color: Kirigami.Theme.positiveTextColor
-                        }
-                        PlasmaComponents.Label {
-                            text: "−" + String(modelData.removed || 0)
-                            color: Kirigami.Theme.negativeTextColor
+                            font.pixelSize: talk.mono
+                            elide: Text.ElideRight
+                            maximumLineCount: 1
                         }
                     }
-                }
+                    Text {
+                        Layout.fillWidth: true
+                        visible: line.kind === "tool" && Talk.moreText(line.modelData) !== ""
+                        text: visible ? "    " + Talk.moreText(line.modelData) : ""
+                        color: Kirigami.Theme.textColor
+                        opacity: 0.4
+                        font.family: "monospace"
+                        font.pixelSize: talk.mono
+                    }
 
-                Item { Layout.preferredHeight: Kirigami.Units.smallSpacing }
+                    // A note: a quiet rule across.
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: line.kind === "note"
+                        spacing: Kirigami.Units.smallSpacing
+                        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Qt.alpha(Kirigami.Theme.textColor, 0.15) }
+                        Text {
+                            text: String(line.modelData.text || "")
+                            color: Kirigami.Theme.textColor
+                            opacity: 0.55
+                            font.pixelSize: talk.mono
+                        }
+                        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Qt.alpha(Kirigami.Theme.textColor, 0.15) }
+                    }
+                }
+            }
+
+            // A way down when the reader is up in the past.
+            FFWindow {
+                visible: !talk.follow && !talk.atYEnd
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.margins: Kirigami.Units.largeSpacing
+                width: newest.implicitWidth + Kirigami.Units.gridUnit
+                height: Kirigami.Units.gridUnit * 1.5
+                Text {
+                    id: newest
+                    anchors.centerIn: parent
+                    text: i18n("Newest ↓")
+                    color: "#ffffff"
+                    font.pixelSize: talk.mono
+                    font.weight: Font.DemiBold
+                }
+                HoverHandler { cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: { talk.follow = true; talk.positionViewAtEnd(); } }
+            }
+        }
+
+        // ── No conversation to read: the screen ─────────────────────────────
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: !detail.talking
+            radius: 6
+            color: Qt.alpha(Kirigami.Theme.textColor, 0.05)
+            border.width: 1
+            border.color: Qt.alpha(Kirigami.Theme.textColor, 0.12)
+            clip: true
+
+            Flickable {
+                id: screenFlick
+                anchors.fill: parent
+                anchors.margins: Kirigami.Units.smallSpacing * 1.5
+                contentHeight: screenText.contentHeight
+                contentY: Math.max(0, contentHeight - height)
+                clip: true
+                TextEdit {
+                    id: screenText
+                    width: screenFlick.width
+                    text: detail.daemon && detail.daemon.screenSession === detail.sessionId
+                          ? detail.daemon.screenText.replace(/\s+$/, "")
+                          : ""
+                    readOnly: true
+                    selectByMouse: true
+                    activeFocusOnPress: false
+                    wrapMode: TextEdit.WrapAnywhere
+                    textFormat: TextEdit.PlainText
+                    font.family: "monospace"
+                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.66)
+                    color: Kirigami.Theme.textColor
+                    selectionColor: Kirigami.Theme.highlightColor
+                    selectedTextColor: Kirigami.Theme.highlightedTextColor
+                }
+            }
+            PlasmaComponents.Label {
+                anchors.centerIn: parent
+                visible: screenText.text === ""
+                text: detail.session === null ? i18n("This session is gone")
+                      : detail.daemon !== null && detail.daemon.screenError !== ""
+                        ? i18n("Screen unavailable: %1", detail.daemon.screenError) : i18n("Nothing on its screen yet")
+                opacity: 0.6
+            }
+        }
+
+        // ── What changed, and a reply ───────────────────────────────────────
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Kirigami.Units.smallSpacing
+
+            Text {
+                visible: text !== ""
+                text: detail.session ? Talk.diffLine(detail.session.diffs) : ""
+                color: Kirigami.Theme.textColor
+                opacity: 0.6
+                font.family: "monospace"
+                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.62)
+            }
+            Item { Layout.fillWidth: true }
+            // The keys a prompt in the terminal understands, when it waits for one.
+            Repeater {
+                model: detail.blocked ? [
+                    { key: "up", label: "↑" }, { key: "down", label: "↓" },
+                    { key: "enter", label: "Enter" }, { key: "esc", label: "Esc" },
+                    { key: "y", label: "y" }, { key: "n", label: "n" }
+                ] : []
+                PlasmaComponents.ToolButton {
+                    required property var modelData
+                    text: modelData.label
+                    implicitHeight: Kirigami.Units.gridUnit * 1.5
+                    onClicked: if (detail.daemon && detail.sessionId !== "") detail.daemon.sendKey(detail.sessionId, modelData.key)
+                }
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Kirigami.Units.smallSpacing
+
+            PlasmaComponents.TextField {
+                id: replyField
+                Layout.fillWidth: true
+                placeholderText: detail.blocked ? i18n("It is waiting for you: reply and press Enter")
+                                                : i18n("Reply and press Enter")
+                onAccepted: detail.sendReply()
+            }
+            PlasmaComponents.Button {
+                text: i18n("Send")
+                icon.name: "document-send"
+                enabled: replyField.text.trim() !== ""
+                onClicked: detail.sendReply()
             }
         }
     }

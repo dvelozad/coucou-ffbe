@@ -1,4 +1,4 @@
-# The coucoud D-Bus contract, version 1.1
+# The coucoud D-Bus contract, version 1.2
 
 Every UI (Plasma widget, Coucou window, KRunner runner, `coucouctl`) talks to the
 daemon only through this contract. It is **frozen** for Phase 1: a change is
@@ -295,3 +295,24 @@ or the log.
 8. **Copies, not moves.** Storage never deletes or moves a user file.
 9. **Dictation into a session is not submitted.** The text is typed into the
    pane; the user presses Enter.
+
+## Added in 1.2: the conversation
+
+`Sessions1.Transcript(session, limit)` returns
+
+```json
+{ "source": "transcript",        // or "none": show the screen instead
+  "items": [
+    { "kind": "user", "at": "…", "text": "Run the tests" },
+    { "kind": "assistant", "at": "…", "text": "Markdown the agent wrote" },
+    { "kind": "tool", "at": "…", "tool": "Bash", "text": "cargo test",
+      "result": "ok",              // running | ok | error
+      "detail": ["first lines", "of the result"], "more": 12 },
+    { "kind": "note", "at": "…", "text": "Conversation compacted" } ] }
+```
+
+What is left out is what the harness's own terminal leaves out: thinking, side
+chains (sub-agents' inner turns), reminders, hook and command machinery. Read
+from the harness's transcript files, read-only; Claude Code's format for now
+(Claude Code and the wrappers sharing its files), local sessions only. A UI
+that gets `UnknownMethod` (a 1.1 daemon) or `"none"` shows the screen tail.

@@ -127,103 +127,98 @@ Item {
             wrapMode: Text.Wrap
         }
 
-        // ── The machines, as the game's tabs: chamfered plates on a gold rule ──
-        Item {
+        // ── The machines, as the game's menu windows ───────────────────────
+        Row {
+            id: tabs
             Layout.fillWidth: true
-            implicitHeight: tabs.height + 2
+            Layout.topMargin: 2
             visible: home.machines.length > 0
+            spacing: Kirigami.Units.smallSpacing
 
-            Row {
-                id: tabs
-                spacing: 3
-                Repeater {
-                    model: home.machines
+            Repeater {
+                model: home.machines
 
-                    Item {
-                        id: tab
-                        required property var modelData
-                        readonly property bool on: home.current !== null
-                                                   && String(home.current.machine.id) === String(tab.modelData.machine.id)
-                        readonly property var counts: Home.machineCounts(tab.modelData)
-                        readonly property bool down: tab.modelData.machine.reachable === false
-                        width: label.implicitWidth + Kirigami.Units.gridUnit * 1.6
-                        height: Kirigami.Units.gridUnit * 1.9
-                        opacity: tab.down ? 0.55 : 1
+                FFWindow {
+                    id: tab
+                    required property var modelData
+                    readonly property bool on: home.current !== null
+                                               && String(home.current.machine.id) === String(tab.modelData.machine.id)
+                    readonly property var counts: Home.machineCounts(tab.modelData)
+                    readonly property bool down: tab.modelData.machine.reachable === false
+                    lit: tab.on
+                    hot: tabHover.hovered
+                    width: label.implicitWidth + Kirigami.Units.gridUnit * 1.7
+                    height: Kirigami.Units.gridUnit * 2
+                    opacity: tab.down ? 0.55 : 1
+                    scale: tabTap.pressed ? 0.97 : 1
+                    Behavior on scale { NumberAnimation { duration: 80 } }
 
-                        // A plate with its top corners cut, as the game's tabs are.
+                    RowLayout {
+                        id: label
+                        anchors.centerIn: parent
+                        spacing: Kirigami.Units.smallSpacing
+
+                        // The menu's pointer, on the chosen one; it nudges, as the cursor does.
                         Canvas {
-                            id: plate
-                            anchors.fill: parent
-                            property bool on: tab.on
-                            property bool hot: tabHover.hovered
-                            onOnChanged: requestPaint()
-                            onHotChanged: requestPaint()
+                            id: pointer
+                            visible: tab.on
+                            implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.55)
+                            implicitHeight: Math.round(Kirigami.Units.gridUnit * 0.6)
+                            property real nudge: 0
+                            transform: Translate { x: pointer.nudge }
                             onPaint: {
-                                const c = getContext("2d"), w = width, h = height, k = 7;
+                                const c = getContext("2d");
                                 c.reset();
-                                c.beginPath();
-                                c.moveTo(k, 0); c.lineTo(w - k, 0); c.lineTo(w, k); c.lineTo(w, h); c.lineTo(0, h); c.lineTo(0, k);
-                                c.closePath();
-                                const g = c.createLinearGradient(0, 0, 0, h);
-                                if (plate.on) {
-                                    g.addColorStop(0, "#f7d060"); g.addColorStop(0.55, "#d9a02a"); g.addColorStop(1, "#b97c0a");
-                                } else {
-                                    g.addColorStop(0, plate.hot ? "#2f4066" : "#24314c"); g.addColorStop(1, "#0b1324");
-                                }
-                                c.fillStyle = g;
-                                c.fill();
-                                c.lineWidth = 1;
-                                c.strokeStyle = plate.on ? "#fff2b8" : "rgba(201,211,230,0.35)";
-                                c.stroke();
+                                c.beginPath(); c.moveTo(0, 0); c.lineTo(width, height / 2); c.lineTo(0, height); c.closePath();
+                                c.fillStyle = "#ffffff"; c.fill();
+                                c.lineWidth = 1; c.strokeStyle = "#0a1030"; c.stroke();
+                            }
+                            SequentialAnimation on nudge {
+                                running: tab.on && home.playing && home.animationLevel !== "off"
+                                loops: Animation.Infinite
+                                NumberAnimation { to: 2.5; duration: 420; easing.type: Easing.InOutSine }
+                                NumberAnimation { to: 0; duration: 420; easing.type: Easing.InOutSine }
                             }
                         }
-                        RowLayout {
-                            id: label
-                            anchors.centerIn: parent
-                            spacing: Kirigami.Units.smallSpacing
+                        Text {
+                            text: String(tab.modelData.machine.label || tab.modelData.machine.id)
+                            color: tab.on ? "#ffffff" : "#b9c4dc"
+                            style: Text.Outline
+                            styleColor: "#0a1030"
+                            font.family: Kirigami.Theme.defaultFont.family
+                            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.74)
+                            font.weight: Font.DemiBold
+                        }
+                        Text {
+                            text: tab.down ? i18n("offline") : String(tab.counts.total)
+                            color: tab.on ? "#ffe9a3" : "#7584a6"
+                            style: Text.Outline
+                            styleColor: "#0a1030"
+                            font.family: "monospace"
+                            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.64)
+                        }
+                        // Someone on that machine is waiting: the game's red badge.
+                        Rectangle {
+                            visible: tab.counts.waiting > 0
+                            implicitWidth: Math.max(implicitHeight, badgeText.implicitWidth + 8)
+                            implicitHeight: Math.round(Kirigami.Units.gridUnit * 0.85)
+                            radius: implicitHeight / 2
+                            color: "#e0484c"
+                            border.color: "#ffffff"
                             Text {
-                                text: String(tab.modelData.machine.label || tab.modelData.machine.id)
-                                color: tab.on ? "#2a1c00" : "#cfd8ea"
-                                font.family: Kirigami.Theme.defaultFont.family
-                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.72)
-                                font.weight: Font.DemiBold
-                            }
-                            Text {
-                                text: tab.down ? i18n("offline") : String(tab.counts.total)
-                                color: tab.on ? "#5a3d00" : "#7584a6"
+                                id: badgeText
+                                anchors.centerIn: parent
+                                text: String(tab.counts.waiting)
+                                color: "white"
                                 font.family: "monospace"
-                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.62)
-                            }
-                            // Someone on that machine is waiting: the game's red badge.
-                            Rectangle {
-                                visible: tab.counts.waiting > 0
-                                implicitWidth: Math.max(implicitHeight, badgeText.implicitWidth + 8)
-                                implicitHeight: Math.round(Kirigami.Units.gridUnit * 0.85)
-                                radius: implicitHeight / 2
-                                color: "#e0484c"
-                                border.color: "#600"
-                                Text {
-                                    id: badgeText
-                                    anchors.centerIn: parent
-                                    text: String(tab.counts.waiting)
-                                    color: "white"
-                                    font.family: "monospace"
-                                    font.bold: true
-                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.58)
-                                }
+                                font.bold: true
+                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.58)
                             }
                         }
-                        HoverHandler { id: tabHover; cursorShape: Qt.PointingHandCursor }
-                        TapHandler { onTapped: home.chosen = String(tab.modelData.machine.id) }
                     }
+                    HoverHandler { id: tabHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { id: tabTap; onTapped: home.chosen = String(tab.modelData.machine.id) }
                 }
-            }
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: 2
-                color: "#c99014"
             }
         }
 

@@ -113,6 +113,32 @@ impl Sessions {
             .map_err(|_| Failure::Unavailable("cannot serialise the session".into()))
     }
 
+    /// The conversation as the harness's terminal shows it (contract 1.2).
+    async fn transcript(&self, session: String, limit: u32) -> Result<String, Failure> {
+        let session = self
+            .registry
+            .get(&session)
+            .ok_or_else(|| Failure::NotFound("no such session".into()))?;
+        let limit = limit.clamp(1, 400) as usize;
+        let value = tokio::task::spawn_blocking(move || {
+            let (Some(id), Some(home)) = (session.native_id.as_deref(), std::env::var_os("HOME"))
+            else {
+                return crate::transcript::none();
+            };
+            if session.machine != LOCAL || session.kind != "claude" {
+                return crate::transcript::none();
+            }
+            let roots = crate::transcript::roots(std::path::Path::new(&home));
+            match crate::transcript::find(&roots, id) {
+                Some(path) => crate::transcript::read(&path, limit, session.cwd.as_deref()),
+                None => crate::transcript::none(),
+            }
+        })
+        .await
+        .map_err(|_| Failure::Unavailable("cannot read the transcript".into()))?;
+        Ok(value.to_string())
+    }
+
     async fn read_screen(&self, session: String, lines: u32) -> Result<String, Failure> {
         let (machine, pane) = self.target(&session)?;
         let lines = lines.clamp(1, 2000);
