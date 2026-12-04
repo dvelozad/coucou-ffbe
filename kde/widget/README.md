@@ -13,7 +13,8 @@ on a card (or the card's focused Y/N keys).
 | Path | What it is |
 |---|---|
 | `org.coucou.panel/metadata.json` | the applet (`org.coucou.panel`, Plasma 6) |
-| `contents/config/main.xml` | two widget options: `muted` (default **true**) and `pinned` |
+| `contents/config/main.xml` | widget options: `muted` (default **true**), `pinned`, `companion`, `animation`, `desktopCompanion` |
+| `contents/config/config.qml`, `contents/ui/config/ConfigCompanion.qml` | the Companion settings page |
 | `contents/ui/main.qml` | the panel (companion, dot, count) and the popup (header, pages) |
 | `contents/ui/Daemon.qml` | the data layer: snapshot, signals, presenter, actions |
 | `contents/ui/Watcher.qml` | the one `DBus.SignalWatcher` subclass (see below) |
@@ -23,14 +24,19 @@ on a card (or the card's focused Y/N keys).
 | `contents/ui/SessionDetail.qml` | steps, screen tail (4 s), reply, answer keys, diffs |
 | `contents/ui/NewSessionPage.qml` | harness/machine/workspace/project/folder/prompt → Launch |
 | `contents/ui/PlaceholderPage.qml` | Chat and Drop, "Phase 3" |
-| `contents/ui/Companion.qml`, `LeaderSprite.qml` | the FFBE sprite and its reactions |
-| `contents/ui/Units.qml` | fetches sheets from Mission Control at run time |
+| `contents/ui/Companion.qml`, `LeaderSprite.qml` | the FFBE sprite, its reactions, fade and anchor |
+| `contents/ui/SessionSprite.qml` | a session row's unit, animated only while it works |
+| `contents/ui/DesktopCompanion.qml` | the layer-shell companion that walks on the desktop |
+| `contents/ui/ScreenLock.qml` | pauses every animation while the screen is locked |
+| `contents/ui/Units.qml` | fetches sheets (and the party) from Mission Control at run time |
 | `contents/ui/StateDot.qml` | the only fixed palette: four Kirigami theme names |
 | `contents/ui/Sounds.qml` | the four `coucou-lab` sounds, honouring `muted` |
 | `contents/code/logic.js` | grouping, queue order, guard, evidence, sprite maths |
+| `contents/code/anim.js` | sheet choice, frame placement, pokes, the walk planner, settings names |
 | `coucou-panel.notifyrc` | the KNotification event (must be installed, see below) |
-| `../tests/logic.test.mjs` | `node --test` for `logic.js` |
+| `../tests/logic.test.mjs`, `anim.test.mjs` | `node --test` for the two pure modules |
 | `../tests/run-scenario.py`, `scenarios.sh` | scripted runs against the mock |
+| `../tests/companion-run.py` | a measured run: idle CPU, desktop companion, QML errors |
 
 ## What the data layer does
 
@@ -53,6 +59,72 @@ names cannot be added to an instance, so `Watcher.qml` declares one property per
 member the widget needs and re-emits ordinary QML signals. This is the same
 finding as spike 3; re-test that file on Plasma upgrades (it is the only place
 that relies on an undocumented API).
+
+## The companion
+
+The character is a sprite unit from Mission Control, fetched at run time (no art
+ships). Its state picks the sheet, and the original's motion plays on top of it:
+
+| State | Sheet | Motion |
+|---|---|---|
+| idle | `idle` | breathing bounce (and the unit's own idle strip) |
+| working | `magic_standby` (else `magic_atk`, `standby`) | a slow sway |
+| blocked | `standby` | a hop on arrival, and a "!" badge while it waits |
+| done | `win` | a hop and stars |
+| error | `dying`/`dead` | a squash |
+| asleep (10 quiet minutes) | `dead` | slower breathing and "z" particles |
+
+`Daemon1.Reaction` adds the transient moods: `alert` jumps, `happy` wins,
+`love` throws hearts, `dizzy` rolls with orbiting stars, `gulp` and `annoyed`
+squash. A sheet change fades over 120 ms; every sheet is drawn at the idle
+frame's scale with its anchor fixed, so a wide effect never resizes the
+character. Frame lengths are the sheet's own 60 Hz `delays`; `count`/`fps` is the
+fallback.
+
+The overall state comes from `Daemon1.Companion` when it answers and from the
+model otherwise. `done` and `error` always come from the model: the Companion
+shape has only three states. The state dot and counts are unchanged.
+
+All animation stops when the panel item is not on screen (the panel window is
+hidden), when the screen is locked (`org.freedesktop.ScreenSaver` `GetActive` /
+`ActiveChanged`), and when the animation level is `off`. Breathing is driven by
+the sheet's own frame changes (one repaint per frame), and the panel's idle
+companion was measured at 0.4 % of a core with the sheets at their exact
+delays.
+
+### The popup companion and pokes
+
+The popup's header holds a larger companion. A left click pokes it (squash,
+`annoyed` face, the `slap` sound); three pokes inside 1.7 s make it dizzy
+(`dizzy` sound). Dragging it tilts it and it wobbles back on release.
+
+### Session units
+
+Every session row draws its unit (the daemon's assignment from
+`Companion.units` first, then the session's `unit`). A row animates only while
+that session is working or blocked; a session that finishes plays its `win` once
+and then holds the last frame. Idle and finished rows are still.
+
+### Walking on the desktop
+
+"Walk on the desktop" in the popup header (off by default, saved as
+`desktopCompanion`) creates a layer-shell window **from this same process**:
+layer Top, anchored bottom-left, no keyboard, no exclusive zone, only as large as
+the character, on the panel's screen. It walks the bottom edge (the `move` sheet,
+mirrored when walking right) at 22–40 px/s, stops to idle, lies down when asleep,
+runs to the panel's edge and jumps when a request arrives, and celebrates a
+finish. A click pokes it; dragging carries it and it falls back to the bottom
+edge where released. It hides itself while the popup is open, so it can never
+cover a request card, and it keeps the panel's thickness as a bottom margin so it
+does not sit on the panel.
+
+### Settings
+
+The Companion page offers Mog, the classic Moogle, the Mission Control leader
+and (once the dashboard answers) every party member, plus the animation level
+`full` / `calm` / `off`. The choice is written to the widget config and sent to
+the daemon as `SetSettings({"companion": dir})`; a daemon that refuses the key
+(the mock does) leaves the widget config as the source.
 
 ## Approvals
 
@@ -114,8 +186,8 @@ for f in kde/widget/org.coucou.panel/contents/ui/*.qml; do
   /usr/lib64/qt6/bin/qmllint -I /usr/lib64/qt6/qml "$f" || echo "FAIL $f"
 done
 
-# the pure half
-node --test kde/widget/tests/logic.test.mjs
+# the pure halves
+node --test kde/widget/tests/*.test.mjs
 
 # the card's last inch: a real mouse click, off screen (needs PySide6;
 # on this machine /usr/bin/python3 has it, the miniforge python3 does not)
@@ -123,7 +195,20 @@ node --test kde/widget/tests/logic.test.mjs
 
 # the widget against every mock scenario, each on its own private bus
 kde/widget/tests/scenarios.sh /tmp/opencode/coucou-widget-tests
+
+# a measured run (idle CPU, the desktop companion), on a private bus
+XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=wayland-0 \
+  dbus-run-session -- /usr/bin/python3 kde/widget/tests/companion-run.py \
+  --idle --animation full --seconds 20 \
+  --geometry 0,0,140,60 --out /tmp/opencode/cpu
 ```
+
+`companion-run.py --idle` derives an all-idle fixture from the default one, so
+"nothing is happening" really means it. It writes `companion=/animation=/desktopCompanion=` into
+`$XDG_CONFIG_HOME/plasmawindowedrc` and samples `/proc/<pid>/stat`. To measure
+the *panel* companion (plasmawindowed shows the full representation by default)
+it installs a scratch copy of the package with one added line,
+`preferredRepresentation: compactRepresentation`; pass it with `--package`.
 
 `scenarios.sh` runs `calm`, `busy`, `approval`, `queue` (two requests at once),
 `question`, `burst` and `restart`. Each run installs the package into a
@@ -173,6 +258,9 @@ so `plasmawindowed` instantiates it: the Mog sheet loads, no QML error).
   failure in the popup.
 - **The popup's size** is declared as 24–60 grid units with 42 × 44 preferred;
   Plasma decides how large the popup actually is.
+- **CPU** was measured in `plasmawindowed`, not inside the user's panel: see
+  `kde/work/animations.REPORT.md` for the figures and for the harness artifact
+  past ~30 s.
 - **Screenshots** were not possible: `spectacle` needs the desktop portal, which
   a private test bus does not have, and capturing the user's screen was not
   acceptable. The look was checked structurally (which items exist, sizes from

@@ -2,16 +2,25 @@
 // widget; the same two addresses the old widget used are tried in order. A unit
 // that cannot be fetched simply has no sprite (the widget stays usable).
 import QtQuick
+import "../code/anim.js" as Anim
 
 Item {
     id: units
     visible: false
 
-    property var bases: ["http://127.0.0.1:8811", "https://bigmsi.tail500ddf.ts.net:8811"]
+    // Mission Control addresses, tried in order: this machine, then whatever
+    // the daemon's settings list (missionControl). No address is built in.
+    property var configured: []
+    readonly property var bases: ["http://127.0.0.1:8811"].concat(
+        (configured || []).filter(b => typeof b === "string" && b !== "http://127.0.0.1:8811"))
     // dir -> { animations, base, name }
     property var art: ({})
     property var asked: ({})
     property int artRevision: 0
+
+    // The dashboard's live party (leader and members), for the companion picker.
+    property var party: null
+    property bool partyAsked: false
 
     function animationsFor(dir) {
         return dir !== "" && art[dir] !== undefined ? art[dir].animations : null;
@@ -22,10 +31,13 @@ Item {
     }
 
     function load(dir) {
-        if (dir === undefined || dir === null || dir === "" || asked[dir] === true)
+        if (dir === undefined || dir === null || dir === "")
             return;
-        asked[dir] = true;
-        tryBase(String(dir), 0);
+        const key = String(dir);
+        if (asked[key] === true)
+            return;
+        asked[key] = true;
+        tryBase(key, 0);
     }
 
     function keep(dir, sheets, manifest) {
@@ -71,5 +83,49 @@ Item {
         xhr.onerror = function () { units.tryBase(dir, index + 1); };
         xhr.open("GET", sheets + "/manifest.json");
         xhr.send();
+    }
+
+    /** The party, once, for the companion picker; a failure is not an error. */
+    function loadParty() {
+        if (units.partyAsked)
+            return;
+        units.partyAsked = true;
+        fetchParty(0);
+    }
+
+    function fetchParty(index) {
+        if (index >= units.bases.length)
+            return;
+        const xhr = new XMLHttpRequest();
+        xhr.timeout = 4000;
+        xhr.onreadystatechange = function () {
+            if (xhr.readyState !== XMLHttpRequest.DONE)
+                return;
+            if (xhr.status === 200) {
+                try {
+                    const data = JSON.parse(xhr.responseText);
+                    if (data && Array.isArray(data.members)) {
+                        units.party = data;
+                        units.partyAsked = false;
+                        console.warn("COUCOU " + JSON.stringify({
+                            ev: "party", members: data.members.length,
+                            choices: Anim.partyChoices(data).length }));
+                        return;
+                    }
+                } catch (e) {
+                    // Try the next address.
+                }
+            }
+            units.fetchParty(index + 1);
+        };
+        xhr.ontimeout = function () { units.fetchParty(index + 1); };
+        xhr.onerror = function () { units.fetchParty(index + 1); };
+        xhr.open("GET", units.bases[index] + "/api/party");
+        xhr.send();
+    }
+
+    /** Party members as picker entries ([] until the party arrives). */
+    function partyChoices() {
+        return Anim.partyChoices(units.party);
     }
 }

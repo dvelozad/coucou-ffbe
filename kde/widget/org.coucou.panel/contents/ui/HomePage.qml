@@ -10,12 +10,14 @@ import QtQuick.Layouts
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
 import "../code/logic.js" as Logic
+import "../code/anim.js" as Anim
 
 Item {
     id: home
 
     property var daemon: null
     property var units: null
+    property string animationLevel: "full"
 
     signal openSession(string sessionId)
     signal startService()
@@ -95,8 +97,11 @@ Item {
                 readonly property var workspace: rowDelegate.modelData.workspace || null
                 readonly property var session: rowDelegate.modelData.session || null
                 readonly property string unitDir: (rowDelegate.isSession && rowDelegate.session
-                                                   && rowDelegate.session.unit)
-                                                  ? String(rowDelegate.session.unit) : ""
+                                                   && home.daemon !== null)
+                                                  ? home.daemon.unitFor(
+                                                        rowDelegate.session,
+                                                        Anim.localUnit(rowDelegate.session.id))
+                                                  : ""
 
                 // ── A machine ────────────────────────────────────────────────
                 Item {
@@ -175,20 +180,15 @@ Item {
                         anchors.leftMargin: Kirigami.Units.gridUnit * 1.5
                         spacing: Kirigami.Units.smallSpacing
 
-                        LeaderSprite {
+                        SessionSprite {
+                            id: sessionUnit
                             Layout.preferredWidth: Kirigami.Units.gridUnit * 1.8
                             Layout.preferredHeight: Kirigami.Units.gridUnit * 1.8
-                            iconFit: true
-                            playing: false
-                            state_: rowDelegate.session ? String(rowDelegate.session.state || "idle") : "idle"
-                            animations: rowDelegate.unitDir !== "" && home.units && home.units.art[rowDelegate.unitDir]
-                                        ? home.units.art[rowDelegate.unitDir].animations : null
-                            sheetBase: rowDelegate.unitDir !== "" && home.units && home.units.art[rowDelegate.unitDir]
-                                       ? home.units.art[rowDelegate.unitDir].base : ""
-                            Component.onCompleted: {
-                                if (rowDelegate.unitDir !== "" && home.units)
-                                    home.units.load(rowDelegate.unitDir);
-                            }
+                            session: rowDelegate.session
+                            units: home.units
+                            unitDir: rowDelegate.unitDir
+                            level: home.animationLevel
+                            playing: true
                         }
 
                         ColumnLayout {

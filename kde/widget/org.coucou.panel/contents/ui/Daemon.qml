@@ -34,6 +34,13 @@ Item {
     property var summary: Logic.summary([], [])
     property int revision: -1
 
+    // What the daemon says the character acts out (Daemon1.Companion): the
+    // overall state, the companion the user picked, and each session's unit.
+    // The panel uses it when it answers, the model otherwise.
+    property var companion: ({})
+    // Settings the daemon serves (Daemon1.GetSettings); {} when it does not.
+    property var settings: ({})
+
     // The tree is only built while something shows it (the popup); the panel
     // needs the summary alone, so a burst of changes stays cheap.
     property bool wantsTree: false
@@ -112,6 +119,8 @@ Item {
                 daemon.register();
                 daemon.takeSnapshot("name-up");
                 daemon.loadHarnesses();
+                daemon.loadSettings();
+                daemon.refreshCompanion();
                 daemon.note({ ev: "name_up" });
             } else {
                 daemon.token = "";
@@ -227,6 +236,8 @@ Item {
         });
         daemon.note({ ev: "snapshot", reason: reason, revision: daemon.revision,
                       sessions: daemon.sessions.length, pending: daemon.requests.length });
+        // The character's view may have changed with the sessions.
+        daemon.refreshCompanion();
     }
 
     function clearAll() {
@@ -240,6 +251,8 @@ Item {
         daemon.shownAt = ({});
         daemon.announced = ({});
         daemon.revision = -1;
+        daemon.companion = ({});
+        daemon.settings = ({});
         daemon.screenSession = "";
         daemon.screenText = "";
         daemon.screenError = "";
@@ -505,8 +518,88 @@ Item {
         });
     }
 
+    // ── The character ────────────────────────────────────────────────────────
+    // Daemon1.Companion is authoritative when it answers: the overall state and
+    // the units the daemon assigned. The panel falls back to the model.
+    function refreshCompanion() {
+        if (!daemon.registered)
+            return;
+        daemon.call("org.coucou.Daemon1", "Companion", [], function (json) {
+            let data = null;
+            try {
+                data = JSON.parse(String(json));
+            } catch (e) {
+                daemon.note({ ev: "companion_parse" });
+                return;
+            }
+            if (!data || typeof data !== "object")
+                return;
+            daemon.companion = data;
+            daemon.note({ ev: "companion", state: String(data.state || ""),
+                          units: data.units ? Object.keys(data.units).length : 0 });
+        }, function (error) {
+            daemon.note({ ev: "companion_error", error: error });
+        });
+    }
+
+    /** A session's unit: the daemon's assignment first, the session's own next. */
+    function unitFor(session, fallback) {
+        const id = session && session.id ? String(session.id) : "";
+        const assigned = id !== "" && daemon.companion.units ? daemon.companion.units[id] : undefined;
+        if (assigned !== undefined && assigned !== null && assigned !== "")
+            return String(assigned);
+        if (session && session.unit)
+            return String(session.unit);
+        return fallback === undefined ? "" : String(fallback);
+    }
+
+    function loadSettings() {
+        daemon.call("org.coucou.Daemon1", "GetSettings", [], function (json) {
+            let data = null;
+            try {
+                data = JSON.parse(String(json));
+            } catch (e) {
+                daemon.note({ ev: "settings_parse" });
+                return;
+            }
+            if (!data || typeof data !== "object")
+                return;
+            daemon.settings = data;
+            daemon.note({ ev: "settings", keys: Object.keys(data).length,
+                          companion: data.companion ? String(data.companion) : "" });
+        }, function (error) {
+            daemon.note({ ev: "settings_error", error: error });
+        });
+    }
+
+    /**
+     * The companion choice goes to the daemon when the daemon accepts it
+     * (SetSettings), and the widget's own config is always written by the
+     * caller as well, so the choice survives either way. Returns nothing; the
+     * outcome is logged for the tests.
+     */
+    function setCompanion(dir) {
+        if (!daemon.registered)
+            return;
+        const changes = JSON.stringify({ companion: String(dir) });
+        daemon.call("org.coucou.Daemon1", "SetSettings", [changes], function (json) {
+            daemon.note({ ev: "companion_set", ok: true });
+            let data = null;
+            try {
+                data = JSON.parse(String(json));
+            } catch (e) {
+                return;
+            }
+            if (data && typeof data === "object")
+                daemon.settings = data;
+        }, function (error) {
+            // The mock refuses keys its fixture does not hold; the widget's own
+            // config still carries the choice.
+            daemon.note({ ev: "companion_set", ok: false, error: error });
+        });
+    }
+
     // ── Starting the service ─────────────────────────────────────────────────
-    // The Start button on "Coucou is not running": a click, through the same
     // executable engine the old widget used.
     P5Support.DataSource {
         id: runner
@@ -579,7 +672,32 @@ Item {
         path: daemon.objectPath
         iface: "org.coucou.Daemon1"
         enabled: daemon.registered
-        onReaction: function (mood) { daemon.reaction(mood) }
+        onReaction: function (mood) {
+            daemon.note({ ev: "reaction", mood: String(mood) });
+            daemon.reaction(mood);
+            // The daemon's view of the character may have moved with the mood.
+            daemon.refreshCompanion();
+        }
+        onSettingsChanged: function (json) {
+            let data = null;
+            try {
+                data = JSON.parse(String(json));
+            } catch (e) {
+                return;
+            }
+            if (data && typeof data === "object")
+                daemon.settings = data;
+        }
+    }
+
+    // The companion is a small value; polling it every 10 s costs nothing and
+    // keeps the panel right when a state change came from a source the widget
+    // does not model itself.
+    Timer {
+        interval: 10000
+        repeat: true
+        running: daemon.registered
+        onTriggered: daemon.refreshCompanion()
     }
 
     Watcher {

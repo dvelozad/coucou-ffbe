@@ -1,10 +1,13 @@
 // One FFBE sheet from Mission Control, drawn frame by frame. No art ships with
 // the widget: the sheet is fetched at run time (see Units.qml).
 //
-// The scale is set by the idle frame, so the character keeps its size when a
-// wider animation plays; its effects may spill past the box.
+// A sheet change fades (120 ms) instead of jumping, and every sheet is drawn at
+// the idle frame's scale with its anchor fixed, so a wide effect spills past the
+// box without resizing the character. Frame lengths come from the sheet's own
+// delays (60 Hz ticks). A one-shot sheet (a session's win) plays through once
+// and holds its last frame.
 import QtQuick
-import "../code/logic.js" as Logic
+import "../code/anim.js" as Anim
 
 Item {
     id: sprite
@@ -17,46 +20,162 @@ Item {
     property string forcedAnim: ""
     // For tiny boxes: fit the character itself rather than its whole frame.
     property bool iconFit: false
-    readonly property bool ready: animations !== null && sheet.status === Image.Ready
+    // Sheets face left; a character walking right is the same frame mirrored.
+    property bool mirrored: false
+    // >1 slows the sheet deliberately (the "calm" level); frames still keep
+    // their order and their relative lengths.
+    property real speed: 1
+    property int fadeMs: 120
 
     readonly property string animName: (forcedAnim !== "" && animations && animations[forcedAnim])
-        ? forcedAnim : Logic.animFor(state_, animations)
-    readonly property var anim: animations ? animations[animName] : null
+        ? forcedAnim : Anim.sheetFor(state_, "", animations, false)
+    readonly property var anim: (animations && animName !== "" && animations[animName])
+        ? animations[animName] : null
     readonly property var idle: animations ? animations["idle"] : null
     readonly property var place: (anim && idle)
-        ? (iconFit ? Logic.iconPlace : Logic.framePlace)(anim, idle, width, height)
+        ? (iconFit ? Anim.iconPlace : Anim.place)(anim, idle, width, height)
         : ({ x: 0, y: 0, zoom: 0 })
     readonly property real zoom: place.zoom
+    readonly property bool ready: animations !== null && idle !== null
+
     property int frame: 0
+    // A forced sheet that must not loop (a finished session's win).
+    property bool once: false
+    property bool done: false
+    // The sheet being faded out: { anim, base, place, frame }.
+    property var fading: null
+    property real fade: 1
+    property var lastAnim: null
+    property string lastBase: ""
+
+    signal onceFinished()
 
     implicitWidth: idle ? Math.round(height * idle.frameW / idle.frameH) : height
 
-    onAnimNameChanged: frame = 0
+    function playOnce(name) {
+        once = true;
+        done = false;
+        frame = 0;
+        forcedAnim = name !== undefined && name !== null ? String(name) : "";
+    }
+
+    function stopOnce() {
+        once = false;
+        done = false;
+    }
+
+    function beginFade(oldAnim, oldBase, oldFrame) {
+        if (!oldAnim || oldBase === "" || fadeMs <= 0)
+            return;
+        const p = iconFit ? Anim.iconPlace(oldAnim, idle, width, height)
+                          : Anim.place(oldAnim, idle, width, height);
+        fading = { anim: oldAnim, base: oldBase, place: p, frame: oldFrame };
+        fade = 0;
+        fadeIn.restart();
+    }
+
+    function syncSheet() {
+        const changed = anim !== null && lastAnim !== null
+            && (lastAnim !== anim || lastBase !== sheetBase);
+        if (changed) {
+            beginFade(lastAnim, lastBase, frame);
+        } else {
+            fade = 1;
+            fading = null;
+        }
+        lastAnim = anim;
+        lastBase = sheetBase;
+        frame = 0;
+        done = false;
+    }
+
+    onAnimChanged: syncSheet()
+    onSheetBaseChanged: syncSheet()
+
+    NumberAnimation {
+        id: fadeIn
+        target: sprite
+        property: "fade"
+        to: 1
+        duration: sprite.fadeMs
+        easing.type: Easing.InOutQuad
+    }
 
     Timer {
-        interval: Logic.frameMs(sprite.anim, sprite.frame)
-        running: sprite.playing && sprite.visible && sprite.anim !== null && sprite.anim.count > 1
+        // The sheet's own clock: a 6 fps idle strip costs a wake-up every
+        // ~167 ms, not a frame every vsync.
+        interval: Math.max(16, Math.round(Anim.frameMs(sprite.anim, sprite.frame) * sprite.speed))
+        running: sprite.playing && !sprite.done && sprite.visible
+                 && sprite.anim !== null && sprite.anim.count > 1
         repeat: true
-        onTriggered: sprite.frame = (sprite.frame + 1) % sprite.anim.count
+        onTriggered: {
+            const count = Math.max(1, Math.floor(Number(sprite.anim.count) || 1));
+            if (sprite.frame + 1 < count) {
+                sprite.frame = sprite.frame + 1;
+            } else if (sprite.once) {
+                sprite.done = true;
+                sprite.onceFinished();
+            } else {
+                sprite.frame = 0;
+            }
+        }
     }
 
     Item {
-        x: sprite.place.x
-        y: sprite.place.y
-        width: sprite.anim ? sprite.anim.frameW * sprite.zoom : 0
-        height: sprite.anim ? sprite.anim.frameH * sprite.zoom : 0
-        clip: true
+        id: flip
+        anchors.fill: parent
+        transform: Scale {
+            origin.x: flip.width / 2
+            origin.y: flip.height
+            xScale: sprite.mirrored ? -1 : 1
+        }
 
-        Image {
-            id: sheet
-            source: sprite.anim ? sprite.sheetBase + "/" + encodeURIComponent(sprite.anim.sheet) : ""
-            smooth: false
-            asynchronous: true
-            readonly property var origin: sprite.anim ? Logic.frameOrigin(sprite.anim, sprite.frame) : ({ x: 0, y: 0 })
-            x: -origin.x * sprite.zoom
-            y: -origin.y * sprite.zoom
-            width: implicitWidth * sprite.zoom
-            height: implicitHeight * sprite.zoom
+        // The sheet being replaced, under the new one.
+        Item {
+            id: oldLayer
+            visible: sprite.fade < 1 && sprite.fading !== null
+            x: sprite.fading ? sprite.fading.place.x : 0
+            y: sprite.fading ? sprite.fading.place.y : 0
+            width: sprite.fading ? sprite.fading.anim.frameW * sprite.fading.place.zoom : 0
+            height: sprite.fading ? sprite.fading.anim.frameH * sprite.fading.place.zoom : 0
+            opacity: 1 - sprite.fade
+            clip: true
+
+            Image {
+                readonly property var f: sprite.fading
+                readonly property real zoom: f ? f.place.zoom : 0
+                readonly property var origin: f ? Anim.frameOrigin(f.anim, f.frame) : ({ x: 0, y: 0 })
+                source: f ? f.base + "/" + encodeURIComponent(f.anim.sheet) : ""
+                smooth: false
+                asynchronous: true
+                x: -origin.x * zoom
+                y: -origin.y * zoom
+                width: implicitWidth * zoom
+                height: implicitHeight * zoom
+            }
+        }
+
+        Item {
+            id: curLayer
+            x: sprite.place.x
+            y: sprite.place.y
+            width: sprite.anim ? sprite.anim.frameW * sprite.zoom : 0
+            height: sprite.anim ? sprite.anim.frameH * sprite.zoom : 0
+            clip: true
+
+            Image {
+                id: sheet
+                source: sprite.anim ? sprite.sheetBase + "/" + encodeURIComponent(sprite.anim.sheet) : ""
+                smooth: false
+                asynchronous: true
+                opacity: sprite.fade
+                readonly property var origin: sprite.anim
+                    ? Anim.frameOrigin(sprite.anim, sprite.frame) : ({ x: 0, y: 0 })
+                x: -origin.x * sprite.zoom
+                y: -origin.y * sprite.zoom
+                width: implicitWidth * sprite.zoom
+                height: implicitHeight * sprite.zoom
+            }
         }
     }
 }

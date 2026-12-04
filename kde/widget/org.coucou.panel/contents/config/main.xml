@@ -9,5 +9,19 @@
     <entry name="pinned" type="Bool">
       <default>false</default>
     </entry>
+    <!-- mog | moogle | leader | a unit sprite directory. Sent to the daemon as
+         SetSettings({"companion": …}) when it accepts it, and kept here too. -->
+    <entry name="companion" type="String">
+      <default>mog</default>
+    </entry>
+    <!-- full | calm | off: the companion's motion for people who find it
+         distracting. -->
+    <entry name="animation" type="String">
+      <default>full</default>
+    </entry>
+    <!-- The companion on the desktop (a layer-shell window of this process). -->
+    <entry name="desktopCompanion" type="Bool">
+      <default>false</default>
+    </entry>
   </group>
 </kcfg>

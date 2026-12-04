@@ -10,12 +10,43 @@
         "lastSeen": "2026-12-03T19:30:00Z",
         "remote": false,
         "workspaces": [
-          {"id": "w1", "label": "COUCOU", "focused": true,
-           "tabs": [{"id": "w1:t1", "label": "main"}, {"id": "w1:t2", "label": "tests"}]},
-          {"id": "w2", "label": "KDE", "focused": false,
-           "tabs": [{"id": "w2:t1", "label": "pkg"}]},
-          {"id": "w3", "label": "FFBE", "focused": false,
-           "tabs": [{"id": "w3:t1", "label": "sprites"}]}
+          {
+            "id": "w1",
+            "label": "COUCOU",
+            "focused": true,
+            "tabs": [
+              {
+                "id": "w1:t1",
+                "label": "main"
+              },
+              {
+                "id": "w1:t2",
+                "label": "tests"
+              }
+            ]
+          },
+          {
+            "id": "w2",
+            "label": "KDE",
+            "focused": false,
+            "tabs": [
+              {
+                "id": "w2:t1",
+                "label": "pkg"
+              }
+            ]
+          },
+          {
+            "id": "w3",
+            "label": "FFBE",
+            "focused": false,
+            "tabs": [
+              {
+                "id": "w3:t1",
+                "label": "sprites"
+              }
+            ]
+          }
         ]
       },
       {
@@ -25,10 +56,28 @@
         "lastSeen": "2026-12-03T19:29:41Z",
         "remote": true,
         "workspaces": [
-          {"id": "w1", "label": "SIM", "focused": false,
-           "tabs": [{"id": "w1:t1", "label": "gcmc"}]},
-          {"id": "w2", "label": "PAPERS", "focused": false,
-           "tabs": [{"id": "w2:t1", "label": "draft"}]}
+          {
+            "id": "w1",
+            "label": "SIM",
+            "focused": false,
+            "tabs": [
+              {
+                "id": "w1:t1",
+                "label": "gcmc"
+              }
+            ]
+          },
+          {
+            "id": "w2",
+            "label": "PAPERS",
+            "focused": false,
+            "tabs": [
+              {
+                "id": "w2:t1",
+                "label": "draft"
+              }
+            ]
+          }
         ]
       },
       {
@@ -38,24 +87,65 @@
         "lastSeen": "2026-12-03T16:02:09Z",
         "remote": true,
         "workspaces": [
-          {"id": "w1", "label": "HOME", "focused": false,
-           "tabs": [{"id": "w1:t1", "label": "shell"}]}
+          {
+            "id": "w1",
+            "label": "HOME",
+            "focused": false,
+            "tabs": [
+              {
+                "id": "w1:t1",
+                "label": "shell"
+              }
+            ]
+          }
         ]
       }
     ],
     "projects": [
-      {"id": "coucou", "label": "Coucou",
-       "folders": ["/home/dev/src/coucou-kde"],
-       "workspaceLabels": ["COUCOU", "KDE"],
-       "cloud": [{"provider": "dropbox", "path": "Research/12_Tools/coucou"}]},
-      {"id": "vecs", "label": "VECS",
-       "folders": ["/home/dev/src/vecs"],
-       "workspaceLabels": ["SIM"],
-       "cloud": []},
-      {"id": "thesis", "label": "Thesis",
-       "folders": ["/home/dev/notes/thesis"],
-       "workspaceLabels": ["PAPERS"],
-       "cloud": [{"provider": "dropbox", "path": "Research/09_Manuscripts"}]}
+      {
+        "id": "coucou",
+        "label": "Coucou",
+        "folders": [
+          "/home/dev/src/coucou-kde"
+        ],
+        "workspaceLabels": [
+          "COUCOU",
+          "KDE"
+        ],
+        "cloud": [
+          {
+            "provider": "dropbox",
+            "path": "Research/12_Tools/coucou"
+          }
+        ]
+      },
+      {
+        "id": "vecs",
+        "label": "VECS",
+        "folders": [
+          "/home/dev/src/vecs"
+        ],
+        "workspaceLabels": [
+          "SIM"
+        ],
+        "cloud": []
+      },
+      {
+        "id": "thesis",
+        "label": "Thesis",
+        "folders": [
+          "/home/dev/notes/thesis"
+        ],
+        "workspaceLabels": [
+          "PAPERS"
+        ],
+        "cloud": [
+          {
+            "provider": "dropbox",
+            "path": "Research/09_Manuscripts"
+          }
+        ]
+      }
     ],
     "sessions": [
       {
@@ -65,7 +155,11 @@
         "harnessLabel": "Claude Code",
         "kind": "claude",
         "nativeId": "1f4c9a2e",
-        "pane": {"id": "w1:p1", "workspace": "w1", "tab": "w1:t1"},
+        "pane": {
+          "id": "w1:p1",
+          "workspace": "w1",
+          "tab": "w1:t1"
+        },
         "project": "coucou",
         "title": "Port the island to QML",
         "cwd": "/home/dev/src/coucou-kde",
@@ -76,14 +170,40 @@
         "startedAt": "2026-12-03T18:02:11Z",
         "lastActivity": "2026-12-03T19:29:58Z",
         "steps": [
-          {"at": "2026-12-03T19:28:40Z", "kind": "tool", "text": "Read src/widget.qml"},
-          {"at": "2026-12-03T19:29:12Z", "kind": "tool", "text": "Edit src/widget.qml"},
-          {"at": "2026-12-03T19:29:58Z", "kind": "tool", "text": "cargo test -p coucou-widget"}
+          {
+            "at": "2026-12-03T19:28:40Z",
+            "kind": "tool",
+            "text": "Read src/widget.qml"
+          },
+          {
+            "at": "2026-12-03T19:29:12Z",
+            "kind": "tool",
+            "text": "Edit src/widget.qml"
+          },
+          {
+            "at": "2026-12-03T19:29:58Z",
+            "kind": "tool",
+            "text": "cargo test -p coucou-widget"
+          }
         ],
-        "diffs": [{"id": 3, "file": "src/widget.qml", "added": 12, "removed": 3}],
-        "usage": {"contextPct": 34, "planPct": 61, "resetsAt": "2026-12-03T21:00:00Z"},
+        "diffs": [
+          {
+            "id": 3,
+            "file": "src/widget.qml",
+            "added": 12,
+            "removed": 3
+          }
+        ],
+        "usage": {
+          "contextPct": 34,
+          "planPct": 61,
+          "resetsAt": "2026-12-03T21:00:00Z"
+        },
         "unit": "u206003007",
-        "sources": ["hook", "herdr"]
+        "sources": [
+          "hook",
+          "herdr"
+        ]
       },
       {
         "id": "local/fcc-claude/7a3d55c1",
@@ -92,7 +212,11 @@
         "harnessLabel": "Claude (fcc)",
         "kind": "claude",
         "nativeId": "7a3d55c1",
-        "pane": {"id": "w1:p2", "workspace": "w1", "tab": "w1:t2"},
+        "pane": {
+          "id": "w1:p2",
+          "workspace": "w1",
+          "tab": "w1:t2"
+        },
         "project": "coucou",
         "title": "Bump the Kotlin DSL",
         "cwd": "/home/dev/src/coucou-kde",
@@ -103,13 +227,35 @@
         "startedAt": "2026-12-03T18:41:02Z",
         "lastActivity": "2026-12-03T19:29:44Z",
         "steps": [
-          {"at": "2026-12-03T19:28:02Z", "kind": "prompt", "text": "Update the DSL to 2.1"},
-          {"at": "2026-12-03T19:29:44Z", "kind": "tool", "text": "Edit build.gradle.kts"}
+          {
+            "at": "2026-12-03T19:28:02Z",
+            "kind": "prompt",
+            "text": "Update the DSL to 2.1"
+          },
+          {
+            "at": "2026-12-03T19:29:44Z",
+            "kind": "tool",
+            "text": "Edit build.gradle.kts"
+          }
         ],
-        "diffs": [{"id": 1, "file": "build.gradle.kts", "added": 4, "removed": 4}],
-        "usage": {"contextPct": 22, "planPct": 18, "resetsAt": "2026-12-03T21:00:00Z"},
+        "diffs": [
+          {
+            "id": 1,
+            "file": "build.gradle.kts",
+            "added": 4,
+            "removed": 4
+          }
+        ],
+        "usage": {
+          "contextPct": 22,
+          "planPct": 18,
+          "resetsAt": "2026-12-03T21:00:00Z"
+        },
         "unit": "u100008806",
-        "sources": ["hook", "herdr"]
+        "sources": [
+          "hook",
+          "herdr"
+        ]
       },
       {
         "id": "local/codex/9b2e7710",
@@ -118,7 +264,11 @@
         "harnessLabel": "Codex",
         "kind": "codex",
         "nativeId": "9b2e7710",
-        "pane": {"id": "w2:p1", "workspace": "w2", "tab": "w2:t1"},
+        "pane": {
+          "id": "w2:p1",
+          "workspace": "w2",
+          "tab": "w2:t1"
+        },
         "project": "coucou",
         "title": "Packaging: appstream metadata",
         "cwd": "/home/dev/src/coucou-kde",
@@ -129,13 +279,36 @@
         "startedAt": "2026-12-03T17:20:33Z",
         "lastActivity": "2026-12-03T19:12:08Z",
         "steps": [
-          {"at": "2026-12-03T19:10:01Z", "kind": "tool", "text": "Write packaging/app.metainfo.xml"},
-          {"at": "2026-12-03T19:12:08Z", "kind": "tool", "text": "appstreamcli validate"}
+          {
+            "at": "2026-12-03T19:10:01Z",
+            "kind": "tool",
+            "text": "Write packaging/app.metainfo.xml"
+          },
+          {
+            "at": "2026-12-03T19:12:08Z",
+            "kind": "tool",
+            "text": "appstreamcli validate"
+          }
         ],
-        "diffs": [{"id": 2, "file": "packaging/app.metainfo.xml", "added": 28, "removed": 0}],
-        "usage": {"contextPct": 67, "planPct": 43, "resetsAt": "2026-12-04T07:00:00Z"},
+        "diffs": [
+          {
+            "id": 2,
+            "file": "packaging/app.metainfo.xml",
+            "added": 28,
+            "removed": 0
+          }
+        ],
+        "usage": {
+          "contextPct": 67,
+          "planPct": 43,
+          "resetsAt": "2026-12-04T07:00:00Z"
+        },
         "unit": "u100046107",
-        "sources": ["hook", "herdr", "transcript"]
+        "sources": [
+          "hook",
+          "herdr",
+          "transcript"
+        ]
       },
       {
         "id": "local/opencode/3c8f01aa",
@@ -144,7 +317,11 @@
         "harnessLabel": "OpenCode",
         "kind": "opencode",
         "nativeId": "3c8f01aa",
-        "pane": {"id": "w2:p2", "workspace": "w2", "tab": "w2:t1"},
+        "pane": {
+          "id": "w2:p2",
+          "workspace": "w2",
+          "tab": "w2:t1"
+        },
         "project": null,
         "title": "Investigate KBI tails",
         "cwd": "/home/dev/notes/kbi",
@@ -155,13 +332,23 @@
         "startedAt": "2026-12-03T16:55:51Z",
         "lastActivity": "2026-12-03T19:21:30Z",
         "steps": [
-          {"at": "2026-12-03T19:19:40Z", "kind": "tool", "text": "Bash: python3 kbi.py --tail"},
-          {"at": "2026-12-03T19:21:30Z", "kind": "note", "text": "waits at its own prompt"}
+          {
+            "at": "2026-12-03T19:19:40Z",
+            "kind": "tool",
+            "text": "Bash: python3 kbi.py --tail"
+          },
+          {
+            "at": "2026-12-03T19:21:30Z",
+            "kind": "note",
+            "text": "waits at its own prompt"
+          }
         ],
         "diffs": [],
         "usage": null,
         "unit": "u206003007",
-        "sources": ["herdr"]
+        "sources": [
+          "herdr"
+        ]
       },
       {
         "id": "local/agy/5e7b2c44",
@@ -170,7 +357,11 @@
         "harnessLabel": "Antigravity",
         "kind": "agy",
         "nativeId": "5e7b2c44",
-        "pane": {"id": "w3:p1", "workspace": "w3", "tab": "w3:t1"},
+        "pane": {
+          "id": "w3:p1",
+          "workspace": "w3",
+          "tab": "w3:t1"
+        },
         "project": "coucou",
         "title": "Sprite atlas for Kelvin",
         "cwd": "/home/dev/src/sprite-forge",
@@ -181,13 +372,30 @@
         "startedAt": "2026-12-03T18:30:00Z",
         "lastActivity": "2026-12-03T19:25:02Z",
         "steps": [
-          {"at": "2026-12-03T19:24:30Z", "kind": "tool", "text": "Bash: make sheets"},
-          {"at": "2026-12-03T19:25:02Z", "kind": "note", "text": "15 sheets written"}
+          {
+            "at": "2026-12-03T19:24:30Z",
+            "kind": "tool",
+            "text": "Bash: make sheets"
+          },
+          {
+            "at": "2026-12-03T19:25:02Z",
+            "kind": "note",
+            "text": "15 sheets written"
+          }
         ],
-        "diffs": [{"id": 7, "file": "kelvin/sheets.png", "added": 0, "removed": 0}],
+        "diffs": [
+          {
+            "id": 7,
+            "file": "kelvin/sheets.png",
+            "added": 0,
+            "removed": 0
+          }
+        ],
         "usage": null,
         "unit": "u100008806",
-        "sources": ["hook"]
+        "sources": [
+          "hook"
+        ]
       },
       {
         "id": "local/claude/0d9a13f7",
@@ -196,7 +404,11 @@
         "harnessLabel": "Claude Code",
         "kind": "claude",
         "nativeId": "0d9a13f7",
-        "pane": {"id": "w3:p2", "workspace": "w3", "tab": "w3:t1"},
+        "pane": {
+          "id": "w3:p2",
+          "workspace": "w3",
+          "tab": "w3:t1"
+        },
         "project": null,
         "title": "Nightly build failed",
         "cwd": "/home/dev/src/nightly",
@@ -207,12 +419,23 @@
         "startedAt": "2026-12-03T15:10:12Z",
         "lastActivity": "2026-12-03T15:44:19Z",
         "steps": [
-          {"at": "2026-12-03T15:44:19Z", "kind": "error", "text": "exit status 101 (cargo build)"}
+          {
+            "at": "2026-12-03T15:44:19Z",
+            "kind": "error",
+            "text": "exit status 101 (cargo build)"
+          }
         ],
         "diffs": [],
-        "usage": {"contextPct": 91, "planPct": 100, "resetsAt": "2026-12-04T07:00:00Z"},
+        "usage": {
+          "contextPct": 91,
+          "planPct": 100,
+          "resetsAt": "2026-12-04T07:00:00Z"
+        },
         "unit": null,
-        "sources": ["hook", "transcript"]
+        "sources": [
+          "hook",
+          "transcript"
+        ]
       },
       {
         "id": "atelier/claude/2a6b8e90",
@@ -221,7 +444,11 @@
         "harnessLabel": "Claude Code",
         "kind": "claude",
         "nativeId": "2a6b8e90",
-        "pane": {"id": "w1:p1", "workspace": "w1", "tab": "w1:t1"},
+        "pane": {
+          "id": "w1:p1",
+          "workspace": "w1",
+          "tab": "w1:t1"
+        },
         "project": "vecs",
         "title": "Rewrite the GCMC deck",
         "cwd": "/home/dev/src/vecs/runs/gcmc",
@@ -232,13 +459,36 @@
         "startedAt": "2026-12-03T18:12:40Z",
         "lastActivity": "2026-12-03T19:29:31Z",
         "steps": [
-          {"at": "2026-12-03T19:27:51Z", "kind": "tool", "text": "Write in.gcmc"},
-          {"at": "2026-12-03T19:29:31Z", "kind": "tool", "text": "Bash: lmp -in in.gcmc"}
+          {
+            "at": "2026-12-03T19:27:51Z",
+            "kind": "tool",
+            "text": "Write in.gcmc"
+          },
+          {
+            "at": "2026-12-03T19:29:31Z",
+            "kind": "tool",
+            "text": "Bash: lmp -in in.gcmc"
+          }
         ],
-        "diffs": [{"id": 4, "file": "in.gcmc", "added": 42, "removed": 11}],
-        "usage": {"contextPct": 51, "planPct": 29, "resetsAt": "2026-12-04T07:00:00Z"},
+        "diffs": [
+          {
+            "id": 4,
+            "file": "in.gcmc",
+            "added": 42,
+            "removed": 11
+          }
+        ],
+        "usage": {
+          "contextPct": 51,
+          "planPct": 29,
+          "resetsAt": "2026-12-04T07:00:00Z"
+        },
         "unit": "u100046107",
-        "sources": ["hook", "herdr", "remote"]
+        "sources": [
+          "hook",
+          "herdr",
+          "remote"
+        ]
       },
       {
         "id": "atelier/codex/8f1c2d05",
@@ -247,7 +497,11 @@
         "harnessLabel": "Codex",
         "kind": "codex",
         "nativeId": "8f1c2d05",
-        "pane": {"id": "w1:p2", "workspace": "w1", "tab": "w1:t1"},
+        "pane": {
+          "id": "w1:p2",
+          "workspace": "w1",
+          "tab": "w1:t1"
+        },
         "project": "vecs",
         "title": "Fit the tail correction",
         "cwd": "/home/dev/src/vecs/analysis",
@@ -258,12 +512,30 @@
         "startedAt": "2026-12-03T17:48:09Z",
         "lastActivity": "2026-12-03T19:01:55Z",
         "steps": [
-          {"at": "2026-12-03T19:01:55Z", "kind": "tool", "text": "Write fit_tail.py"}
+          {
+            "at": "2026-12-03T19:01:55Z",
+            "kind": "tool",
+            "text": "Write fit_tail.py"
+          }
         ],
-        "diffs": [{"id": 5, "file": "analysis/fit_tail.py", "added": 17, "removed": 2}],
-        "usage": {"contextPct": 38, "planPct": 22, "resetsAt": "2026-12-04T07:00:00Z"},
+        "diffs": [
+          {
+            "id": 5,
+            "file": "analysis/fit_tail.py",
+            "added": 17,
+            "removed": 2
+          }
+        ],
+        "usage": {
+          "contextPct": 38,
+          "planPct": 22,
+          "resetsAt": "2026-12-04T07:00:00Z"
+        },
         "unit": null,
-        "sources": ["herdr", "remote"]
+        "sources": [
+          "herdr",
+          "remote"
+        ]
       },
       {
         "id": "atelier/opencode/4b7e6a12",
@@ -272,7 +544,11 @@
         "harnessLabel": "OpenCode",
         "kind": "opencode",
         "nativeId": "4b7e6a12",
-        "pane": {"id": "w2:p1", "workspace": "w2", "tab": "w2:t1"},
+        "pane": {
+          "id": "w2:p1",
+          "workspace": "w2",
+          "tab": "w2:t1"
+        },
         "project": "thesis",
         "title": "Paper: figure 4",
         "cwd": "/home/dev/notes/thesis",
@@ -283,12 +559,26 @@
         "startedAt": "2026-12-03T14:02:00Z",
         "lastActivity": "2026-12-03T16:40:12Z",
         "steps": [
-          {"at": "2026-12-03T16:40:12Z", "kind": "tool", "text": "Bash: latexmk -pdf paper.tex"}
+          {
+            "at": "2026-12-03T16:40:12Z",
+            "kind": "tool",
+            "text": "Bash: latexmk -pdf paper.tex"
+          }
         ],
-        "diffs": [{"id": 6, "file": "figures/fig4.pdf", "added": 0, "removed": 0}],
+        "diffs": [
+          {
+            "id": 6,
+            "file": "figures/fig4.pdf",
+            "added": 0,
+            "removed": 0
+          }
+        ],
         "usage": null,
         "unit": "u206003007",
-        "sources": ["herdr", "remote"]
+        "sources": [
+          "herdr",
+          "remote"
+        ]
       },
       {
         "id": "vieux-portable/claude/6c0d9b31",
@@ -297,7 +587,11 @@
         "harnessLabel": "Claude Code",
         "kind": "claude",
         "nativeId": "6c0d9b31",
-        "pane": {"id": "w1:p1", "workspace": "w1", "tab": "w1:t1"},
+        "pane": {
+          "id": "w1:p1",
+          "workspace": "w1",
+          "tab": "w1:t1"
+        },
         "project": null,
         "title": "Old laptop sync",
         "cwd": "/home/dev/sync",
@@ -308,12 +602,18 @@
         "startedAt": "2026-12-03T11:00:00Z",
         "lastActivity": "2026-12-03T16:02:09Z",
         "steps": [
-          {"at": "2026-12-03T16:02:09Z", "kind": "note", "text": "machine unreachable"}
+          {
+            "at": "2026-12-03T16:02:09Z",
+            "kind": "note",
+            "text": "machine unreachable"
+          }
         ],
         "diffs": [],
         "usage": null,
         "unit": null,
-        "sources": ["remote"]
+        "sources": [
+          "remote"
+        ]
       },
       {
         "id": "local/fcc-claude/pane:w1:p3",
@@ -322,7 +622,11 @@
         "harnessLabel": "Claude (fcc)",
         "kind": "claude",
         "nativeId": null,
-        "pane": {"id": "w1:p3", "workspace": "w1", "tab": "w1:t2"},
+        "pane": {
+          "id": "w1:p3",
+          "workspace": "w1",
+          "tab": "w1:t2"
+        },
         "project": "coucou",
         "title": "Provisional pane session",
         "cwd": "/home/dev/src/coucou-kde",
@@ -333,12 +637,18 @@
         "startedAt": "2026-12-03T19:24:00Z",
         "lastActivity": "2026-12-03T19:29:10Z",
         "steps": [
-          {"at": "2026-12-03T19:29:10Z", "kind": "note", "text": "started from a herdr pane"}
+          {
+            "at": "2026-12-03T19:29:10Z",
+            "kind": "note",
+            "text": "started from a herdr pane"
+          }
         ],
         "diffs": [],
         "usage": null,
         "unit": "u206003007",
-        "sources": ["herdr"]
+        "sources": [
+          "herdr"
+        ]
       },
       {
         "id": "local/claude/bb21e4d8",
@@ -361,35 +671,91 @@
         "diffs": [],
         "usage": null,
         "unit": null,
-        "sources": ["hook"]
+        "sources": [
+          "hook"
+        ]
       }
     ],
     "pending": []
   },
   "harnesses": [
-    {"id": "claude", "kind": "claude", "label": "Claude Code", "installed": true,
-     "hooks": "installed", "approvals": "full", "configDir": "~/.claude",
-     "otherHooks": ["Orca (status only)"]},
-    {"id": "fcc-claude", "kind": "claude", "label": "Claude (fcc)", "installed": true,
-     "hooks": "missing", "approvals": "full", "configDir": "~/.claude-fcc",
-     "otherHooks": []},
-    {"id": "claude-omni", "kind": "claude", "label": "Claude (omni)", "installed": false,
-     "hooks": "missing", "approvals": "full", "configDir": "~/.claude-omni",
-     "otherHooks": []},
-    {"id": "codex", "kind": "codex", "label": "Codex", "installed": true,
-     "hooks": "outdated", "approvals": "full", "configDir": "~/.codex",
-     "otherHooks": ["Orca (status only)"]},
-    {"id": "opencode", "kind": "opencode", "label": "OpenCode", "installed": true,
-     "hooks": "installed", "approvals": "full", "configDir": "~/.config/opencode",
-     "otherHooks": []},
-    {"id": "agy", "kind": "agy", "label": "Antigravity", "installed": true,
-     "hooks": "installed", "approvals": "shell-only", "configDir": "~/.gemini/config",
-     "otherHooks": []},
-    {"id": "gemini", "kind": "gemini", "label": "Gemini CLI", "installed": false,
-     "hooks": "unsupported", "approvals": "status-only", "configDir": "~/.gemini",
-     "otherHooks": []}
+    {
+      "id": "claude",
+      "kind": "claude",
+      "label": "Claude Code",
+      "installed": true,
+      "hooks": "installed",
+      "approvals": "full",
+      "configDir": "~/.claude",
+      "otherHooks": [
+        "Orca (status only)"
+      ]
+    },
+    {
+      "id": "fcc-claude",
+      "kind": "claude",
+      "label": "Claude (fcc)",
+      "installed": true,
+      "hooks": "missing",
+      "approvals": "full",
+      "configDir": "~/.claude-fcc",
+      "otherHooks": []
+    },
+    {
+      "id": "claude-omni",
+      "kind": "claude",
+      "label": "Claude (omni)",
+      "installed": false,
+      "hooks": "missing",
+      "approvals": "full",
+      "configDir": "~/.claude-omni",
+      "otherHooks": []
+    },
+    {
+      "id": "codex",
+      "kind": "codex",
+      "label": "Codex",
+      "installed": true,
+      "hooks": "outdated",
+      "approvals": "full",
+      "configDir": "~/.codex",
+      "otherHooks": [
+        "Orca (status only)"
+      ]
+    },
+    {
+      "id": "opencode",
+      "kind": "opencode",
+      "label": "OpenCode",
+      "installed": true,
+      "hooks": "installed",
+      "approvals": "full",
+      "configDir": "~/.config/opencode",
+      "otherHooks": []
+    },
+    {
+      "id": "agy",
+      "kind": "agy",
+      "label": "Antigravity",
+      "installed": true,
+      "hooks": "installed",
+      "approvals": "shell-only",
+      "configDir": "~/.gemini/config",
+      "otherHooks": []
+    },
+    {
+      "id": "gemini",
+      "kind": "gemini",
+      "label": "Gemini CLI",
+      "installed": false,
+      "hooks": "unsupported",
+      "approvals": "status-only",
+      "configDir": "~/.gemini",
+      "otherHooks": []
+    }
   ],
   "settings": {
+    "companion": "u206003007",
     "theme": "dark",
     "character": "kelvin",
     "cards": true,
@@ -401,17 +767,41 @@
   "companion": {
     "state": "idle",
     "mood": "happy",
-    "companion": {"dir": "kelvin", "name": "Kelvin"}
+    "companion": {
+      "dir": "kelvin",
+      "name": "Kelvin"
+    }
   },
   "history": [
-    {"id": "claude:4c71a0e2", "harness": "claude", "title": "Rework the pill catalog",
-     "cwd": "/home/dev/src/coucou-kde", "project": "coucou",
-     "updatedAt": "2026-12-02T17:22:00Z", "turns": 38, "resumable": true},
-    {"id": "codex:9910b3fd", "harness": "codex", "title": "Add appstream metadata",
-     "cwd": "/home/dev/src/coucou-kde", "project": "coucou",
-     "updatedAt": "2026-12-01T09:14:00Z", "turns": 12, "resumable": true},
-    {"id": "opencode:a2c4d6e8", "harness": "opencode", "title": "KBI tail fit notes",
-     "cwd": "/home/dev/notes/kbi", "project": null,
-     "updatedAt": "2026-11-29T20:03:00Z", "turns": 7, "resumable": false}
+    {
+      "id": "claude:4c71a0e2",
+      "harness": "claude",
+      "title": "Rework the pill catalog",
+      "cwd": "/home/dev/src/coucou-kde",
+      "project": "coucou",
+      "updatedAt": "2026-12-02T17:22:00Z",
+      "turns": 38,
+      "resumable": true
+    },
+    {
+      "id": "codex:9910b3fd",
+      "harness": "codex",
+      "title": "Add appstream metadata",
+      "cwd": "/home/dev/src/coucou-kde",
+      "project": "coucou",
+      "updatedAt": "2026-12-01T09:14:00Z",
+      "turns": 12,
+      "resumable": true
+    },
+    {
+      "id": "opencode:a2c4d6e8",
+      "harness": "opencode",
+      "title": "KBI tail fit notes",
+      "cwd": "/home/dev/notes/kbi",
+      "project": null,
+      "updatedAt": "2026-11-29T20:03:00Z",
+      "turns": 7,
+      "resumable": false
+    }
   ]
 }

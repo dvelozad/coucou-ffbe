@@ -1,9 +1,8 @@
-target/
-__pycache__/
-*.log
 events.jsonl
-logs/
 *.jsonl
+*.log
+logs/
 *.out
-target-*/
 __pycache__/
+target-*/
+target/

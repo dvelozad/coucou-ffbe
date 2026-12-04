@@ -1,10 +1,12 @@
 // Coucou as a native Plasma widget.
 //
-// In the panel: the companion (Mog, from Mission Control's art) acting out the
-// overall state, a state dot and the count of sessions — or of those waiting on
-// you. In the popup: a native header (Home, Chat, Drop, New session, then sound,
-// pin and settings), the waiting card on top of Home, the sessions tree, a
-// session page and the launch form. Chat and Drop are Phase 3 placeholders.
+// In the panel: the companion (Mog by default, from Mission Control's art)
+// acting out the overall state, a state dot and the count of sessions — or of
+// those waiting on you. The popup has a larger companion, a native header
+// (Home, Chat, Drop, New session, then walk-on-desktop, sound, pin, settings),
+// the waiting card on top of Home, the sessions tree, a session page and the
+// launch form. Chat and Drop are Phase 3 placeholders. The companion can also
+// walk on the desktop in a layer-shell window of this same process.
 //
 // Nothing here decides an approval: see ApprovalCard.
 
@@ -14,6 +16,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Window
 import QtQuick.Controls as Controls
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
@@ -22,6 +25,7 @@ import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
 import org.kde.notification
 import "../code/logic.js" as Logic
+import "../code/anim.js" as Anim
 
 PlasmoidItem {
     id: root
@@ -38,11 +42,104 @@ PlasmoidItem {
     property string detailId: ""
     property bool asleep: false
     property var alertedFor: ({})
+    property int lastUnseen: 0
+    property bool summaryReady: false
 
-    readonly property string mogUnit: "u206003007"
-    readonly property string state_: Logic.overallState(daemon.sessions, daemon.requests.length)
+    // full | calm | off: people who find motion distracting can have less of it.
+    readonly property string animationLevel: Anim.levelName(Plasmoid.configuration.animation)
+
+    // The companion the user picked; the daemon's dir is the leader's only.
+    readonly property string companionSetting: String(Plasmoid.configuration.companion
+                                                    || "mog")
+    readonly property string daemonCompanionDir: (daemon.companion.companion
+                                                  && daemon.companion.companion.dir)
+        ? String(daemon.companion.companion.dir) : ""
+    readonly property string companionDir: Anim.resolveCompanion(root.companionSetting,
+                                                                 units.party,
+                                                                 root.daemonCompanionDir)
+    readonly property var panelArt: units.art[root.companionDir]
+
+    // The overall state: the daemon's Companion when it answers, the model
+    // otherwise. A finish or an error only exists in the model (the Companion
+    // shape has three states), so those two still come from there.
+    readonly property string modelState: Logic.overallState(daemon.sessions, daemon.requests.length)
+    readonly property string state_: {
+        if (root.modelState === "done" || root.modelState === "error")
+            return root.modelState;
+        const fromDaemon = String(daemon.companion.state || "");
+        return ["blocked", "working", "idle", "done", "error"].indexOf(fromDaemon) >= 0
+            ? fromDaemon : root.modelState;
+    }
+
     readonly property int panelCount: Logic.panelCount(daemon.summary)
     readonly property string panelMode: Logic.panelMode(daemon.summary)
+
+    ScreenLock {
+        id: screenLock
+    }
+
+    // No animation while the screen is locked; nothing can be seen anyway.
+    readonly property bool animationsAllowed: !(screenLock.known && screenLock.active)
+    onAnimationsAllowedChanged: daemon.note({ ev: "screen", locked: !root.animationsAllowed })
+    // The panel's own window: false while the panel is hidden (auto-hide).
+    readonly property bool panelOnScreen: (root.Window.window ? root.Window.window.visible : true)
+                                           && root.visible
+    // The panel's screen and thickness, for the desktop companion.
+    readonly property var panelScreen: root.screenOfPanel()
+    readonly property string panelSide: Anim.panelSide(Plasmoid.location)
+
+    /** The panel's screen width: the screen itself, else Plasma's rect, else the item's. */
+    readonly property real panelScreenWidth: {
+        if (root.panelScreen)
+            return root.panelScreen.width;
+        const geometry = root.screenGeometry;
+        if (geometry && geometry.width > 0)
+            return geometry.width;
+        return root.Screen.width > 0 ? root.Screen.width
+                                     : Math.round(Kirigami.Units.gridUnit * 60);
+    }
+
+    /**
+     * The panel's thickness, so the desktop companion stands above it rather
+     * than on it: the gap between the screen and the area Plasma leaves free.
+     * plasmawindowed has none of these, so the window's own size is the panel.
+     */
+    readonly property int panelThickness: {
+        const geometry = root.screenGeometry;
+        const free = root.availableScreenRect;
+        if (geometry && free && geometry.width > 0 && free.height > 0) {
+            if (root.panelSide === "bottom")
+                return Math.max(0, Math.round(geometry.y + geometry.height
+                                              - (free.y + free.height)));
+            if (root.panelSide === "top")
+                return Math.max(0, Math.round(free.y - geometry.y));
+            if (root.panelSide === "left")
+                return Math.max(0, Math.round(free.x - geometry.x));
+            return Math.max(0, Math.round(geometry.x + geometry.width
+                                          - (free.x + free.width)));
+        }
+        if (!root.Window.window)
+            return 0;
+        return (root.panelSide === "left" || root.panelSide === "right")
+            ? Math.round(root.Window.window.width) : Math.round(root.Window.window.height);
+    }
+    readonly property bool desktopWanted: Plasmoid.configuration.desktopCompanion
+    // The desktop companion never covers the popup, so it can never cover a
+    // request card either.
+    readonly property bool desktopShown: root.desktopWanted && !root.expanded
+
+    /**
+     * The QScreen the panel is on, for the layer-shell window. Only the panel
+     * window carries a QScreen the layer-shell property accepts; when there is
+     * none (plasmawindowed has no panel window) the window stays on Qt's
+     * default screen rather than being put on a guessed one.
+     */
+    function screenOfPanel() {
+        const window = root.Window.window;
+        // qmllint disable missing-property
+        return window ? window.screen : null;
+        // qmllint enable missing-property
+    }
 
     toolTipMainText: i18n("Coucou")
     toolTipTextFormat: Text.PlainText
@@ -56,10 +153,24 @@ PlasmoidItem {
     }
 
     Component.onCompleted: {
-        units.load(root.mogUnit);
+        units.load(root.companionDir);
+        units.loadParty();
         sounds.muted = Plasmoid.configuration.muted;
-        daemon.note({ ev: "widget_start" });
+        daemon.note({ ev: "widget_start", animation: root.animationLevel });
+        daemon.note({ ev: "panel_geom", hasWindow: root.Window.window !== null,
+                      hasScreen: root.panelScreen !== null,
+                      screenWidth: Math.round(root.panelScreenWidth),
+                      thickness: root.panelThickness });
     }
+
+    onCompanionDirChanged: {
+        units.load(root.companionDir);
+        daemon.note({ ev: "companion_dir", dir: root.companionDir });
+    }
+
+    // Tell the daemon the choice when it is a real change; the config already
+    // holds it, so a daemon that refuses (or is absent) changes nothing.
+    onCompanionSettingChanged: daemon.setCompanion(root.companionDir)
 
     // A session already blocked when the widget starts, or one that becomes
     // blocked without a request of its own, still gets the alert pose.
@@ -77,6 +188,7 @@ PlasmoidItem {
 
     Units {
         id: units
+        configured: daemon.settings.missionControl || []
     }
 
     Sounds {
@@ -87,12 +199,20 @@ PlasmoidItem {
 
     // ── Reactions and the panel's mood ───────────────────────────────────────
     // compactRepresentation is an inline component: its items are not visible
-    // from here, so a reaction travels as a signal the panel listens to.
+    // from here, so a reaction travels as a signal the panel listens to. The
+    // popup and the desktop companion listen to the same signal.
     signal reaction(string mood)
+    signal celebrate()
 
     function react(mood) {
         root.asleep = false;
         reaction(String(mood));
+    }
+
+    function playMoodSound(mood) {
+        const kind = Anim.MOOD_SOUNDS[String(mood)];
+        if (kind !== undefined)
+            sounds.play(String(kind));
     }
 
     Connections {
@@ -100,6 +220,13 @@ PlasmoidItem {
 
         function onReaction(mood) {
             root.react(String(mood));
+        }
+
+        function onRegisteredChanged() {
+            // A daemon that came back gets the current choice, so the panel and
+            // the daemon agree again without the user doing anything.
+            if (daemon.registered)
+                daemon.setCompanion(root.companionDir);
         }
 
         function onRequestArrived(request) {
@@ -122,14 +249,12 @@ PlasmoidItem {
                 root.asleep = false;
                 root.react("happy");
                 sounds.play("done");
+                root.celebrate();
             }
             root.summaryReady = true;
             root.lastUnseen = daemon.summary.unseen;
         }
     }
-
-    property int lastUnseen: 0
-    property bool summaryReady: false
 
     /** A request arrived: open the popup, show the card, notify if it cannot. */
     function handleRequest(request) {
@@ -203,20 +328,26 @@ PlasmoidItem {
 
             Companion {
                 id: panelCompanion
+                tag: "panel"
                 visible: ready
                 Layout.preferredWidth: implicitWidth
                 Layout.fillHeight: true
-                animations: units.art[root.mogUnit] ? units.art[root.mogUnit].animations : null
-                sheetBase: units.art[root.mogUnit] ? units.art[root.mogUnit].base : ""
-                labState: root.state_
+                animations: root.panelArt ? root.panelArt.animations : null
+                sheetBase: root.panelArt ? root.panelArt.base : ""
+                state_: root.state_
                 asleep: root.asleep
+                level: root.animationLevel
+                playing: root.animationsAllowed && root.panelOnScreen
                 iconFit: true
                 // Wide effects must not paint over the panel's other widgets.
                 clip: true
                 Layout.minimumWidth: height * 1.1
                 Connections {
                     target: root
-                    function onReaction(mood) { panelCompanion.react(String(mood)) }
+                    function onReaction(mood) {
+                        panelCompanion.react(String(mood));
+                        root.playMoodSound(String(mood));
+                    }
                 }
             }
 
@@ -230,6 +361,59 @@ PlasmoidItem {
                 font.bold: root.panelMode === "waiting"
                 color: root.panelMode === "waiting" ? Kirigami.Theme.negativeTextColor
                                                     : Kirigami.Theme.textColor
+            }
+        }
+    }
+
+    // ── The desktop companion ────────────────────────────────────────────────
+    Loader {
+        active: root.desktopWanted
+        sourceComponent: desktopCompanion
+
+        onLoaded: {
+            if (item)
+                daemon.note({ ev: "desktop_window", on: true });
+        }
+    }
+
+    Component {
+        id: desktopCompanion
+
+        DesktopCompanion {
+            id: desktopPet
+            animations: root.panelArt ? root.panelArt.animations : null
+            sheetBase: root.panelArt ? root.panelArt.base : ""
+            state_: root.state_
+            asleep: root.asleep
+            level: root.animationLevel
+            allowed: root.animationsAllowed
+            shown: root.desktopShown
+            panelSide: root.panelSide
+            panelThickness: root.panelThickness
+            desktopScreen: root.panelScreen
+            screenWidth: Math.round(root.panelScreenWidth)
+            characterSize: Math.round(Kirigami.Units.gridUnit * 5)
+            onPoked: {
+                sounds.play("slap");
+                root.playMoodSound("poke");
+            }
+            onPokeDizzy: sounds.play("dizzy")
+
+            Connections {
+                target: root
+                function onReaction(mood) {
+                    desktopPet.react(String(mood));
+                }
+                function onCelebrate() {
+                    desktopPet.celebrate();
+                }
+            }
+
+            Connections {
+                target: daemon
+                function onRequestArrived(request) {
+                    desktopPet.startle();
+                }
             }
         }
     }
@@ -248,6 +432,33 @@ PlasmoidItem {
         header: PlasmaExtras.PlasmoidHeading {
             contentItem: RowLayout {
                 spacing: Kirigami.Units.smallSpacing
+
+                // The larger companion, at home in the header: click it to poke.
+                Companion {
+                    id: popupCompanion
+                    tag: "popup"
+                    Layout.preferredWidth: Kirigami.Units.gridUnit * 2.1
+                    Layout.preferredHeight: Kirigami.Units.gridUnit * 2.4
+                    Layout.alignment: Qt.AlignVCenter
+                    animations: root.panelArt ? root.panelArt.animations : null
+                    sheetBase: root.panelArt ? root.panelArt.base : ""
+                    state_: root.state_
+                    asleep: root.asleep
+                    level: root.animationLevel
+                    playing: root.animationsAllowed
+                    interactive: true
+                    onPoked: {
+                        sounds.play("slap");
+                        root.playMoodSound("poke");
+                    }
+                    onPokeDizzy: sounds.play("dizzy")
+                    Connections {
+                        target: root
+                        function onReaction(mood) {
+                            popupCompanion.react(String(mood));
+                        }
+                    }
+                }
 
                 PlasmaComponents.ToolButton {
                     text: i18n("Home")
@@ -288,6 +499,18 @@ PlasmoidItem {
 
                 Item { Layout.fillWidth: true }
 
+                // The desktop companion, off by default (a switch, remembered).
+                PlasmaComponents.ToolButton {
+                    icon.name: "go-jump"
+                    text: i18n("Walk on the desktop")
+                    checkable: true
+                    checked: Plasmoid.configuration.desktopCompanion
+                    display: PlasmaComponents.AbstractButton.IconOnly
+                    onClicked: {
+                        Plasmoid.configuration.desktopCompanion = checked;
+                        daemon.note({ ev: "desktop_window", on: checked });
+                    }
+                }
                 PlasmaComponents.ToolButton {
                     icon.name: Plasmoid.configuration.muted ? "audio-volume-muted" : "audio-volume-high"
                     text: Plasmoid.configuration.muted ? i18n("Sound off") : i18n("Sound on")
@@ -403,6 +626,7 @@ PlasmoidItem {
         HomePage {
             daemon: daemon
             units: units
+            animationLevel: root.animationLevel
             onOpenSession: function (sessionId) { root.openSession(sessionId) }
             onStartService: daemon.startService()
         }
