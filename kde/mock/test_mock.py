@@ -200,15 +200,15 @@ class ContractShapeTest(BusTestCase):
     def test_version_status_and_snapshot(self):
         mock = self.spawn()
         self.assertEqual(mock.property("org.coucou.Daemon1", "ContractVersion"),
-                         "1.0")
+                         "1.1")
 
         status = mock.json_call("org.coucou.Daemon1", "Status")
-        self.assertEqual(status["contract"], "1.0")
+        self.assertEqual(status["contract"], "1.1")
         self.assertEqual(len(status["herdr"]["machines"]), 3)
         self.assertEqual(status["presenters"], 0)
 
         snapshot = mock.json_call("org.coucou.Sessions1", "Snapshot")
-        self.assertEqual(snapshot["contract"], "1.0")
+        self.assertEqual(snapshot["contract"], "1.1")
         self.assertIsInstance(snapshot["revision"], int)
         for key in ("machines", "projects", "sessions", "pending"):
             self.assertIsInstance(snapshot[key], list)
@@ -456,6 +456,643 @@ class ApprovalBusTest(BusTestCase):
         snapshot = mock.json_call("org.coucou.Sessions1", "Snapshot")
         self.assertGreaterEqual(snapshot["revision"], 8)
         self.assertGreaterEqual(len(snapshot["sessions"]), 8)
+
+
+class ChatBusTest(BusTestCase):
+    """Chat1: models, streaming, stop, failure and the model choice."""
+
+    def test_models_and_seeded_history(self):
+        mock = self.spawn()
+        models = mock.json_call("org.coucou.Chat1", "Models")
+        self.assertEqual(len(models), 3)
+        for model in models:
+            self.assertLessEqual(
+                {"id", "provider", "label", "kind", "available", "why",
+                 "current"}, set(model))
+        current = [m for m in models if m["current"]]
+        self.assertEqual(len(current), 1)
+        unavailable = [m for m in models if not m["available"]]
+        self.assertEqual(len(unavailable), 1)
+        self.assertTrue(unavailable[0]["why"])
+
+        history = mock.json_call("org.coucou.Chat1", "History", "(s)", ("",))
+        self.assertEqual(history["conversation"], "")
+        self.assertEqual(history["model"], current[0]["id"])
+        self.assertGreaterEqual(len(history["turns"]), 2)
+        roles = [turn["role"] for turn in history["turns"]]
+        self.assertIn("user", roles)
+        self.assertIn("assistant", roles)
+        for turn in history["turns"]:
+            self.assertIn("id", turn)
+            self.assertIn("text", turn)
+            if turn["role"] == "user":
+                self.assertIsInstance(turn["attachments"], list)
+            else:
+                self.assertIn("done", turn)
+                self.assertIn("model", turn)
+
+    def test_send_streams_deltas_then_done(self):
+        mock = self.spawn()
+        deltas = self.subscribe(mock, "org.coucou.Chat1", "Delta")
+        done = self.subscribe(mock, "org.coucou.Chat1", "Done")
+        started = time.monotonic()
+        (turn,) = mock.call("org.coucou.Chat1", "Send", "(ssass)",
+                            ("", "Please answer.", [], ""))
+        self.assertTrue(turn)
+        self.assertTrue(wait_until(lambda: done.items, 6.0),
+                        "no Done\n" + mock.tail())
+        elapsed = done.times[0] - started
+        self.assertGreaterEqual(elapsed, 1.0, "the mock should stream over ~2 s")
+        self.assertLess(elapsed, 5.0)
+        self.assertEqual(done.items[0][0], turn)
+        payload = json.loads(done.items[0][1])
+        self.assertEqual(payload["turn"], turn)
+        self.assertTrue(payload["text"])
+        self.assertFalse(payload.get("stopped", False))
+
+        mine = [item for item in deltas.items if item[0] == turn]
+        self.assertGreaterEqual(len(mine), 5, "word by word means several Deltas")
+        self.assertEqual("".join(chunk for _turn, chunk in mine), payload["text"])
+
+        history = mock.json_call("org.coucou.Chat1", "History", "(s)", ("",))
+        turns = {item["id"]: item for item in history["turns"]}
+        self.assertIn(turn, turns)
+        self.assertTrue(turns[turn]["done"])
+        self.assertEqual(turns[turn]["text"], payload["text"])
+        self.assertEqual(turns[turn]["role"], "assistant")
+        self.assertIn("model", turns[turn])
+
+    def test_stop_ends_the_stream_early(self):
+        mock = self.spawn()
+        deltas = self.subscribe(mock, "org.coucou.Chat1", "Delta")
+        done = self.subscribe(mock, "org.coucou.Chat1", "Done")
+        (turn,) = mock.call("org.coucou.Chat1", "Send", "(ssass)",
+                            ("", "A longer question.", [], ""))
+        self.assertTrue(wait_until(lambda: deltas.items, 2.0))
+        mock.call("org.coucou.Chat1", "Stop", "(s)", (turn,))
+        self.assertTrue(wait_until(lambda: done.items, 2.0),
+                        "Stop must finish the turn\n" + mock.tail())
+        payload = json.loads(done.items[0][1])
+        self.assertTrue(payload["stopped"])
+        self.assertTrue(payload["text"])
+        seen = len(deltas.items)
+        pump(0.4)
+        self.assertEqual(len(deltas.items), seen, "no Delta after Stop")
+
+        history = mock.json_call("org.coucou.Chat1", "History", "(s)", ("",))
+        entry = next(item for item in history["turns"] if item["id"] == turn)
+        self.assertTrue(entry["done"])
+        self.assertEqual(entry["text"], payload["text"])
+
+    def test_stop_of_a_finished_turn_is_harmless(self):
+        mock = self.spawn()
+        done = self.subscribe(mock, "org.coucou.Chat1", "Done")
+        (turn,) = mock.call("org.coucou.Chat1", "Send", "(ssass)",
+                            ("", "Short.", [], ""))
+        self.assertTrue(wait_until(lambda: done.items, 6.0))
+        mock.call("org.coucou.Chat1", "Stop", "(s)", (turn,))
+        self.assertDbusError("org.coucou.Error.NotFound", mock.call,
+                             "org.coucou.Chat1", "Stop", "(s)", ("nope",))
+
+    def test_chat_fail_makes_every_turn_fail(self):
+        mock = self.spawn("--chat-fail")
+        failed = self.subscribe(mock, "org.coucou.Chat1", "Failed")
+        done = self.subscribe(mock, "org.coucou.Chat1", "Done")
+        (turn,) = mock.call("org.coucou.Chat1", "Send", "(ssass)",
+                            ("", "This will fail.", [], ""))
+        self.assertTrue(wait_until(lambda: failed.items, 2.0),
+                        "no Failed\n" + mock.tail())
+        self.assertEqual(failed.items[0][0], turn)
+        self.assertTrue(failed.items[0][1])
+        pump(0.2)
+        self.assertEqual(done.items, [])
+        history = mock.json_call("org.coucou.Chat1", "History", "(s)", ("",))
+        self.assertFalse(any(item["id"] == turn for item in history["turns"]))
+
+    def test_set_model_and_reset(self):
+        mock = self.spawn()
+        self.assertDbusError(
+            "org.coucou.Error.Invalid", mock.call, "org.coucou.Chat1",
+            "SetModel", "(s)", ("no:such",))
+        self.assertDbusError(
+            "org.coucou.Error.Unavailable", mock.call, "org.coucou.Chat1",
+            "SetModel", "(s)", ("local:ollama",))
+        mock.call("org.coucou.Chat1", "SetModel", "(s)", ("anthropic:haiku",))
+        models = mock.json_call("org.coucou.Chat1", "Models")
+        self.assertEqual([m["id"] for m in models if m["current"]],
+                         ["anthropic:haiku"])
+        history = mock.json_call("org.coucou.Chat1", "History", "(s)", ("",))
+        self.assertEqual(history["model"], "anthropic:haiku")
+
+        mock.call("org.coucou.Chat1", "Reset", "(s)", ("",))
+        history = mock.json_call("org.coucou.Chat1", "History", "(s)", ("",))
+        self.assertEqual(history["turns"], [])
+        self.assertEqual(history["model"], "anthropic:haiku")
+
+    def test_one_turn_at_a_time(self):
+        mock = self.spawn()
+        done = self.subscribe(mock, "org.coucou.Chat1", "Done")
+        mock.call("org.coucou.Chat1", "Send", "(ssass)",
+                  ("", "First question.", [], ""))
+        self.assertDbusError(
+            "org.coucou.Error.Refused", mock.call, "org.coucou.Chat1", "Send",
+            "(ssass)", ("", "Second question.", [], ""))
+        self.assertTrue(wait_until(lambda: done.items, 6.0))
+        # A different conversation is not blocked by the first one.
+        (other,) = mock.call("org.coucou.Chat1", "Send", "(ssass)",
+                             ("side", "Elsewhere.", [], ""))
+        self.assertTrue(other)
+
+    def test_send_is_caller_checked(self):
+        mock = self.spawn("--allow", "/nonexistent/plasmashell")
+        self.assertDbusError(
+            "org.coucou.Error.Refused", mock.call, "org.coucou.Chat1", "Send",
+            "(ssass)", ("", "hello", [], ""))
+        # Reading is not caller-checked.
+        self.assertTrue(mock.json_call("org.coucou.Chat1", "Models"))
+
+
+class StorageBusTest(BusTestCase):
+    """Storage1: providers, projects, recents, jobs and every refusal."""
+
+    def test_status_projects_and_recent(self):
+        mock = self.spawn()
+        status = mock.json_call("org.coucou.Storage1", "Status")
+        providers = {p["id"]: p for p in status["providers"]}
+        self.assertEqual(set(providers), {"dropbox", "gdrive"})
+        self.assertEqual(providers["dropbox"]["state"], "uptodate")
+        self.assertEqual(providers["dropbox"]["kind"], "dropbox")
+        self.assertTrue(providers["dropbox"]["root"])
+        self.assertEqual(providers["gdrive"]["state"], "unmounted")
+        self.assertEqual(providers["gdrive"]["kind"], "rclone")
+        self.assertTrue(providers["gdrive"]["remote"].endswith(":"))
+
+        projects = mock.json_call("org.coucou.Storage1", "Projects")
+        self.assertEqual(len(projects), 3)
+        with_cloud = [p for p in projects if p["cloud"]]
+        self.assertEqual(len(with_cloud), 2)
+        for project in projects:
+            self.assertLessEqual({"id", "label", "folders", "workspaceLabels",
+                                  "cloud"}, set(project))
+
+        recent = mock.json_call("org.coucou.Storage1", "Recent", "(su)",
+                                ("", 10))
+        self.assertEqual(len(recent), 10)
+        for item in recent:
+            self.assertLessEqual({"path", "provider", "project", "modified",
+                                  "size", "synced"}, set(item))
+        modified = [item["modified"] for item in recent]
+        self.assertEqual(modified, sorted(modified, reverse=True))
+        self.assertEqual(len({item["provider"] for item in recent}), 2)
+
+        mine = mock.json_call("org.coucou.Storage1", "Recent", "(su)",
+                              ("thesis", 3))
+        self.assertEqual(len(mine), 3)
+        self.assertTrue(all(item["project"] == "thesis" for item in mine))
+
+    def test_file_to_runs_a_job_with_progress(self):
+        mock = self.spawn()
+        progress = self.subscribe(mock, "org.coucou.Storage1", "JobProgress")
+        finished = self.subscribe(mock, "org.coucou.Storage1", "JobDone")
+        (job,) = mock.call("org.coucou.Storage1", "FileTo", "(assss)",
+                           (["/home/dev/fig.png"], "coucou", "figures", "{}"))
+        self.assertTrue(job.startswith("j-"))
+        self.assertTrue(wait_until(lambda: finished.items, 5.0),
+                        "no JobDone\n" + mock.tail())
+        self.assertTrue(progress.items)
+        first = json.loads(progress.items[0][1])
+        self.assertLessEqual({"job", "done", "total", "bytes", "totalBytes",
+                              "file"}, set(first))
+        self.assertEqual(first["job"], job)
+        self.assertEqual(first["total"], 1)
+        self.assertLessEqual(first["bytes"], first["totalBytes"])
+        self.assertEqual(first["file"], "fig.png")
+
+        payload = json.loads(finished.items[0][1])
+        self.assertEqual(payload["job"], job)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(len(payload["files"]), 1)
+        copied = payload["files"][0]
+        self.assertEqual(copied["from"], "/home/dev/fig.png")
+        self.assertTrue(copied["to"].endswith(
+            "Research/12_Tools/coucou/figures/fig.png"), copied["to"])
+
+    def test_case_only_collision_is_refused(self):
+        mock = self.spawn()
+        # Fig_RDF.png already exists in the coucou folder.
+        self.assertDbusError(
+            "org.coucou.Error.Refused", mock.call, "org.coucou.Storage1",
+            "FileTo", "(assss)",
+            (["/home/dev/fig_rdf.png"], "coucou", "", "{}"))
+        # Even overwrite and both confirmations do not make it acceptable.
+        options = json.dumps({"confirmLarge": True, "confirmRaw": True,
+                              "overwrite": True})
+        self.assertDbusError(
+            "org.coucou.Error.Refused", mock.call, "org.coucou.Storage1",
+            "FileTo", "(assss)",
+            (["/home/dev/FIG_RDF.PNG"], "coucou", "", options))
+
+    def test_large_and_raw_files_need_confirmation(self):
+        mock = self.spawn()
+        self.assertDbusError(
+            "org.coucou.Error.Refused", mock.call, "org.coucou.Storage1",
+            "FileTo", "(assss)",
+            (["/home/dev/big-run.npy"], "coucou", "", "{}"))
+        (job,) = mock.call(
+            "org.coucou.Storage1", "FileTo", "(assss)",
+            (["/home/dev/big-run.npy"], "coucou", "runs",
+             json.dumps({"confirmLarge": True})))
+        self.assertTrue(job)
+
+        self.assertDbusError(
+            "org.coucou.Error.Refused", mock.call, "org.coucou.Storage1",
+            "FileTo", "(assss)",
+            (["/home/dev/traj.xtc"], "coucou", "runs", "{}"))
+        (job,) = mock.call(
+            "org.coucou.Storage1", "FileTo", "(assss)",
+            (["/home/dev/traj.xtc"], "coucou", "runs",
+             json.dumps({"confirmRaw": True})))
+        self.assertTrue(job)
+
+        # log.lammps is only raw above 50 MB; the fixture gives it 60 MB.
+        self.assertDbusError(
+            "org.coucou.Error.Refused", mock.call, "org.coucou.Storage1",
+            "FileTo", "(assss)",
+            (["/home/dev/log.lammps"], "coucou", "runs", "{}"))
+
+    def test_numbered_copies_and_overwrite(self):
+        mock = self.spawn()
+        finished = self.subscribe(mock, "org.coucou.Storage1", "JobDone")
+        mock.call("org.coucou.Storage1", "FileTo", "(assss)",
+                  (["/home/dev/notes.md"], "coucou", "", "{}"))
+        self.assertTrue(wait_until(lambda: finished.items, 5.0))
+        first = json.loads(finished.items[0][1])["files"][0]["to"]
+        self.assertTrue(first.endswith("/notes (2).md"), first)
+
+        mock.call("org.coucou.Storage1", "FileTo", "(assss)",
+                  (["/home/dev/notes.md"], "coucou", "", ""))
+        self.assertTrue(wait_until(lambda: len(finished.items) == 2, 5.0))
+        second = json.loads(finished.items[1][1])["files"][0]["to"]
+        self.assertTrue(second.endswith("/notes (3).md"), second)
+
+        mock.call("org.coucou.Storage1", "FileTo", "(assss)",
+                  (["/home/dev/notes.md"], "coucou", "",
+                   json.dumps({"overwrite": True})))
+        self.assertTrue(wait_until(lambda: len(finished.items) == 3, 5.0))
+        third = json.loads(finished.items[2][1])["files"][0]["to"]
+        self.assertTrue(third.endswith("/notes.md"), third)
+        self.assertFalse(third.endswith("(2).md"))
+
+    def test_upload_share_link_and_reveal(self):
+        mock = self.spawn()
+        finished = self.subscribe(mock, "org.coucou.Storage1", "JobDone")
+        (job,) = mock.call("org.coucou.Storage1", "Upload", "(asss)",
+                           (["/home/dev/result.png"], "gdrive:Shared/results",
+                            "{}"))
+        self.assertTrue(wait_until(lambda: finished.items, 5.0))
+        payload = json.loads(finished.items[0][1])
+        self.assertEqual(payload["job"], job)
+        self.assertEqual(payload["files"][0]["to"],
+                         "gdrive:Shared/results/result.png")
+
+        self.assertDbusError("org.coucou.Error.NotFound", mock.call,
+                             "org.coucou.Storage1", "Upload", "(asss)",
+                             (["/home/dev/a.png"], "nope:Shared", "{}"))
+        self.assertDbusError("org.coucou.Error.Invalid", mock.call,
+                             "org.coucou.Storage1", "Upload", "(asss)",
+                             (["/home/dev/a.png"], "Shared/results", "{}"))
+
+        (url,) = mock.call("org.coucou.Storage1", "ShareLink", "(s)",
+                           ("/home/dev/Dropbox/Research/x.png",))
+        self.assertTrue(url.startswith("https://example.invalid/"))
+        self.assertNotIn(" ", url)
+        mock.call("org.coucou.Storage1", "Reveal", "(s)", ("/home/dev/x.png",))
+
+    def test_set_project_validation(self):
+        mock = self.spawn()
+        changed = self.subscribe(mock, "org.coucou.Storage1", "Changed")
+        good = {"id": "kde-notes", "label": "KDE notes",
+                "folders": ["/home/dev/notes/kde"],
+                "workspaceLabels": ["KDE"],
+                "cloud": [{"provider": "dropbox", "path": "Research/kde"}]}
+        saved = mock.json_call("org.coucou.Storage1", "SetProject", "(s)",
+                               (json.dumps(good),))
+        self.assertEqual(saved["id"], "kde-notes")
+        self.assertTrue(wait_until(lambda: changed.items, 1.0))
+        projects = mock.json_call("org.coucou.Storage1", "Projects")
+        self.assertIn("kde-notes", {p["id"] for p in projects})
+
+        for bad in (
+                dict(good, id="Not Valid"),
+                dict(good, folders=["relative/path"]),
+                dict(good, cloud=[{"provider": "nope", "path": "x"}]),
+                dict(good, cloud=[{"provider": "dropbox", "path": "/abs"}])):
+            self.assertDbusError("org.coucou.Error.Invalid", mock.json_call,
+                                 "org.coucou.Storage1", "SetProject", "(s)",
+                                 (json.dumps(bad),))
+        self.assertDbusError("org.coucou.Error.NotFound", mock.call,
+                             "org.coucou.Storage1", "FileTo", "(assss)",
+                             (["/home/dev/x.png"], "nope", "", "{}"))
+
+
+class VoiceBusTest(BusTestCase):
+    """Voice1: dictation in every target, meetings and the export."""
+
+    def transcript(self):
+        fixture = os.path.join(HERE, "fixtures", "default.json")
+        with open(fixture, encoding="utf-8") as handle:
+            return json.load(handle)["voice"]["transcript"]
+
+    def test_status_shape(self):
+        mock = self.spawn()
+        status = mock.json_call("org.coucou.Voice1", "Status")
+        self.assertLessEqual({"hex", "state", "target", "model", "shortcut",
+                              "meeting"}, set(status))
+        self.assertEqual(status["hex"], "running")
+        self.assertEqual(status["state"], "idle")
+        self.assertEqual(status["target"], "")
+        self.assertLessEqual({"state", "title", "elapsedSeconds"},
+                             set(status["meeting"]))
+
+    def test_dictation_pastes_when_no_target(self):
+        mock = self.spawn()
+        state = self.subscribe(mock, "org.coucou.Voice1", "StateChanged")
+        mock.call("org.coucou.Voice1", "StartDictation", "(s)", ("",))
+        status = mock.json_call("org.coucou.Voice1", "Status")
+        self.assertEqual(status["state"], "recording")
+        self.assertTrue(wait_until(lambda: state.items, 1.0))
+        self.assertEqual(json.loads(state.items[0][0])["state"], "recording")
+
+        started = time.monotonic()
+        result = mock.json_call("org.coucou.Voice1", "StopDictation")
+        elapsed = time.monotonic() - started
+        self.assertGreaterEqual(elapsed, 0.9, "transcribing takes about 1 s")
+        self.assertLess(elapsed, 3.0)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["delivered"], "pasted")
+        self.assertEqual(result["chars"], len(self.transcript()))
+        self.assertEqual(result["text"], self.transcript())
+        self.assertIsNone(result["error"])
+        self.assertEqual(mock.json_call("org.coucou.Voice1", "Status")["state"],
+                         "idle")
+
+    def test_dictation_into_a_session_is_not_submitted(self):
+        mock = self.spawn()
+        snapshot = mock.json_call("org.coucou.Sessions1", "Snapshot")
+        session_id = snapshot["sessions"][0]["id"]
+        changed = self.subscribe(mock, "org.coucou.Sessions1", "Changed")
+        mock.call("org.coucou.Voice1", "StartDictation", "(s)",
+                  ("session:" + session_id,))
+        result = mock.json_call("org.coucou.Voice1", "StopDictation")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["delivered"], "session")
+        self.assertEqual(result["target"], "session:" + session_id)
+        self.assertNotIn("text", result, "a session target keeps the text away")
+
+        self.assertTrue(wait_until(lambda: changed.items, 1.0))
+        payload = json.loads(changed.items[-1][1])
+        self.assertEqual(payload["id"], session_id)
+        self.assertTrue(any(step["kind"] == "dictation"
+                            for step in payload["steps"]))
+        self.assertNotIn(self.transcript()[:20],
+                         json.dumps(payload), "no transcript in a signal")
+
+    def test_dictation_to_chat_starts_a_turn(self):
+        mock = self.spawn()
+        done = self.subscribe(mock, "org.coucou.Chat1", "Done")
+        mock.call("org.coucou.Voice1", "StartDictation", "(s)", ("chat",))
+        result = mock.json_call("org.coucou.Voice1", "StopDictation")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["delivered"], "chat")
+        self.assertEqual(result["text"], self.transcript())
+        self.assertTrue(wait_until(lambda: done.items, 6.0),
+                        "the chat turn should stream\n" + mock.tail())
+        history = mock.json_call("org.coucou.Chat1", "History", "(s)", ("",))
+        self.assertEqual(history["turns"][-2]["role"], "user")
+        self.assertEqual(history["turns"][-2]["text"], self.transcript())
+
+    def test_cancel_and_errors(self):
+        mock = self.spawn()
+        idle = mock.json_call("org.coucou.Voice1", "StopDictation")
+        self.assertFalse(idle["ok"])
+        self.assertEqual(idle["error"], "not-recording")
+
+        self.assertDbusError("org.coucou.Error.Invalid", mock.call,
+                             "org.coucou.Voice1", "StartDictation", "(s)",
+                             ("elsewhere",))
+        self.assertDbusError("org.coucou.Error.NotFound", mock.call,
+                             "org.coucou.Voice1", "StartDictation", "(s)",
+                             ("session:local/claude/nope",))
+        mock.call("org.coucou.Voice1", "StartDictation", "(s)", ("",))
+        self.assertDbusError("org.coucou.Error.Refused", mock.call,
+                             "org.coucou.Voice1", "StartDictation", "(s)",
+                             ("chat",))
+        states = self.subscribe(mock, "org.coucou.Voice1", "StateChanged")
+        mock.call("org.coucou.Voice1", "CancelDictation", "()", ())
+        self.assertEqual(mock.json_call("org.coucou.Voice1", "Status")["state"],
+                         "idle")
+        pump(0.3)
+        seen = [json.loads(item[0])["state"] for item in states.items]
+        self.assertNotIn("transcribing", seen)
+        self.assertEqual(seen[-1], "idle")
+
+    def test_history_and_meetings(self):
+        mock = self.spawn()
+        plain = mock.json_call("org.coucou.Voice1", "History", "(sub)",
+                               ("", 10, False))
+        self.assertEqual(len(plain), 4)
+        self.assertNotIn("text", plain[0])
+        self.assertLessEqual({"at", "app", "chars", "words"}, set(plain[0]))
+        with_text = mock.json_call("org.coucou.Voice1", "History", "(sub)",
+                                   ("", 10, True))
+        self.assertTrue(all(item["text"] for item in with_text))
+        filtered = mock.json_call("org.coucou.Voice1", "History", "(sub)",
+                                  ("editor", 10, False))
+        self.assertEqual(len(filtered), 2)
+        self.assertTrue(mock.json_call("org.coucou.Voice1", "History", "(sub)",
+                                       ("nothing-matches", 10, True)) == [])
+
+        meetings = mock.json_call("org.coucou.Voice1", "Meetings", "(su)",
+                                  ("", 10))
+        self.assertEqual(len(meetings), 3)
+        self.assertLessEqual({"id", "title", "startedAt", "minutes"},
+                             set(meetings[0]))
+        search = mock.json_call("org.coucou.Voice1", "Meetings", "(su)",
+                                ("storage", 10))
+        self.assertEqual(len(search), 1)
+
+    def test_meeting_record_and_export_to_a_project(self):
+        mock = self.spawn()
+        state = self.subscribe(mock, "org.coucou.Voice1", "StateChanged")
+        finished = self.subscribe(mock, "org.coucou.Storage1", "JobDone")
+        mock.call("org.coucou.Voice1", "RecordMeeting", "()", ())
+        meeting = mock.json_call("org.coucou.Voice1", "Status")["meeting"]
+        self.assertEqual(meeting["state"], "recording")
+        self.assertTrue(meeting["title"])
+        self.assertTrue(wait_until(lambda: state.items, 1.0))
+        pump(1.2)
+        meeting = mock.json_call("org.coucou.Voice1", "Status")["meeting"]
+        self.assertGreaterEqual(meeting["elapsedSeconds"], 1)
+        mock.call("org.coucou.Voice1", "StopMeeting", "()", ())
+        self.assertEqual(mock.json_call("org.coucou.Voice1", "Status")
+                         ["meeting"]["state"], "idle")
+        meetings = mock.json_call("org.coucou.Voice1", "Meetings", "(su)",
+                                  ("", 10))
+        self.assertEqual(len(meetings), 4)
+        self.assertGreaterEqual(meetings[0]["minutes"], 1)
+
+        (job,) = mock.call("org.coucou.Voice1", "MeetingToProject", "(ss)",
+                           ("m-1", "thesis"))
+        self.assertTrue(job)
+        self.assertTrue(wait_until(lambda: finished.items, 5.0),
+                        "no JobDone\n" + mock.tail())
+        payload = json.loads(finished.items[0][1])
+        self.assertEqual(payload["job"], job)
+        self.assertTrue(payload["files"][0]["to"].endswith(
+            "Research/09_Manuscripts/storage-card-review.md"),
+            payload["files"][0]["to"])
+
+        self.assertDbusError("org.coucou.Error.NotFound", mock.call,
+                             "org.coucou.Voice1", "MeetingToProject", "(ss)",
+                             ("m-99", "thesis"))
+        self.assertDbusError("org.coucou.Error.NotFound", mock.call,
+                             "org.coucou.Voice1", "MeetingToProject", "(ss)",
+                             ("m-1", "nope"))
+
+
+class ScenarioElevenTest(BusTestCase):
+    """The three new scenarios produce their interface's traffic on their own."""
+
+    def test_chat_scenario_streams(self):
+        mock = self.spawn("--scenario", "chat")
+        deltas = self.subscribe(mock, "org.coucou.Chat1", "Delta")
+        self.assertTrue(wait_until(lambda: len(deltas.items) >= 3, 8.0),
+                        "chat scenario produced no stream\n" + mock.tail())
+
+    def test_storage_scenario_runs_a_job(self):
+        mock = self.spawn("--scenario", "storage")
+        finished = self.subscribe(mock, "org.coucou.Storage1", "JobDone")
+        self.assertTrue(wait_until(lambda: finished.items, 8.0),
+                        "storage scenario produced no job\n" + mock.tail())
+        payload = json.loads(finished.items[0][1])
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["files"])
+
+    def test_voice_scenario_dictates_into_the_chat(self):
+        mock = self.spawn("--scenario", "voice")
+        done = self.subscribe(mock, "org.coucou.Chat1", "Done")
+        self.assertTrue(wait_until(lambda: done.items, 12.0),
+                        "voice scenario produced no chat turn\n" + mock.tail())
+
+
+class StorageLogicTest(unittest.TestCase):
+    """plan_transfer and the option parser, without a bus."""
+
+    def module(self):
+        return load_mock_module()
+
+    def files(self, *items):
+        return [{"from": "/tmp/" + name, "name": name, "size": size}
+                for name, size in items]
+
+    def options(self, **changes):
+        values = {"confirmLarge": False, "confirmRaw": False,
+                  "overwrite": False}
+        values.update(changes)
+        return values
+
+    def test_case_only_collision_refuses_before_anything_else(self):
+        module = self.module()
+        with self.assertRaises(module.MockError) as caught:
+            module.plan_transfer(self.files(("fig.PNG", 10)), ["Fig.png"],
+                                 self.options(overwrite=True))
+        self.assertEqual(caught.exception.kind, "Refused")
+        self.assertIn("case", caught.exception.message)
+
+    def test_large_and_raw_thresholds(self):
+        module = self.module()
+        big = 600 * 1024 * 1024
+        with self.assertRaises(module.MockError) as caught:
+            module.plan_transfer(self.files(("run.npy", big)), [],
+                                 self.options())
+        self.assertIn("confirmLarge", caught.exception.message)
+        planned = module.plan_transfer(self.files(("run.npy", big)), [],
+                                       self.options(confirmLarge=True))
+        self.assertEqual(planned[0]["name"], "run.npy")
+
+        with self.assertRaises(module.MockError):
+            module.plan_transfer(self.files(("traj.xtc", 10)), [],
+                                 self.options())
+        planned = module.plan_transfer(self.files(("traj.xtc", 10)), [],
+                                       self.options(confirmRaw=True))
+        self.assertEqual(planned[0]["name"], "traj.xtc")
+
+        # A small log.lammps is not raw; the big one is.
+        self.assertEqual(
+            module.plan_transfer(self.files(("log.lammps", 10)), [],
+                                 self.options())[0]["name"], "log.lammps")
+        with self.assertRaises(module.MockError):
+            module.plan_transfer(self.files(("log.lammps", 60 * 1024 * 1024)),
+                                 [], self.options())
+
+    def test_numbered_copies_keep_the_extension(self):
+        module = self.module()
+        planned = module.plan_transfer(
+            self.files(("notes.md", 10), ("notes.md", 10)), ["notes.md"],
+            self.options())
+        self.assertEqual([item["name"] for item in planned],
+                         ["notes (2).md", "notes (3).md"])
+        here = module.plan_transfer(self.files(("notes.md", 10)),
+                                    ["notes.md"], self.options(overwrite=True))
+        self.assertEqual(here[0]["name"], "notes.md")
+
+    def test_options_parser(self):
+        module = self.module()
+        self.assertEqual(module.parse_transfer_options(""),
+                         {"confirmLarge": False, "confirmRaw": False,
+                          "overwrite": False})
+        parsed = module.parse_transfer_options(
+            json.dumps({"confirmRaw": True, "unknown": 1}))
+        self.assertTrue(parsed["confirmRaw"])
+        self.assertFalse(parsed["confirmLarge"])
+        with self.assertRaises(module.MockError) as caught:
+            module.parse_transfer_options(json.dumps({"confirmLarge": "yes"}))
+        self.assertEqual(caught.exception.kind, "Invalid")
+        with self.assertRaises(module.MockError):
+            module.parse_transfer_options("not json")
+
+    def test_delta_chunks_join_back(self):
+        module = self.module()
+        text = "one two three four five six seven"
+        chunks = module.split_delta_chunks(text, max_chunks=3)
+        self.assertEqual("".join(chunks), text)
+        self.assertLessEqual(len(chunks), 3)
+        self.assertEqual(module.split_delta_chunks(""), [])
+
+
+class ChatLogicTest(unittest.TestCase):
+    def test_ids_continue_and_models_mark_the_current_one(self):
+        module = load_mock_module()
+        chat = module.Chat(
+            [{"id": "a", "available": True, "why": ""},
+             {"id": "b", "available": False, "why": "no key"}],
+            "a", [{"id": "t-7", "role": "user", "text": "x",
+                   "attachments": []}])
+        self.assertEqual(chat.next_id(), "t-8")
+        self.assertEqual([m["current"] for m in chat.models_json()],
+                         [True, False])
+        self.assertEqual(chat.history_json("")["turns"][-1]["id"], "t-7")
+        chat.reset("")
+        self.assertEqual(chat.turns(""), [])
+        self.assertEqual(chat.next_id(), "t-9")
+
+    def test_dictation_failure_shape(self):
+        module = load_mock_module()
+        result = module.dictation_failure("no-speech")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["delivered"], "none")
+        self.assertEqual(result["error"], "no-speech")
+        self.assertNotIn("text", result)
 
 
 class FakeClock:

@@ -1,6 +1,6 @@
 {
   "snapshot": {
-    "contract": "1.0",
+    "contract": "1.1",
     "revision": 7,
     "machines": [
       {
@@ -116,6 +116,10 @@
           {
             "provider": "dropbox",
             "path": "Research/12_Tools/coucou"
+          },
+          {
+            "provider": "gdrive",
+            "path": "Shared/coucou"
           }
         ]
       },
@@ -803,5 +807,230 @@
       "turns": 7,
       "resumable": false
     }
-  ]
+  ],
+  "chat": {
+    "current": "claude-code:default",
+    "models": [
+      {
+        "id": "claude-code:default",
+        "provider": "claude-code",
+        "label": "Claude Code (your plan)",
+        "kind": "harness",
+        "available": true,
+        "why": "",
+        "current": true
+      },
+      {
+        "id": "anthropic:haiku",
+        "provider": "anthropic",
+        "label": "Anthropic API (haiku)",
+        "kind": "api",
+        "available": true,
+        "why": "",
+        "current": false
+      },
+      {
+        "id": "local:ollama",
+        "provider": "ollama",
+        "label": "Local (Ollama)",
+        "kind": "local",
+        "available": false,
+        "why": "Ollama is not running on localhost:11434",
+        "current": false
+      }
+    ],
+    "turns": [
+      {
+        "id": "t-1",
+        "role": "user",
+        "text": "What does the mock daemon serve?",
+        "attachments": []
+      },
+      {
+        "id": "t-2",
+        "role": "assistant",
+        "text": "Seven interfaces of contract 1.1, all of them with synthetic data: sessions, approvals, harnesses, chat, storage and voice.",
+        "model": "claude-code:default",
+        "done": true
+      }
+    ],
+    "answer": "This answer streams word by word from the mock, so the chat view can be written and measured before the real daemon exists.",
+    "prompts": [
+      "Show me yesterday's results again.",
+      "What changed in the storage card?",
+      "Draft a one-line note for the report."
+    ]
+  },
+  "storage": {
+    "providers": [
+      {
+        "id": "dropbox",
+        "kind": "dropbox",
+        "label": "Dropbox",
+        "state": "uptodate",
+        "detail": "Up to date",
+        "root": "~/Dropbox"
+      },
+      {
+        "id": "gdrive",
+        "kind": "rclone",
+        "label": "Google Drive",
+        "remote": "gdrive:",
+        "state": "unmounted",
+        "mountPath": "/run/media/dev/Seagate/GoogleDrive",
+        "free": 0,
+        "total": 0
+      }
+    ],
+    "existingByDir": {
+      "Research/12_Tools/coucou": ["Fig_RDF.png", "notes.md"],
+      "Research/09_Manuscripts": ["fig4.pdf"],
+      "gdrive:Shared/coucou": ["fig_streaming.png"]
+    },
+    "sizes": {
+      "Fig_RDF.png": 48213,
+      "fig4.pdf": 812345,
+      "big-run.npy": 734003200,
+      "traj.xtc": 15728640,
+      "log.lammps": 62914560
+    },
+    "recent": [
+      {
+        "path": "/home/dev/Dropbox/Research/12_Tools/coucou/fig_streaming.png",
+        "provider": "dropbox",
+        "project": "coucou",
+        "modified": "2026-12-04T08:41:12Z",
+        "size": 48213,
+        "synced": true
+      },
+      {
+        "path": "/home/dev/Dropbox/Research/12_Tools/coucou/storage-card.png",
+        "provider": "dropbox",
+        "project": "coucou",
+        "modified": "2026-12-04T07:58:40Z",
+        "size": 96104,
+        "synced": true
+      },
+      {
+        "path": "/home/dev/Dropbox/Research/12_Tools/coucou/notes.md",
+        "provider": "dropbox",
+        "project": "coucou",
+        "modified": "2026-12-03T22:04:55Z",
+        "size": 3120,
+        "synced": true
+      },
+      {
+        "path": "/home/dev/Dropbox/Research/12_Tools/coucou/Fig_RDF.png",
+        "provider": "dropbox",
+        "project": "coucou",
+        "modified": "2026-12-03T19:31:02Z",
+        "size": 55210,
+        "synced": true
+      },
+      {
+        "path": "/home/dev/mnt/gdrive/Shared/coucou/fig_rdf_gdrive.png",
+        "provider": "gdrive",
+        "project": "coucou",
+        "modified": "2026-12-03T18:12:44Z",
+        "size": 60112,
+        "synced": true
+      },
+      {
+        "path": "/home/dev/mnt/gdrive/Shared/coucou/meeting-notes.md",
+        "provider": "gdrive",
+        "project": "coucou",
+        "modified": "2026-12-02T16:40:09Z",
+        "size": 2048,
+        "synced": false
+      },
+      {
+        "path": "/home/dev/Dropbox/Research/09_Manuscripts/fig4.pdf",
+        "provider": "dropbox",
+        "project": "thesis",
+        "modified": "2026-12-04T06:20:31Z",
+        "size": 812345,
+        "synced": true
+      },
+      {
+        "path": "/home/dev/Dropbox/Research/09_Manuscripts/paper.tex",
+        "provider": "dropbox",
+        "project": "thesis",
+        "modified": "2026-12-03T21:15:00Z",
+        "size": 48211,
+        "synced": true
+      },
+      {
+        "path": "/home/dev/Dropbox/Research/09_Manuscripts/review-notes.md",
+        "provider": "dropbox",
+        "project": "thesis",
+        "modified": "2026-12-03T12:02:37Z",
+        "size": 7842,
+        "synced": true
+      },
+      {
+        "path": "/home/dev/Dropbox/Research/09_Manuscripts/supplement.pdf",
+        "provider": "dropbox",
+        "project": "thesis",
+        "modified": "2026-12-01T09:44:19Z",
+        "size": 1203388,
+        "synced": true
+      }
+    ]
+  },
+  "voice": {
+    "hex": "running",
+    "model": "Parakeet Unified English",
+    "shortcut": "Ctrl+Alt+Space",
+    "transcript": "The mock returns this synthetic sentence so the voice view has text, words and a character count to show.",
+    "history": [
+      {
+        "at": "2026-12-04T08:12:00Z",
+        "app": "Editor",
+        "chars": 96,
+        "words": 16,
+        "text": "Add the storage card next to the sessions tree and keep the provider line short."
+      },
+      {
+        "at": "2026-12-03T17:41:00Z",
+        "app": "Terminal",
+        "chars": 58,
+        "words": 10,
+        "text": "Run the mock on a private bus before touching the session bus."
+      },
+      {
+        "at": "2026-12-03T14:03:00Z",
+        "app": "Chat",
+        "chars": 41,
+        "words": 7,
+        "text": "Which project should the figure go into?"
+      },
+      {
+        "at": "2026-12-02T10:22:00Z",
+        "app": "Editor",
+        "chars": 74,
+        "words": 12,
+        "text": "The meeting notes belong in the project folder, not on the desktop."
+      }
+    ],
+    "meetings": [
+      {
+        "id": "m-1",
+        "title": "Storage card review",
+        "startedAt": "2026-12-04T09:00:00Z",
+        "minutes": 27
+      },
+      {
+        "id": "m-2",
+        "title": "Voice flow walkthrough",
+        "startedAt": "2026-12-03T15:30:00Z",
+        "minutes": 14
+      },
+      {
+        "id": "m-3",
+        "title": "Weekly planning",
+        "startedAt": "2026-12-02T08:00:00Z",
+        "minutes": 43
+      }
+    ]
+  }
 }

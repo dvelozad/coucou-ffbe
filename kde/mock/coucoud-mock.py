@@ -2,18 +2,21 @@
 """coucoud-mock: a stand-in for coucoud that serves the frozen D-Bus contract.
 
 It exists so UI work (the Plasma widget, the Coucou window) can start before the
-real daemon is complete. It serves org.coucou.Daemon1, Sessions1, Approvals1 and
-Harnesses1 on `org.coucou.Daemon` (or --name), object /org/coucou/Daemon, with
-the introspection XML read from kde/dbus/ on every start so it cannot drift from
+real daemon is complete. It serves org.coucou.Daemon1, Sessions1, Approvals1,
+Harnesses1 (contract 1.0) and Chat1, Storage1, Voice1 (contract 1.1) on
+`org.coucou.Daemon` (or --name), object /org/coucou/Daemon, with the
+introspection XML read from kde/dbus/ on every start so it cannot drift from
 the contract.
 
     /usr/bin/python3 kde/mock/coucoud-mock.py --scenario busy
     /usr/bin/python3 kde/mock/coucoud-mock.py --scenario approval --request-after 2
-    /usr/bin/python3 kde/mock/coucoud-mock.py --scenario burst --burst-sessions 200
+    /usr/bin/python3 kde/mock/coucoud-mock.py --scenario chat
+    /usr/bin/python3 kde/mock/coucoud-mock.py --scenario storage
+    /usr/bin/python3 kde/mock/coucoud-mock.py --scenario voice
 
 Every call is logged to stderr as one JSON line: method, caller executable and
 arguments with text bodies reduced to lengths. Never pane text, never
-environment values.
+environment values, never a file path or a transcript.
 
 Only Gio/GLib from gi.repository is used; no pip packages.
 """
@@ -24,6 +27,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import signal
 import sys
 import time
@@ -43,7 +47,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DBUS_DIR = os.path.normpath(os.path.join(HERE, "..", "dbus"))
 DEFAULT_FIXTURE = os.path.join(HERE, "fixtures", "default.json")
 
-CONTRACT = "1.0"
+CONTRACT = "1.1"
 DEFAULT_NAME = "org.coucou.Daemon"
 OBJECT_PATH = "/org/coucou/Daemon"
 
@@ -54,7 +58,25 @@ CLICK_GUARD = 0.6
 PRESENTER_TIMEOUT = 5.0
 MAX_STEPS = 20
 
-SCENARIOS = ("none", "calm", "busy", "approval", "question", "burst", "restart")
+# Contract 1.1: the mock's own pace, chosen so a UI developer sees a stream
+# without waiting. The real daemon's speed is whatever the provider does.
+CHAT_STREAM_SECONDS = 2.0
+DICTATION_TRANSCRIBE_SECONDS = 1.0
+JOB_TICK_SECONDS = 0.12
+
+# Storage1's TransferOptions thresholds (CONTRACT.md, added in 1.1).
+LARGE_BYTES = 500 * 1024 * 1024
+RAW_LOG_BYTES = 50 * 1024 * 1024
+RAW_EXTENSIONS = {".xtc", ".trr", ".dcd", ".lammpstrj", ".nc", ".h5", ".dump"}
+RAW_LOG_PREFIX = "log.lammps"
+DEFAULT_FILE_BYTES = 128 * 1024
+DEFAULT_RECENT_LIMIT = 20
+MAX_TRANSFER_FILES = 20
+
+PROJECT_ID = re.compile(r"^[a-z0-9-]{1,40}$")
+
+SCENARIOS = ("none", "calm", "busy", "approval", "question", "burst", "restart",
+             "chat", "storage", "voice")
 
 CALLER_CHECKED = {
     ("org.coucou.Daemon1", "SetSettings"),
@@ -66,6 +88,16 @@ CALLER_CHECKED = {
     ("org.coucou.Approvals1", "Answer"),
     ("org.coucou.Harnesses1", "ApplyInstall"),
     ("org.coucou.Harnesses1", "ApplyRemove"),
+    # Added in 1.1: anything that leaves the machine or starts a turn.
+    ("org.coucou.Chat1", "Send"),
+    ("org.coucou.Chat1", "Reset"),
+    ("org.coucou.Chat1", "SetModel"),
+    ("org.coucou.Storage1", "SetProject"),
+    ("org.coucou.Storage1", "FileTo"),
+    ("org.coucou.Storage1", "Upload"),
+    ("org.coucou.Storage1", "ShareLink"),
+    ("org.coucou.Voice1", "StartDictation"),
+    ("org.coucou.Voice1", "MeetingToProject"),
 }
 
 SEND_KEYS = {"up", "down", "left", "right", "enter", "esc", "tab", "y", "n",
@@ -318,6 +350,157 @@ class Approvals:
         self._resolved(request, outcome, by)
 
 
+def split_delta_chunks(text, max_chunks=40):
+    """Word-sized Delta chunks that join back into `text` exactly.
+
+    Word by word is what the contract's Delta is for, and a UI that appends
+    blindly must still end up with the whole answer. A long text gets grouped so
+    the stream stays about two seconds whatever its length.
+    """
+    words = text.split(" ")
+    if not text or not words:
+        return []
+    size = max(1, (len(words) + max_chunks - 1) // max_chunks)
+    chunks = []
+    for start in range(0, len(words), size):
+        group = words[start:start + size]
+        piece = " ".join(group)
+        if start + size < len(words):
+            piece += " "
+        chunks.append(piece)
+    return chunks
+
+
+def is_raw_file(name, size):
+    """True for the formats TransferOptions calls raw simulation output."""
+    base = os.path.basename(name).lower()
+    if os.path.splitext(base)[1] in RAW_EXTENSIONS:
+        return True
+    return base.startswith(RAW_LOG_PREFIX) and size > RAW_LOG_BYTES
+
+
+def parse_transfer_options(text):
+    """A TransferOptions JSON string, or the conservative defaults.
+
+    Unknown keys are ignored: the contract lets objects gain fields.
+    """
+    options = {"confirmLarge": False, "confirmRaw": False, "overwrite": False}
+    if text is None or text == "":
+        return options
+    value = parse_json_object(text, "options")
+    for key in list(options):
+        if key not in value:
+            continue
+        if not isinstance(value[key], bool):
+            raise MockError("Invalid", "options.%s must be a boolean" % key)
+        options[key] = value[key]
+    return options
+
+
+def _numbered_name(name, taken):
+    """`name` with " (2)", " (3)"… before the extension until it is free."""
+    stem, suffix = os.path.splitext(name)
+    for number in range(2, 100):
+        candidate = "%s (%d)%s" % (stem, number, suffix)
+        if candidate.lower() not in taken:
+            return candidate
+    raise MockError("Refused", "%s has too many copies in the destination" % name)
+
+
+def plan_transfer(files, existing, options):
+    """Apply every TransferOptions rule and return the destinations.
+
+    `files` is [{"from": path, "name": basename, "size": bytes}] and `existing`
+    the names already in the destination directory, in any case. The rules run
+    in the order the contract lists them: a case-only collision first (Dropbox
+    would silently make a conflict copy), then the 500 MB threshold, then raw
+    simulation output.
+    """
+    planned = []
+    taken = {name.lower() for name in existing}
+    exact = set(existing)
+    for item in files:
+        name = item["name"]
+        clash = name.lower() in taken
+        if clash and name not in exact:
+            other = next(e for e in existing if e.lower() == name.lower())
+            raise MockError(
+                "Refused", "%s differs from %s only by case" % (name, other))
+        if item["size"] > LARGE_BYTES and not options["confirmLarge"]:
+            raise MockError(
+                "Refused", "%s is larger than 500 MB; confirmLarge is required"
+                % name)
+        if is_raw_file(name, item["size"]) and not options["confirmRaw"]:
+            raise MockError(
+                "Refused", "%s is raw simulation output; confirmRaw is required"
+                % name)
+        if clash and name in exact and not options["overwrite"]:
+            final = _numbered_name(name, taken)
+        else:
+            final = name
+        taken.add(final.lower())
+        exact.add(final)
+        planned.append({"from": item["from"], "name": final,
+                        "size": item["size"]})
+    return planned
+
+
+class Chat:
+    """Conversations in memory, plus the model list from the fixture.
+
+    Streaming is the bus layer's job (it owns the GLib timers); this holds the
+    turns so History, Reset and the in-flight assistant turn agree.
+    """
+
+    def __init__(self, models, current, turns):
+        self.models = copy.deepcopy(models)
+        self.current = current
+        self.conversations = {"": copy.deepcopy(turns)}
+        self.seq = 0
+        for turn in self.conversations[""]:
+            match = re.match(r"^t-(\d+)$", str(turn.get("id", "")))
+            if match:
+                self.seq = max(self.seq, int(match.group(1)))
+        for model in self.models:
+            model["current"] = model.get("id") == self.current
+
+    def models_json(self):
+        for model in self.models:
+            model["current"] = model.get("id") == self.current
+        return self.models
+
+    def model(self, model_id):
+        return next((m for m in self.models if m.get("id") == model_id), None)
+
+    def next_id(self):
+        self.seq += 1
+        return "t-%d" % self.seq
+
+    def turns(self, conversation):
+        return self.conversations.setdefault(conversation, [])
+
+    def add_turn(self, conversation, turn):
+        self.turns(conversation).append(turn)
+        return turn
+
+    def history_json(self, conversation):
+        return {"conversation": conversation, "model": self.current,
+                "turns": self.turns(conversation)}
+
+    def reset(self, conversation):
+        self.conversations[conversation] = []
+
+    def find_turn(self, conversation, turn_id):
+        return next((t for t in self.turns(conversation)
+                     if t.get("id") == turn_id), None)
+
+
+def dictation_failure(error, target=""):
+    """A VoiceResult that says no, in the shape the contract defines."""
+    return {"ok": False, "target": target, "chars": 0,
+            "delivered": "none", "error": error}
+
+
 def load_fixture(path):
     try:
         with open(path, encoding="utf-8") as handle:
@@ -348,6 +531,34 @@ def load_fixture(path):
     for harness in data.get("harnesses") or []:
         if not isinstance(harness, dict) or not isinstance(harness.get("id"), str):
             die("every fixture harness needs a string id")
+    chat = data.get("chat")
+    if not isinstance(chat, dict) or not isinstance(chat.get("models"), list):
+        die("fixture has no chat.models list (contract 1.1)")
+    if not chat["models"]:
+        die("fixture chat.models is empty")
+    for model in chat["models"]:
+        if (not isinstance(model, dict) or not isinstance(model.get("id"), str)
+                or not isinstance(model.get("available"), bool)
+                or not isinstance(model.get("why"), str)):
+            die("every chat model needs id, available and why")
+    if chat.get("current") not in {m["id"] for m in chat["models"]}:
+        die("fixture chat.current is not one of chat.models")
+    if not isinstance(chat.get("answer"), str) or not chat["answer"]:
+        die("fixture chat.answer must be a non-empty string")
+    storage = data.get("storage")
+    if not isinstance(storage, dict) or not isinstance(storage.get("providers"), list):
+        die("fixture has no storage.providers list (contract 1.1)")
+    for provider in storage["providers"]:
+        if not isinstance(provider, dict) or not isinstance(provider.get("id"), str):
+            die("every storage provider needs a string id")
+    if not isinstance(storage.get("recent"), list):
+        die("fixture storage.recent must be a list")
+    voice = data.get("voice")
+    if not isinstance(voice, dict) or not isinstance(voice.get("transcript"), str):
+        die("fixture has no voice.transcript string (contract 1.1)")
+    for key in ("history", "meetings"):
+        if not isinstance(voice.get(key), list):
+            die("fixture voice.%s must be a list" % key)
     return data
 
 
@@ -376,7 +587,8 @@ def load_introspection(directory):
     except GLib.Error as exc:
         die("introspection XML rejected: %s" % exc.message)
     wanted = {"org.coucou.Daemon1", "org.coucou.Sessions1",
-              "org.coucou.Approvals1", "org.coucou.Harnesses1"}
+              "org.coucou.Approvals1", "org.coucou.Harnesses1",
+              "org.coucou.Chat1", "org.coucou.Storage1", "org.coucou.Voice1"}
     missing = wanted - {iface.name for iface in node.interfaces}
     if missing:
         die("contract XML lacks %s" % ", ".join(sorted(missing)))
@@ -420,6 +632,33 @@ class Mock:
         self.companion = copy.deepcopy(fixture.get("companion") or {})
         self.history = copy.deepcopy(fixture.get("history") or [])
         self.revision = int(snapshot.get("revision") or 0)
+
+        chat_fixture = fixture["chat"]
+        self.chat = Chat(chat_fixture["models"], chat_fixture["current"],
+                         chat_fixture.get("turns") or [])
+        self.chat_answer = chat_fixture["answer"]
+        self.chat_prompts = list(chat_fixture.get("prompts") or [])
+        self.chat_fail = bool(getattr(args, "chat_fail", False))
+        self.streams = {}
+        self.busy = {}  # conversation id -> the turn streaming in it
+
+        storage = copy.deepcopy(fixture["storage"])
+        self.providers = storage["providers"]
+        self.recents = storage["recent"]
+        self.fake_sizes = storage.get("sizes") or {}
+        self.existing = {directory: list(names) for directory, names
+                         in (storage.get("existingByDir") or {}).items()}
+        self.jobs = {}
+        self._job_seq = 0
+
+        voice = copy.deepcopy(fixture["voice"])
+        self.voice = voice
+        self.voice_state = {"state": "idle", "target": ""}
+        self.meeting = {"state": "idle", "title": None, "elapsedSeconds": None,
+                        "id": None, "startedAt": None}
+        self._meeting_seq = len(voice.get("meetings") or [])
+        self._meeting_timer = None
+        self._transcription_loop = None
 
         if self.request_after is None:
             self.request_after = 2.0 if self.scenario == "question" else 20.0
@@ -643,6 +882,12 @@ class Mock:
             self.start_burst()
         elif self.scenario == "restart":
             self.start_restart()
+        elif self.scenario == "chat":
+            self.after(1.5, self.chat_cycle)
+        elif self.scenario == "storage":
+            self.after(2.0, self.storage_cycle)
+        elif self.scenario == "voice":
+            self.after(2.0, self.voice_cycle)
 
     def calm_step(self):
         pool = self.reachable_sessions()
@@ -819,13 +1064,396 @@ class Mock:
         self.after(6.0, drop)
         self.after(10.0, reclaim)
 
+    # -- chat (contract 1.1) ------------------------------------------------
+    def chat_cycle(self):
+        """A demo conversation, so streaming can be watched without a caller."""
+        if "" in self.busy:
+            self.after(2.0, self.chat_cycle)
+            return
+        prompt = (self.rng.choice(self.chat_prompts) if self.chat_prompts
+                  else "Hello.")
+        self.start_chat_turn("", prompt, [], None)
+        self.after(9.0, self.chat_cycle)
+
+    def start_chat_turn(self, conversation, text, attachments, model):
+        """Append the user turn, then stream the canned answer as the next one.
+
+        The assistant turn is in History from the start with `done: false`, so a
+        view that refreshes while text arrives shows the same turn it is
+        appending to.
+        """
+        model_id = (model or {}).get("id") or self.chat.current
+        self.chat.add_turn(conversation, {
+            "id": self.chat.next_id(), "role": "user", "text": text,
+            "attachments": list(attachments or [])})
+        if self.chat_fail:
+            turn = self.chat.next_id()
+            self.after(0.05, lambda: self.emit(
+                "org.coucou.Chat1", "Failed", "(ss)",
+                (turn, "mock: chat is unavailable (--chat-fail)")))
+            return turn
+        entry = {"id": self.chat.next_id(), "role": "assistant", "text": "",
+                 "model": model_id, "done": False}
+        self.chat.add_turn(conversation, entry)
+        chunks = split_delta_chunks(self.chat_answer)
+        stream = {"turn": entry["id"], "conversation": conversation,
+                  "model": model_id, "chunks": chunks, "index": 0,
+                  "entry": entry, "timer": None}
+        self.streams[entry["id"]] = stream
+        self.busy[conversation] = entry["id"]
+        interval = max(20, int(CHAT_STREAM_SECONDS * 1000 / max(1, len(chunks))))
+        stream["timer"] = GLib.timeout_add(
+            interval, lambda: self.chat_tick(entry["id"]))
+        return entry["id"]
+
+    def chat_tick(self, turn):
+        stream = self.streams.get(turn)
+        if stream is None:
+            return False
+        if stream["index"] >= len(stream["chunks"]):
+            self.complete_chat_turn(turn, stopped=False)
+            return False
+        chunk = stream["chunks"][stream["index"]]
+        stream["index"] += 1
+        stream["entry"]["text"] += chunk
+        self.emit("org.coucou.Chat1", "Delta", "(ss)", (turn, chunk))
+        if stream["index"] >= len(stream["chunks"]):
+            self.complete_chat_turn(turn, stopped=False)
+            return False
+        return True
+
+    def complete_chat_turn(self, turn, stopped):
+        stream = self.streams.pop(turn, None)
+        if stream is None:
+            return
+        stream["entry"]["done"] = True
+        self.busy.pop(stream["conversation"], None)
+        payload = {"turn": turn, "model": stream["model"],
+                   "text": stream["entry"]["text"]}
+        if stopped:
+            payload["stopped"] = True
+        self.emit("org.coucou.Chat1", "Done", "(ss)",
+                  (turn, json.dumps(payload, separators=(",", ":"))))
+
+    # -- storage (contract 1.1) ---------------------------------------------
+    def provider(self, provider_id):
+        return next((p for p in self.providers if p.get("id") == provider_id),
+                    None)
+
+    def set_provider_state(self, provider, state):
+        if provider is None or provider.get("state") == state:
+            return
+        provider["state"] = state
+        self.emit("org.coucou.Storage1", "Changed", "()", ())
+
+    def size_of(self, path):
+        # The mock never stats a real file: a name in the fixture's sizes table
+        # gets that size, everything else a small one.
+        return int(self.fake_sizes.get(os.path.basename(path.rstrip("/")),
+                                       DEFAULT_FILE_BYTES))
+
+    def project_by_id(self, project_id):
+        return next((p for p in self.projects if p.get("id") == project_id), None)
+
+    def default_destination(self, project):
+        cloud = project.get("cloud") or []
+        if not cloud:
+            raise MockError("Refused", "project %s has no cloud target"
+                            % project.get("id"))
+        entry = cloud[0]
+        provider = self.provider(entry.get("provider"))
+        if provider is None:
+            raise MockError("Unavailable", "provider %s is not configured"
+                            % entry.get("provider"))
+        path = entry.get("path")
+        if not isinstance(path, str) or not path:
+            raise MockError("Unavailable", "project %s has an empty cloud path"
+                            % project.get("id"))
+        return provider, path
+
+    def destination_dir(self, path, subdir):
+        directory = path.strip("/")
+        if subdir:
+            subdir = subdir.strip("/")
+            directory = (directory + "/" + subdir) if directory else subdir
+        return directory
+
+    def full_destination(self, provider, directory, name):
+        root = (provider.get("remote") or provider.get("root") or "").rstrip("/")
+        parts = [part for part in (directory.strip("/"), name) if part]
+        if root.endswith(":"):
+            return root + "/".join(parts)
+        return root + "/" + "/".join(parts)
+
+    def transfer_files(self, paths, provider, relative, directory, options):
+        """Shared by FileTo and Upload: plan the copy, never touch a file."""
+        if not isinstance(paths, list):
+            raise MockError("Invalid", "paths must be a list")
+        if not paths:
+            raise MockError("Invalid", "paths is empty")
+        if len(paths) > MAX_TRANSFER_FILES:
+            raise MockError("Invalid", "at most %d files per transfer"
+                            % MAX_TRANSFER_FILES)
+        files = []
+        for path in paths:
+            if not isinstance(path, str) or not path:
+                raise MockError("Invalid", "every path must be a non-empty string")
+            name = os.path.basename(path.rstrip("/"))
+            if not name:
+                raise MockError("Invalid", "a path has no file name")
+            files.append({"from": path, "name": name, "size": self.size_of(path)})
+        existing = self.existing.setdefault(directory, [])
+        planned = plan_transfer(files, existing, options)
+        for item in planned:
+            item["to"] = self.full_destination(provider, relative, item["name"])
+        existing.extend(item["name"] for item in planned)
+        return planned
+
+    def validate_project(self, value):
+        project_id = value.get("id")
+        if not isinstance(project_id, str) or not PROJECT_ID.match(project_id):
+            raise MockError("Invalid", "project id must match [a-z0-9-]{1,40}")
+        label = value.get("label", project_id)
+        if not isinstance(label, str) or not label:
+            raise MockError("Invalid", "label must be a non-empty string")
+        folders = value.get("folders") or []
+        if not isinstance(folders, list) or not all(
+                isinstance(folder, str) and os.path.isabs(folder)
+                for folder in folders):
+            raise MockError("Invalid", "folders must be absolute paths")
+        labels = value.get("workspaceLabels") or []
+        if not isinstance(labels, list) or not all(
+                isinstance(item, str) for item in labels):
+            raise MockError("Invalid", "workspaceLabels must be strings")
+        cloud = value.get("cloud") or []
+        if not isinstance(cloud, list):
+            raise MockError("Invalid", "cloud must be a list")
+        known = {provider.get("id") for provider in self.providers}
+        clean = []
+        for entry in cloud:
+            if not isinstance(entry, dict):
+                raise MockError("Invalid", "every cloud entry must be an object")
+            provider_id = entry.get("provider")
+            path = entry.get("path")
+            if provider_id not in known:
+                raise MockError("Invalid", "unknown cloud provider %s"
+                                % provider_id)
+            if not isinstance(path, str) or not path or os.path.isabs(path):
+                raise MockError("Invalid", "cloud path must be relative")
+            clean.append({"provider": provider_id, "path": path})
+        return {"id": project_id, "label": label, "folders": list(folders),
+                "workspaceLabels": list(labels), "cloud": clean}
+
+    def start_transfer(self, paths, provider, directory, options, invocation):
+        files = self.transfer_files(paths, provider, directory, directory,
+                                    options)
+        job = self.run_job(files, provider)
+        invocation.return_value(GLib.Variant("(s)", (job,)))
+
+    def run_job(self, files, provider=None):
+        self._job_seq += 1
+        job = "j-%d" % self._job_seq
+        records = []
+        done_files = 0
+        bytes_done = 0
+        for item in files:
+            for fraction in (0.5, 1.0):
+                records.append({"done": done_files, "file": item["name"],
+                                "bytes": bytes_done + int(item["size"] * fraction)})
+            done_files += 1
+            bytes_done += item["size"]
+        state = {"job": job, "files": files, "records": records,
+                 "total": len(files), "totalBytes": bytes_done,
+                 "provider": provider.get("id") if provider else None,
+                 "previous": provider.get("state") if provider else None}
+        self.jobs[job] = state
+        if provider is not None:
+            self.set_provider_state(provider, "syncing")
+        GLib.timeout_add(int(JOB_TICK_SECONDS * 1000),
+                         lambda: self.job_tick(job))
+        return job
+
+    def job_tick(self, job):
+        state = self.jobs.get(job)
+        if state is None:
+            return False
+        if not state["records"]:
+            self.finish_job(job)
+            return False
+        record = state["records"].pop(0)
+        payload = {"job": job, "done": record["done"], "total": state["total"],
+                   "bytes": record["bytes"], "totalBytes": state["totalBytes"],
+                   "file": record["file"]}
+        self.emit("org.coucou.Storage1", "JobProgress", "(ss)",
+                  (job, json.dumps(payload, separators=(",", ":"))))
+        return True
+
+    def finish_job(self, job):
+        state = self.jobs.pop(job, None)
+        if state is None:
+            return
+        payload = {"job": job, "ok": True,
+                   "files": [{"from": f["from"], "to": f["to"]}
+                             for f in state["files"]]}
+        self.emit("org.coucou.Storage1", "JobDone", "(ss)",
+                  (job, json.dumps(payload, separators=(",", ":"))))
+        provider = self.provider(state["provider"]) if state["provider"] else None
+        if provider is not None and not any(j["provider"] == provider["id"]
+                                            for j in self.jobs.values()):
+            self.set_provider_state(provider, state["previous"] or "uptodate")
+
+    # -- voice (contract 1.1) -----------------------------------------------
+    def voice_status_json(self):
+        return {
+            "hex": self.voice.get("hex", "missing"),
+            "state": self.voice_state["state"],
+            "target": self.voice_state["target"],
+            "model": self.voice.get("model", ""),
+            "shortcut": self.voice.get("shortcut", ""),
+            "meeting": {"state": self.meeting["state"],
+                        "title": self.meeting["title"],
+                        "elapsedSeconds": self.meeting["elapsedSeconds"]},
+        }
+
+    def emit_voice(self):
+        self.emit("org.coucou.Voice1", "StateChanged", "(s)",
+                  (json.dumps(self.voice_status_json(), separators=(",", ":")),))
+
+    def start_dictation(self, target):
+        if self.voice_state["state"] != "idle":
+            raise MockError("Refused", "a dictation is already in progress")
+        if target not in ("", "chat"):
+            if not target.startswith("session:"):
+                raise MockError(
+                    "Invalid", 'target must be "", "chat" or "session:<id>"')
+            if not target[len("session:"):]:
+                raise MockError("Invalid", "session: needs a session id")
+            self.session_or_404(target[len("session:"):])
+        self.voice_state = {"state": "recording", "target": target}
+        self.emit_voice()
+
+    def stop_dictation(self, wait=True):
+        """Transcribe for a second, then deliver.
+
+        The contract has StopDictation return the VoiceResult, so the bus
+        handler waits; a nested main loop keeps signals and other calls flowing
+        instead of blocking them with sleep().
+        """
+        if self.voice_state["state"] != "recording":
+            return dictation_failure("not-recording")
+        self.voice_state["state"] = "transcribing"
+        self.emit_voice()
+        box = {}
+
+        def finish():
+            box["result"] = self.finish_dictation()
+            if self._transcription_loop is not None:
+                self._transcription_loop.quit()
+            return False
+
+        GLib.timeout_add(int(DICTATION_TRANSCRIBE_SECONDS * 1000), finish)
+        if not wait:
+            return None
+        loop = GLib.MainLoop()
+        self._transcription_loop = loop
+        GLib.timeout_add(int((DICTATION_TRANSCRIBE_SECONDS + 2.0) * 1000),
+                         lambda: (loop.quit(), False)[1])
+        loop.run()
+        self._transcription_loop = None
+        return box.get("result") or dictation_failure("timeout")
+
+    def finish_dictation(self):
+        if self.voice_state["state"] != "transcribing":
+            return dictation_failure("cancelled")
+        target = self.voice_state["target"]
+        text = self.voice.get("transcript") or ""
+        chars = len(text)
+        delivered, error, ok = "none", None, True
+        if not text.strip():
+            ok, error = False, "no-speech"
+        elif target == "":
+            delivered = "pasted"
+        elif target == "chat":
+            if self.dictation_to_chat(text):
+                delivered = "chat"
+            else:
+                ok, error = False, "chat-busy"
+        elif target.startswith("session:"):
+            session = self.by_id.get(target[len("session:"):])
+            if session is None:
+                ok, error = False, "session-gone"
+            else:
+                # Rule 9: typed into the pane, not submitted. The mock keeps the
+                # transcript out of the step and out of its log.
+                self.append_step(session, "dictation",
+                                 "dictation: %d chars" % chars)
+                self.touch(session)
+                delivered = "session"
+        result = {"ok": ok, "target": target, "chars": chars,
+                  "delivered": delivered, "error": error}
+        # The contract returns the text only to the caller, and only when the
+        # target is the caller itself or the chat.
+        if target in ("", "chat"):
+            result["text"] = text
+        self.voice_state = {"state": "idle", "target": ""}
+        self.emit_voice()
+        return result
+
+    def dictation_to_chat(self, text):
+        if "" in self.busy:
+            return None
+        return self.start_chat_turn("", text, [], None)
+
+    def meeting_tick(self):
+        if self.meeting["state"] != "recording":
+            return False
+        if self.meeting["elapsedSeconds"] is not None:
+            self.meeting["elapsedSeconds"] += 1
+            self.emit_voice()
+        return True
+
+    def recording_meeting(self, meeting_id):
+        return next((m for m in self.voice.get("meetings") or []
+                     if m.get("id") == meeting_id), None)
+
+    def voice_cycle(self):
+        """Record, deliver to the chat, repeat: the whole flow without a user."""
+        if self.voice_state["state"] != "idle":
+            self.after(1.0, self.voice_cycle)
+            return
+        self.start_dictation("chat")
+        self.after(2.5, self.voice_cycle_stop)
+        self.after(3.5, self.voice_cycle)
+
+    def voice_cycle_stop(self):
+        if self.voice_state["state"] == "recording":
+            self.stop_dictation(wait=False)
+
+    def storage_cycle(self):
+        """A small fake transfer every ten seconds, for the job UI."""
+        project = self.project_by_id("coucou") or next(
+            (p for p in self.projects if p.get("cloud")), None)
+        if project is not None:
+            try:
+                provider, path = self.default_destination(project)
+                directory = self.destination_dir(path, "demo")
+                name = "demo-%d.png" % (self._job_seq + 1)
+                item = {"from": "/home/dev/demo/" + name, "name": name,
+                        "size": 64 * 1024}
+                item["to"] = self.full_destination(provider, directory, name)
+                self.existing.setdefault(directory, []).append(name)
+                self.run_job([item], provider)
+            except MockError as exc:
+                self.log("scenario", action="storage_skipped", error=exc.kind)
+        self.after(10.0, self.storage_cycle)
+
     # -- method dispatch ----------------------------------------------------
     def on_method_call(self, conn, sender, path, interface, member, params,
                        invocation):
         caller = self.caller_info(sender)
         self.log("call", iface=interface, method=member, caller=caller,
-                 args=self.safe_args(member, params))
-        handler = getattr(self, "h_" + member, None)
+                 args=self.safe_args(interface, member, params))
+        handler = self.handler_for(interface, member)
         if handler is None or interface not in self._methods.get(member, ()):
             self.fail(invocation, "Invalid", "unknown method %s.%s"
                       % (interface, member))
@@ -849,13 +1477,74 @@ class Mock:
         except GLib.Error:
             pass
 
-    def safe_args(self, member, params):
-        """Arguments for the log, with text bodies reduced to lengths."""
+    def handler_for(self, interface, member):
+        """`h_<Interface>_<Method>`, else `h_<Method>`.
+
+        Status and History exist on more than one interface, so the interface
+        name comes first; the short name keeps the 1.0 handlers as they were.
+        """
+        prefix = interface.rsplit(".", 1)[-1]
+        for name in ("h_%s_%s" % (prefix, member), "h_" + member):
+            handler = getattr(self, name, None)
+            if callable(handler):
+                return handler
+        return None
+
+    def safe_args(self, interface, member, params):
+        """Arguments for the log, with text bodies reduced to lengths.
+
+        The interface matters: History exists on Sessions1, Chat1 and Voice1.
+        """
         try:
             args = params.unpack()
         except Exception:
             return {}
         try:
+            if interface == "org.coucou.Chat1" and member == "History":
+                return {"conversationChars": len(str(args[0]))}
+            if interface == "org.coucou.Chat1" and member == "Send":
+                return {"conversationChars": len(str(args[0])),
+                        "textChars": len(str(args[1])),
+                        "attachments": len(args[2] or ()),
+                        "model": args[3]}
+            if interface == "org.coucou.Chat1" and member == "Reset":
+                return {"conversationChars": len(str(args[0]))}
+            if interface == "org.coucou.Storage1" and member == "Recent":
+                return {"project": args[0], "limit": args[1]}
+            if interface == "org.coucou.Storage1" and member == "SetProject":
+                try:
+                    keys = sorted(json.loads(args[0]).keys())
+                except (TypeError, ValueError):
+                    keys = []
+                return {"keys": keys}
+            if interface == "org.coucou.Storage1" and member in ("FileTo",
+                                                                 "Upload"):
+                try:
+                    keys = sorted(json.loads(args[-1]).keys())
+                except (TypeError, ValueError):
+                    keys = []
+                if member == "FileTo":
+                    return {"files": len(args[0]), "project": args[1],
+                            "subdirChars": len(str(args[2])),
+                            "options": keys}
+                return {"files": len(args[0]),
+                        "targetChars": len(str(args[1])), "options": keys}
+            if interface == "org.coucou.Storage1" and member in ("ShareLink",
+                                                                 "Reveal"):
+                return {"pathChars": len(str(args[0]))}
+            if interface == "org.coucou.Voice1" and member == "History":
+                return {"queryChars": len(str(args[0])), "limit": args[1],
+                        "withText": args[2]}
+            if interface == "org.coucou.Voice1" and member == "Meetings":
+                return {"queryChars": len(str(args[0])), "limit": args[1]}
+            if interface == "org.coucou.Voice1" and member == "MeetingToProject":
+                return {"meeting": args[0], "project": args[1]}
+            if interface == "org.coucou.Voice1" and member == "OpenHex":
+                return {"pane": args[0]}
+            if interface == "org.coucou.Voice1" and member in (
+                    "StartDictation", "StopDictation", "CancelDictation",
+                    "RecordMeeting", "StopMeeting"):
+                return {"target": args[0]} if args else {}
             if member == "RegisterPresenter":
                 return {"surface": args[0]}
             if member in ("Heartbeat", "Shown"):
@@ -937,7 +1626,8 @@ class Mock:
                                    for m in self.machines]},
             "relay": {"listening": True},
             "presenters": len(self.approvals.live_presenters()),
-            "hex": {"running": False},
+            "hex": {"running": self.voice.get("hex") == "running",
+                    "state": self.voice_state["state"]},
         })
 
     def h_GetSettings(self, params, invocation, caller):
@@ -1227,6 +1917,252 @@ class Mock:
         self.emit("org.coucou.Harnesses1", "Changed", "()", ())
         self.return_json(invocation, harness)
 
+    # -- Chat1 --------------------------------------------------------------
+    def h_Chat1_Models(self, params, invocation, caller):
+        self.return_json(invocation, self.chat.models_json())
+
+    def h_Chat1_History(self, params, invocation, caller):
+        conversation = _str_arg(params.unpack()[0], "conversation")
+        self.return_json(invocation, self.chat.history_json(conversation))
+
+    def h_Chat1_Send(self, params, invocation, caller):
+        conversation, text, attachments, model_id = params.unpack()
+        conversation = _str_arg(conversation, "conversation")
+        text = _str_arg(text, "text")
+        if not text.strip():
+            raise MockError("Invalid", "text is empty")
+        if not isinstance(attachments, list) or not all(
+                isinstance(path, str) and path for path in attachments):
+            raise MockError("Invalid", "attachments must be absolute paths")
+        if model_id == "":
+            model = self.chat.model(self.chat.current)
+        else:
+            model = self.chat.model(_str_arg(model_id, "model"))
+            if model is None:
+                raise MockError("Invalid", "no model %s" % model_id)
+        if not model.get("available"):
+            raise MockError("Unavailable", model.get("why") or "model unavailable")
+        if conversation in self.busy:
+            raise MockError("Refused", "a turn is already streaming in %s"
+                            % (conversation or "the main conversation"))
+        turn = self.start_chat_turn(conversation, text, attachments, model)
+        invocation.return_value(GLib.Variant("(s)", (turn,)))
+
+    def h_Chat1_Stop(self, params, invocation, caller):
+        turn = _str_arg(params.unpack()[0], "turn")
+        stream = self.streams.get(turn)
+        if stream is None:
+            # A turn that already finished is not an error: Stop is a button a
+            # user can hit at the same moment the answer ends.
+            known = any(self.chat.find_turn(conversation, turn)
+                        for conversation in list(self.chat.conversations))
+            if not known:
+                raise MockError("NotFound", "no turn %s" % turn)
+            invocation.return_value(None)
+            return
+        if stream["timer"] is not None:
+            GLib.source_remove(stream["timer"])
+            stream["timer"] = None
+        self.complete_chat_turn(turn, stopped=True)
+        invocation.return_value(None)
+
+    def h_Chat1_Reset(self, params, invocation, caller):
+        conversation = _str_arg(params.unpack()[0], "conversation")
+        self.chat.reset(conversation)
+        invocation.return_value(None)
+
+    def h_Chat1_SetModel(self, params, invocation, caller):
+        model_id = _str_arg(params.unpack()[0], "model")
+        model = self.chat.model(model_id)
+        if model is None:
+            raise MockError("Invalid", "no model %s" % model_id)
+        if not model.get("available"):
+            raise MockError("Unavailable", model.get("why") or "model unavailable")
+        self.chat.current = model_id
+        invocation.return_value(None)
+
+    # -- Storage1 -----------------------------------------------------------
+    def h_Storage1_Status(self, params, invocation, caller):
+        self.return_json(invocation, {"providers": self.providers})
+
+    def h_Storage1_Projects(self, params, invocation, caller):
+        self.return_json(invocation, self.projects)
+
+    def h_Storage1_SetProject(self, params, invocation, caller):
+        project = self.validate_project(
+            parse_json_object(params.unpack()[0], "project"))
+        existing = self.project_by_id(project["id"])
+        if existing is None:
+            self.projects.append(project)
+        else:
+            self.projects[self.projects.index(existing)] = project
+        self.emit("org.coucou.Storage1", "Changed", "()", ())
+        self.return_json(invocation, project)
+
+    def h_Storage1_Recent(self, params, invocation, caller):
+        project_id, limit = params.unpack()
+        project_id = _str_arg(project_id, "project")
+        limit = int(limit)
+        if limit <= 0:
+            limit = DEFAULT_RECENT_LIMIT
+        limit = min(limit, 200)
+        items = [item for item in self.recents
+                 if not project_id or item.get("project") == project_id]
+        items.sort(key=lambda item: item.get("modified") or "", reverse=True)
+        self.return_json(invocation, items[:limit])
+
+    def h_Storage1_FileTo(self, params, invocation, caller):
+        paths, project_id, subdir, options_text = params.unpack()
+        options = parse_transfer_options(options_text)
+        project_id = _str_arg(project_id, "project")
+        subdir = _str_arg(subdir, "subdir")
+        project = self.project_by_id(project_id)
+        if project is None:
+            raise MockError("NotFound", "no project %s" % project_id)
+        provider, path = self.default_destination(project)
+        directory = self.destination_dir(path, subdir)
+        self.start_transfer(paths, provider, directory, options, invocation)
+
+    def h_Storage1_Upload(self, params, invocation, caller):
+        paths, target, options_text = params.unpack()
+        options = parse_transfer_options(options_text)
+        target = _str_arg(target, "target")
+        if ":" not in target:
+            raise MockError("Invalid", 'target must look like "gdrive:Shared/x"')
+        prefix, _, relative = target.partition(":")
+        provider = next((p for p in self.providers
+                         if p.get("id") == prefix
+                         or str(p.get("remote") or "").rstrip(":") == prefix),
+                        None)
+        if provider is None:
+            raise MockError("NotFound", "no provider %s" % prefix)
+        # The whole target stays the bookkeeping key; only the part after the
+        # remote prefix goes into the fake destination path.
+        directory = target.rstrip("/")
+        files = self.transfer_files(paths, provider, relative.strip("/"),
+                                    directory, options)
+        job = self.run_job(files, provider)
+        invocation.return_value(GLib.Variant("(s)", (job,)))
+
+    def h_Storage1_ShareLink(self, params, invocation, caller):
+        path = _str_arg(params.unpack()[0], "path")
+        if not path:
+            raise MockError("Invalid", "path is empty")
+        digest = hashlib.sha256(path.encode("utf-8")).hexdigest()[:12]
+        # A reserved TLD: the link never resolves, so nobody mistakes it for a
+        # real share.
+        invocation.return_value(GLib.Variant(
+            "(s)", ("https://example.invalid/s/" + digest,)))
+
+    def h_Storage1_Reveal(self, params, invocation, caller):
+        _str_arg(params.unpack()[0], "path")
+        invocation.return_value(None)
+
+    # -- Voice1 -------------------------------------------------------------
+    def h_Voice1_Status(self, params, invocation, caller):
+        self.return_json(invocation, self.voice_status_json())
+
+    def h_Voice1_StartDictation(self, params, invocation, caller):
+        self.start_dictation(_str_arg(params.unpack()[0], "target"))
+        invocation.return_value(None)
+
+    def h_Voice1_StopDictation(self, params, invocation, caller):
+        self.return_json(invocation, self.stop_dictation(wait=True))
+
+    def h_Voice1_CancelDictation(self, params, invocation, caller):
+        if self.voice_state["state"] != "idle":
+            self.voice_state = {"state": "idle", "target": ""}
+            self.emit_voice()
+        invocation.return_value(None)
+
+    def h_Voice1_History(self, params, invocation, caller):
+        query, limit, with_text = params.unpack()
+        needle = str(query).lower()
+        limit = int(limit)
+        if limit <= 0:
+            limit = DEFAULT_RECENT_LIMIT
+        limit = min(limit, 200)
+        items = []
+        for entry in self.voice.get("history") or []:
+            text = entry.get("text") or ""
+            if needle and needle not in str(entry.get("app") or "").lower() \
+                    and needle not in text.lower():
+                continue
+            item = {key: entry.get(key) for key in ("at", "app", "chars",
+                                                    "words")}
+            if with_text:
+                item["text"] = text
+            items.append(item)
+        self.return_json(invocation, items[:limit])
+
+    def h_Voice1_Meetings(self, params, invocation, caller):
+        query, limit = params.unpack()
+        needle = str(query).lower()
+        limit = int(limit)
+        if limit <= 0:
+            limit = DEFAULT_RECENT_LIMIT
+        limit = min(limit, 200)
+        items = [meeting for meeting in self.voice.get("meetings") or []
+                 if not needle or needle in str(meeting.get("title") or "").lower()]
+        self.return_json(invocation, items[:limit])
+
+    def h_Voice1_RecordMeeting(self, params, invocation, caller):
+        if self.meeting["state"] == "recording":
+            raise MockError("Refused", "a meeting is already recording")
+        self._meeting_seq += 1
+        self.meeting = {"state": "recording",
+                        "title": "Meeting %d" % self._meeting_seq,
+                        "elapsedSeconds": 0,
+                        "id": "m-%d" % self._meeting_seq,
+                        "startedAt": now_iso()}
+        self.emit_voice()
+        self._meeting_timer = GLib.timeout_add(1000, self.meeting_tick)
+        invocation.return_value(None)
+
+    def h_Voice1_StopMeeting(self, params, invocation, caller):
+        if self.meeting["state"] != "recording":
+            invocation.return_value(None)
+            return
+        if self._meeting_timer is not None:
+            GLib.source_remove(self._meeting_timer)
+            self._meeting_timer = None
+        meeting = {"id": self.meeting["id"], "title": self.meeting["title"],
+                   "startedAt": self.meeting["startedAt"],
+                   "minutes": max(1, int(round(
+                       (self.meeting["elapsedSeconds"] or 0) / 60.0)))}
+        self.voice.setdefault("meetings", []).insert(0, meeting)
+        self.meeting = {"state": "idle", "title": None, "elapsedSeconds": None,
+                        "id": None, "startedAt": None}
+        self.emit_voice()
+        invocation.return_value(None)
+
+    def h_Voice1_MeetingToProject(self, params, invocation, caller):
+        meeting_id, project_id = params.unpack()
+        meeting_id = _str_arg(meeting_id, "meeting")
+        project_id = _str_arg(project_id, "project")
+        meeting = self.recording_meeting(meeting_id)
+        if meeting is None:
+            raise MockError("NotFound", "no meeting %s" % meeting_id)
+        project = self.project_by_id(project_id)
+        if project is None:
+            raise MockError("NotFound", "no project %s" % project_id)
+        provider, path = self.default_destination(project)
+        directory = self.destination_dir(path, "")
+        slug = re.sub(r"[^a-z0-9]+", "-",
+                      str(meeting.get("title") or meeting_id).lower()).strip("-")
+        name = "%s.md" % (slug or meeting_id)
+        item = {"from": "/home/dev/voice/%s.md" % meeting_id, "name": name,
+                "size": 4096}
+        item["to"] = self.full_destination(provider, directory, name)
+        self.existing.setdefault(directory, []).append(name)
+        job = self.run_job([item], provider)
+        invocation.return_value(GLib.Variant("(s)", (job,)))
+
+    def h_Voice1_OpenHex(self, params, invocation, caller):
+        _str_arg(params.unpack()[0], "pane")
+        self.log("voice", action="open_hex")
+        invocation.return_value(None)
+
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
@@ -1245,6 +2181,8 @@ def main(argv=None):
                         help="seconds before a request expires (default 60)")
     parser.add_argument("--burst-sessions", type=int, default=200,
                         help="sessions in --scenario burst (default 200)")
+    parser.add_argument("--chat-fail", action="store_true",
+                        help="every chat turn ends Failed instead of streaming")
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--allow", action="append", default=[],
                         metavar="EXE",
