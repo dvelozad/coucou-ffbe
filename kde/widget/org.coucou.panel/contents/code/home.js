@@ -67,3 +67,33 @@ function machineNote(group) {
     var n = group.count + (group.count === 1 ? " session" : " sessions");
     return group.machine.remote ? "remote · " + n : n;
 }
+
+/** One machine's sessions as a single list, the urgent first, each with its workspace's label. */
+function battles(group) {
+    var out = [];
+    ((group && group.workspaces) || []).forEach(function (w) {
+        w.sessions.forEach(function (s) { out.push({ session: s, workspace: String(w.workspace.label || "") }); });
+    });
+    function rank(s) {
+        if (s.state === "done" && s.seen === false) return 2.5;
+        return URGENCY[s.state] === undefined ? 4 : URGENCY[s.state];
+    }
+    out.sort(function (a, b) {
+        var ra = rank(a.session), rb = rank(b.session);
+        if (ra !== rb) return ra - rb;
+        return String(a.session.id) < String(b.session.id) ? -1 : 1;
+    });
+    return out;
+}
+
+/** How many of a machine's sessions are in a fight, and how many wait for a person. */
+function machineCounts(group) {
+    var live = 0, waiting = 0;
+    ((group && group.workspaces) || []).forEach(function (w) {
+        w.sessions.forEach(function (s) {
+            if (s.state === "working") live += 1;
+            if (s.state === "blocked" || s.state === "error") waiting += 1;
+        });
+    });
+    return { live: live, waiting: waiting, total: group ? group.count : 0 };
+}

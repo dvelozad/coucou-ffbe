@@ -212,7 +212,7 @@ Item {
                 id: layer
                 required property string name
                 readonly property var anim: actor.anims ? actor.anims[layer.name] : null
-                readonly property real s: layer.anim ? Act.scale(layer.anim, actor.sourceHeight, actor.density) : 0
+                readonly property real s: layer.anim ? Act.scale(layer.anim, actor.sourceHeight, actor.density, actor.unit ? actor.unit.sheetBody : 240) : 0
                 readonly property var at: layer.anim ? Act.place(layer.anim, layer.s, actor.feetX, actor.feetY)
                                                      : ({ x: 0, y: 0, w: 0, h: 0 })
                 readonly property bool current: actor.strip === layer.name

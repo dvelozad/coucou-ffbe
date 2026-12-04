@@ -80,9 +80,9 @@ function origin(anim, i) {
 }
 
 /** Screen pixels per sheet pixel for a strip: one density for every unit. */
-function scale(anim, sourceHeight, density) {
+function scale(anim, sourceHeight, density, sheetBody) {
     var body = (Number(sourceHeight) || 70) * density;
-    return body / SHEET_BODY / (Number(anim && anim.res) || 1);
+    return body / (Number(sheetBody) || SHEET_BODY) / (Number(anim && anim.res) || 1);
 }
 
 /** Top-left of a frame so that its anchor (the feet) lands on (feetX, feetY). */
@@ -134,4 +134,52 @@ function gap(min, max, random) {
 function pokeStrip(random, anims) {
     var want = random < 0.35 ? "atk" : "win";
     return { strip: resolve(want, anims), maxMs: want === "atk" ? 2000 : 1500 };
+}
+
+// ── A session as a battle ────────────────────────────────────────────────────
+
+function hash(text) {
+    var h = 0;
+    for (var i = 0; i < text.length; i++)
+        h = (Math.imul(h, 31) + text.charCodeAt(i)) >>> 0;
+    return h;
+}
+
+/** The same foe and the same ground for a session, every time. */
+function encounter(sessionId, pool) {
+    var foes = (pool && pool.enemies) || [], grounds = (pool && pool.backgrounds) || [];
+    var h = hash(String(sessionId || ""));
+    return {
+        enemy: foes.length ? foes[h % foes.length] : null,
+        background: grounds.length ? grounds[(h >>> 7) % grounds.length] : ""
+    };
+}
+
+/**
+ * What the battle shows for a session:
+ *   foe: none (no encounter) | standing | attacking | defeated
+ *   unit: the companion state the unit acts out
+ */
+function battle(sessionState, blockedOn, seen) {
+    if (sessionState === "working") return { foe: "standing", unit: "working", live: true };
+    if (sessionState === "blocked") return { foe: "attacking", unit: "waiting", live: true };
+    if (sessionState === "error") return { foe: "attacking", unit: "error", live: true };
+    if (sessionState === "done" && seen === false) return { foe: "defeated", unit: "success", live: true };
+    return { foe: "none", unit: sessionState === "gone" ? "gone" : "idle", live: false };
+}
+
+/** A short word for a step, to float over the foe like a damage number. */
+function hitLabel(step) {
+    var text = String((step && step.text) || "").trim();
+    if (text === "") return "";
+    var word = text.split(/\s+/)[0];
+    return word.length > 12 ? word.slice(0, 12) : word;
+}
+
+/** An identity for the newest step, to notice a new one. */
+function stepKey(session) {
+    var steps = (session && session.steps) || [];
+    if (!steps.length) return "";
+    var last = steps[steps.length - 1];
+    return String(last.at || "") + "|" + String(last.text || "") + "|" + steps.length;
 }

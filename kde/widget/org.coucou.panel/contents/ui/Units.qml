@@ -22,10 +22,59 @@ Item {
     property var party: null
     property bool partyAsked: false
 
+    // Foes and battle grounds for the session strips: a small pool the user's
+    // Mission Control serves ({ enemies: [{dir,name,bodyH}], backgrounds: [file] }).
+    property var pool: null
+    property bool poolAsked: false
+    property string poolBase: ""
+
+    function loadPool() {
+        if (units.poolAsked)
+            return;
+        units.poolAsked = true;
+        fetchPool(0);
+    }
+    function fetchPool(index) {
+        if (index >= units.bases.length) {
+            units.poolAsked = false;
+            return;
+        }
+        const xhr = new XMLHttpRequest();
+        xhr.timeout = 4000;
+        xhr.onreadystatechange = function () {
+            if (xhr.readyState !== XMLHttpRequest.DONE)
+                return;
+            if (xhr.status === 200) {
+                try {
+                    const data = JSON.parse(xhr.responseText);
+                    if (data && Array.isArray(data.enemies)) {
+                        units.poolBase = units.bases[index];
+                        units.pool = data;
+                        return;
+                    }
+                } catch (e) {
+                    // Try the next address.
+                }
+            }
+            units.fetchPool(index + 1);
+        };
+        xhr.ontimeout = function () { units.fetchPool(index + 1); };
+        xhr.onerror = function () { units.fetchPool(index + 1); };
+        xhr.open("GET", units.bases[index] + "/static/enemies/coucou-pool.json");
+        xhr.send();
+    }
+    function backgroundUrl(file) {
+        return units.poolBase !== "" && file ? units.poolBase + "/static/ffbe/battle-bg/" + encodeURIComponent(file) : "";
+    }
+    /** A foe's sheets (native-size strips: idle and atk). */
+    function enemyFor(dir) {
+        return units.unitFor("enemy:" + String(dir || ""));
+    }
+
     /** { animations, base, name, sourceHeight } for a unit, loading it if needed; null until it arrives. */
     function unitFor(dir) {
         const key = String(dir || "");
-        if (key === "")
+        if (key === "" || key === "enemy:")
             return null;
         if (units.art[key] === undefined) {
             units.load(key);
@@ -60,7 +109,9 @@ Item {
             name: String(manifest.name || dir),
             // The unit's native height: every unit is drawn at one density, so
             // a tall unit really is taller (Actor.qml).
-            sourceHeight: Number(manifest.sourceHeight) || 70
+            sourceHeight: Number(manifest.sourceHeight) || 70,
+            // Unit sheets are built to a 240 px body; a foe's are native size.
+            sheetBody: dir.indexOf("enemy:") === 0 ? (Number(manifest.sourceHeight) || 70) : 240
         };
         units.art = next;
         units.artRevision += 1;
@@ -75,7 +126,9 @@ Item {
             delete units.asked[dir];
             return;
         }
-        const sheets = units.bases[index] + "/static/companion/" + encodeURIComponent(dir);
+        const foe = dir.indexOf("enemy:") === 0;
+        const sheets = units.bases[index] + (foe ? "/static/enemies/" + encodeURIComponent(dir.slice(6))
+                                                 : "/static/companion/" + encodeURIComponent(dir));
         const xhr = new XMLHttpRequest();
         xhr.timeout = 4000;
         xhr.onreadystatechange = function () {
