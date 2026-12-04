@@ -443,16 +443,30 @@ impl Voice {
                 Ok(text) => {
                     let chars = text.chars().count() as u64;
                     match &dictation.target {
-                        // No Chat1 in this tree yet: the text comes back to the
-                        // caller, the additive field the contract allows.
-                        Target::Chat => voice_result(
-                            true,
-                            &target,
-                            chars,
-                            "none",
-                            Some("chat-unavailable"),
-                            Some(&text),
-                        ),
+                        // The dictation becomes a chat turn in the main
+                        // conversation. Without a running chat (tests) the
+                        // text comes back to the caller instead.
+                        Target::Chat => match crate::chat::current() {
+                            Some(chat) => match chat.send("", text.clone(), Vec::new(), "").await {
+                                Ok(_turn) => voice_result(true, &target, chars, "chat", None, None),
+                                Err(_) => voice_result(
+                                    false,
+                                    &target,
+                                    chars,
+                                    "none",
+                                    Some("chat-refused"),
+                                    Some(&text),
+                                ),
+                            },
+                            None => voice_result(
+                                true,
+                                &target,
+                                chars,
+                                "none",
+                                Some("chat-unavailable"),
+                                Some(&text),
+                            ),
+                        },
                         Target::Session(id) => {
                             self.deliver_to_session(id, &target, &text, chars).await
                         }

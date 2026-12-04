@@ -616,6 +616,13 @@ fn short(text: &str) -> String {
     out
 }
 
+/// The running chat, for other modules (voice sends a dictation as a turn).
+static CURRENT: std::sync::OnceLock<Arc<Chat>> = std::sync::OnceLock::new();
+
+pub fn current() -> Option<Arc<Chat>> {
+    CURRENT.get().cloned()
+}
+
 /// Serves `org.coucou.Chat1` on the daemon's connection.
 pub async fn start(conn: &zbus::Connection) -> zbus::Result<()> {
     let emitter = SignalEmitter::new(conn, crate::OBJECT_PATH)?;
@@ -627,6 +634,7 @@ pub async fn start(conn: &zbus::Connection) -> zbus::Result<()> {
         Registry::user_path(),
         Some(emitter),
     ));
+    let _ = CURRENT.set(chat.clone());
     conn.object_server().at(crate::OBJECT_PATH, iface::Chat1::new(chat)).await?;
     Ok(())
 }

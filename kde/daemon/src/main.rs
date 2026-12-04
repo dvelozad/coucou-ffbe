@@ -4,6 +4,7 @@
 
 mod approvals;
 mod caller;
+mod chat;
 mod companion;
 mod dbus;
 mod harnesses;
@@ -26,6 +27,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     herdr::start(registry.clone(), &conn).await?;
     approvals::start(registry.clone(), &conn).await?;
     harnesses::start(&conn).await?;
+    chat::start(&conn).await?;
     // After approvals (it listens to Approvals1), before the name is claimed.
     companion::start(registry.clone(), &conn).await?;
     voice::start(registry.clone(), &conn).await?;
