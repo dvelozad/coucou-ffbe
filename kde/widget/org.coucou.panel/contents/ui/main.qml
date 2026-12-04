@@ -528,33 +528,100 @@ PlasmoidItem {
                 first.opacity = popup.backdrop;
         }
         onBackdropChanged: popup.applyBackdrop()
-        onVisibleChanged: if (visible) Qt.callLater(popup.applyBackdrop)
-        Window.onWindowChanged: Qt.callLater(popup.applyBackdrop)
+        onVisibleChanged: if (visible) { Qt.callLater(popup.applyBackdrop); Qt.callLater(popup.findFrame); }
+        Window.onWindowChanged: { Qt.callLater(popup.applyBackdrop); Qt.callLater(popup.findFrame); }
 
         // ── As tall as the page needs ────────────────────────────────────────
         // Each page says how tall its content is (`wantedHeight`); the popup
         // takes that plus its own header and banners, between a floor and what
-        // the screen allows. The window changes size in one step (resizing a
-        // popup frame by frame stutters: the shell lays it out and places it
-        // again each time); the motion is the page easing in.
+        // the screen allows.
+        //
+        // Resizing a popup window frame by frame stutters (the shell lays it out
+        // and places it again each time), so the window changes size once and
+        // the motion happens inside it: `tall` is the window's height, `shown`
+        // the height that is drawn. The popup's background (Plasma's dialog
+        // frame, the window's first item) is held at `shown`, and the page is
+        // padded to match. Growing: the window grows at once, unseen, and the
+        // background follows smoothly. Shrinking: the background shrinks, then
+        // the window. Only for a popup hanging from a top panel; elsewhere the
+        // window just changes size.
         readonly property bool autoHeight: Plasmoid.configuration.autoHeight
         readonly property real floorHeight: Kirigami.Units.gridUnit * 15
         readonly property real ceilingHeight: Math.max(floorHeight, Math.min(Kirigami.Units.gridUnit * 60,
                                                        (Screen.desktopAvailableHeight || 1080) - Kirigami.Units.gridUnit * 5))
-        // What is around the page inside the popup (header, cards, notices).
-        readonly property real chrome: Math.max(0, popup.height - pageHost.height)
+        readonly property bool glides: popup.autoHeight && root.animationLevel !== "off"
+                                       && Plasmoid.location === PlasmaCore.Types.TopEdge && popup.frameItem !== null
         property real tall: Kirigami.Units.gridUnit * 44
+        property real shown: tall
+        // How much of the window is not drawn right now.
+        readonly property real spare: popup.glides ? Math.max(0, popup.tall - popup.shown) : 0
+        // What is around the page inside the popup (header, cards, notices).
+        readonly property real chrome: Math.max(0, popup.height - popup.spare - pageHost.height)
+        bottomPadding: popup.spare
+
+        property var frameItem: null
+        function findFrame() {
+            const w = popup.Window.window;
+            const first = w && w.contentItem && w.contentItem.children.length > 0 ? w.contentItem.children[0] : null;
+            popup.frameItem = first !== null && String(first).indexOf("DialogBackground") >= 0 ? first : null;
+            popup.holdFrame();
+        }
+        // The frame's height is ours to set; the window sets it back whenever it
+        // is resized, so it is put right again each time it moves.
+        function holdFrame() {
+            const w = popup.Window.window;
+            if (!popup.frameItem || !w)
+                return;
+            const want = popup.glides ? Math.max(1, w.height - popup.spare) : w.height;
+            if (Math.abs(popup.frameItem.height - want) > 0.5)
+                popup.frameItem.height = want;
+        }
+        onSpareChanged: popup.holdFrame()
+        onGlidesChanged: popup.holdFrame()
+        Connections {
+            target: popup.frameItem
+            function onHeightChanged() { popup.holdFrame() }
+        }
+        Connections {
+            target: popup.Window.window
+            function onHeightChanged() { popup.holdFrame() }
+        }
+
+        NumberAnimation {
+            id: glide
+            target: popup
+            property: "shown"
+            duration: 280
+            easing.type: Easing.OutCubic
+            // After shrinking, the window lets go of the room it no longer shows.
+            onFinished: if (popup.tall !== popup.goal) popup.tall = popup.goal
+        }
+        property real goal: tall
         function fit() {
             if (!popup.autoHeight)
                 return;
             const wants = pageHost.wants > 0 ? pageHost.wants : Kirigami.Units.gridUnit * 38;
             const next = Math.round(Math.max(popup.floorHeight, Math.min(popup.ceilingHeight, popup.chrome + wants)));
-            // Small changes (a line more or less) are not worth moving the window for.
-            if (Math.abs(next - popup.tall) >= Kirigami.Units.gridUnit * 1.2 || next === popup.floorHeight || next === popup.ceilingHeight)
+            // Small changes (a line more or less) are not worth moving for.
+            if (Math.abs(next - popup.goal) < Kirigami.Units.gridUnit * 1.2 && next !== popup.floorHeight && next !== popup.ceilingHeight)
+                return;
+            popup.goal = next;
+            if (!popup.glides || !popup.visible) {
+                glide.stop();
                 popup.tall = next;
+                popup.shown = next;
+                return;
+            }
+            glide.stop();
+            // Room first when growing; when shrinking the window follows at the end.
+            if (next > popup.tall)
+                popup.tall = next;
+            glide.from = popup.shown;
+            glide.to = next;
+            glide.start();
         }
-        // A pause, so a page that is still filling in settles before the window moves once.
-        Timer { id: fitSoon; interval: 140; onTriggered: popup.fit() }
+        // A pause, so a page that is still filling in settles before anything moves.
+        Timer { id: fitSoon; interval: 90; onTriggered: popup.fit() }
 
         Layout.minimumWidth: Kirigami.Units.gridUnit * 24
         Layout.minimumHeight: popup.autoHeight ? popup.tall : Kirigami.Units.gridUnit * 26
@@ -791,14 +858,8 @@ PlasmoidItem {
                 onWantsChanged: fitSoon.restart()
                 onShownChanged: { fitSoon.restart(); if (root.animationLevel !== "off") arrive.restart(); }
 
-                // A page arrives: it fades in and settles up a few pixels.
-                property real settle: 0
-                transform: Translate { y: pageHost.settle }
-                ParallelAnimation {
-                    id: arrive
-                    NumberAnimation { target: pageHost; property: "opacity"; from: 0; to: 1; duration: 200; easing.type: Easing.OutCubic }
-                    NumberAnimation { target: pageHost; property: "settle"; from: 10; to: 0; duration: 240; easing.type: Easing.OutCubic }
-                }
+                // A page arrives: it fades in while the frame moves to fit it.
+                NumberAnimation { id: arrive; target: pageHost; property: "opacity"; from: 0; to: 1; duration: 220; easing.type: Easing.OutCubic }
 
                 Loader {
                     id: homeLoader
