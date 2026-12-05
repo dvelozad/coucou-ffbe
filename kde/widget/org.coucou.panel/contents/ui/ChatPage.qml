@@ -8,6 +8,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Shapes
 import QtQuick.Controls as Controls
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
@@ -449,6 +450,12 @@ Item {
                             width: answer.width - Kirigami.Units.smallSpacing * 2
                             height: Math.max(contentHeight, font.pixelSize * 1.4)
                             visible: !turnItem.mine
+                            // A finished answer is shaped once and cached as a
+                            // texture; a streaming one changes every delta and is
+                            // left alone.
+                            layer.enabled: !turnItem.mine && turnItem.modelData !== null
+                                           && turnItem.modelData.done === true
+                            layer.smooth: true
                             text: {
                                 if (turnItem.mine)
                                     return "";
@@ -500,8 +507,8 @@ Item {
                                     running: turnItem.modelData && turnItem.modelData.done === false
                                              && chat.playing && chat.animationLevel !== "off"
                                     loops: Animation.Infinite
-                                    NumberAnimation { to: 0.5; duration: 800 }
-                                    NumberAnimation { to: 1; duration: 800 }
+                                    OpacityAnimator { to: 0.5; duration: 800 }
+                                    OpacityAnimator { to: 1; duration: 800 }
                                 }
                             }
                             PlasmaComponents.ToolButton {
@@ -598,7 +605,7 @@ Item {
                                 text: "▸  " + starter.modelData
                                 color: starterHover.hovered ? "#ffe9a3" : "#eef2fb"
                                 font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.72)
-                                Behavior on x { NumberAnimation { duration: 100 } }
+                                Behavior on x { XAnimator { duration: 100 } }
                             }
                             HoverHandler { id: starterHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler {
@@ -729,33 +736,46 @@ Item {
                 radius: width / 2
                 color: chat.streaming ? "#e0484c" : sendMark.ready ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.14)
                 scale: sendTap.pressed && sendMark.ready ? 0.92 : sendHover.hovered && sendMark.ready ? 1.06 : 1
-                Behavior on scale { NumberAnimation { duration: 90 } }
+                Behavior on scale { ScaleAnimator { duration: 90 } }
                 Behavior on color { ColorAnimation { duration: 140 } }
 
-                Canvas {
+                // The mark is drawn with ShapePaths: a Canvas would re-upload
+                // its texture on every hover, press and stream change.
+                Shape {
+                    id: sendArrow
                     anchors.centerIn: parent
+                    visible: !chat.streaming
                     width: parent.width * 0.5
                     height: width
-                    property bool stop: chat.streaming
-                    property bool lit: sendMark.ready
-                    onStopChanged: requestPaint()
-                    onLitChanged: requestPaint()
-                    onPaint: {
-                        const c = getContext("2d"), w = width;
-                        c.reset();
-                        if (stop) {
-                            c.fillStyle = "#ffffff";
-                            c.fillRect(w * 0.18, w * 0.18, w * 0.64, w * 0.64);
-                            return;
-                        }
-                        c.strokeStyle = lit ? "#2a1c00" : "#888888";
-                        c.lineWidth = Math.max(2, w * 0.14);
-                        c.lineCap = "round";
-                        c.lineJoin = "round";
-                        c.beginPath();
-                        c.moveTo(w / 2, w * 0.9); c.lineTo(w / 2, w * 0.12);
-                        c.moveTo(w * 0.14, w * 0.48); c.lineTo(w / 2, w * 0.1); c.lineTo(w * 0.86, w * 0.48);
-                        c.stroke();
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        strokeColor: sendMark.ready ? "#2a1c00" : "#888888"
+                        strokeWidth: Math.max(2, sendArrow.width * 0.14)
+                        capStyle: ShapePath.RoundCap
+                        joinStyle: ShapePath.RoundJoin
+                        fillColor: "transparent"
+                        PathMove { x: sendArrow.width / 2; y: sendArrow.width * 0.9 }
+                        PathLine { x: sendArrow.width / 2; y: sendArrow.width * 0.12 }
+                        PathMove { x: sendArrow.width * 0.14; y: sendArrow.width * 0.48 }
+                        PathLine { x: sendArrow.width / 2; y: sendArrow.width * 0.1 }
+                        PathLine { x: sendArrow.width * 0.86; y: sendArrow.width * 0.48 }
+                    }
+                }
+                Shape {
+                    id: stopSquare
+                    anchors.centerIn: parent
+                    visible: chat.streaming
+                    width: parent.width * 0.5
+                    height: width
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        fillColor: "#ffffff"
+                        strokeWidth: -1
+                        PathMove { x: stopSquare.width * 0.18; y: stopSquare.width * 0.18 }
+                        PathLine { x: stopSquare.width * 0.82; y: stopSquare.width * 0.18 }
+                        PathLine { x: stopSquare.width * 0.82; y: stopSquare.width * 0.82 }
+                        PathLine { x: stopSquare.width * 0.18; y: stopSquare.width * 0.82 }
+                        PathLine { x: stopSquare.width * 0.18; y: stopSquare.width * 0.18 }
                     }
                 }
                 HoverHandler { id: sendHover; cursorShape: sendMark.ready ? Qt.PointingHandCursor : Qt.ArrowCursor }

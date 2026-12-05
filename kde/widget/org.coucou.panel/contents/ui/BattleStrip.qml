@@ -18,7 +18,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
-import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
 import "../code/logic.js" as Logic
 import "../code/actor.js" as Act
@@ -81,7 +80,7 @@ Item {
         id: enter
         PauseAnimation { duration: Math.max(0, Math.min(strip.order, 12)) * 35 }
         ParallelAnimation {
-            NumberAnimation { target: strip; property: "opacity"; to: strip.dimmed ? 0.55 : 1; duration: 220 }
+            OpacityAnimator { target: strip; to: strip.dimmed ? 0.55 : 1; duration: 220 }
             NumberAnimation { target: strip; property: "slide"; to: 0; duration: 320; easing.type: Easing.OutCubic }
         }
     }
@@ -98,29 +97,38 @@ Item {
         Behavior on border.color { ColorAnimation { duration: 160 } }
         clip: true
 
-        // The ground: a wide band of the battle background around its horizon.
-        Image {
-            id: ground
-            width: parent.width
-            height: sourceSize.width > 0 ? width * sourceSize.height / sourceSize.width : 0
-            y: -height * 0.5 + parent.height * 0.42
-            source: strip.units && strip.meeting.background ? strip.units.backgroundUrl(strip.meeting.background) : ""
-            asynchronous: true
-            cache: true
-            smooth: true
-            opacity: status === Image.Ready ? (strip.fight.live ? 0.95 : 0.5) * strip.backdrop : 0
-            Behavior on opacity { NumberAnimation { duration: 400 } }
-        }
-        // Words on the left stay readable: the ground falls off into the frame's navy.
-        Rectangle {
+        // The ground and its fall-off are fixed while the fighters move over
+        // them, so they are drawn into one texture instead of being repainted
+        // with every frame of the fight.
+        Item {
             anchors.fill: parent
-            opacity: 0.35 + 0.65 * strip.backdrop
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0; color: "#f2041430" }
-                GradientStop { position: 0.34; color: "#d9041430" }
-                GradientStop { position: 0.6; color: "#33041430" }
-                GradientStop { position: 1; color: "#00041430" }
+            layer.enabled: true
+            layer.smooth: true
+
+            // The ground: a wide band of the battle background around its horizon.
+            Image {
+                id: ground
+                width: parent.width
+                height: sourceSize.width > 0 ? width * sourceSize.height / sourceSize.width : 0
+                y: -height * 0.5 + parent.height * 0.42
+                source: strip.units && strip.meeting.background ? strip.units.backgroundUrl(strip.meeting.background) : ""
+                asynchronous: true
+                cache: true
+                smooth: true
+                opacity: status === Image.Ready ? (strip.fight.live ? 0.95 : 0.5) * strip.backdrop : 0
+                Behavior on opacity { OpacityAnimator { duration: 400 } }
+            }
+            // Words on the left stay readable: the ground falls off into the frame's navy.
+            Rectangle {
+                anchors.fill: parent
+                opacity: 0.35 + 0.65 * strip.backdrop
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0; color: "#f2041430" }
+                    GradientStop { position: 0.34; color: "#d9041430" }
+                    GradientStop { position: 0.6; color: "#33041430" }
+                    GradientStop { position: 1; color: "#00041430" }
+                }
             }
         }
         // The ink line inside the frame.
@@ -133,7 +141,7 @@ Item {
             border.color: "#001030"
         }
         scale: tap.pressed ? 0.992 : 1
-        Behavior on scale { NumberAnimation { duration: 80 } }
+        Behavior on scale { ScaleAnimator { duration: 80 } }
     }
 
     // ── The battle, on the right ────────────────────────────────────────────
@@ -160,7 +168,7 @@ Item {
             playing: strip.moving && strip.fight.foe !== "none"
             visible: strip.fight.foe !== "none" || opacity > 0.01
             opacity: strip.fight.foe === "none" ? 0 : strip.fight.foe === "defeated" ? 0 : 1
-            Behavior on opacity { NumberAnimation { duration: strip.fight.foe === "defeated" ? 900 : 350 } }
+            Behavior on opacity { OpacityAnimator { duration: strip.fight.foe === "defeated" ? 900 : 350 } }
             property real knock: 0
             transform: Translate { x: foe.knock; y: strip.fight.foe === "defeated" ? 6 : 0 }
             // Struck: white for a moment, pushed back, then back in place.
@@ -216,20 +224,20 @@ Item {
         }
         SequentialAnimation {
             id: flashOut
-            NumberAnimation { target: hitFlash; property: "opacity"; to: 0.6; duration: 40 }
-            NumberAnimation { target: hitFlash; property: "opacity"; to: 0; duration: 120 }
+            OpacityAnimator { target: hitFlash; to: 0.6; duration: 40 }
+            OpacityAnimator { target: hitFlash; to: 0; duration: 120 }
         }
         ParallelAnimation {
             id: floatUp
             NumberAnimation { target: hit; property: "rise"; from: 0; to: 22; duration: 700; easing.type: Easing.OutCubic }
             SequentialAnimation {
-                NumberAnimation { target: hit; property: "opacity"; to: 1; duration: 90 }
+                OpacityAnimator { target: hit; to: 1; duration: 90 }
                 PauseAnimation { duration: 380 }
-                NumberAnimation { target: hit; property: "opacity"; to: 0; duration: 230 }
+                OpacityAnimator { target: hit; to: 0; duration: 230 }
             }
             SequentialAnimation {
-                NumberAnimation { target: hit; property: "scale"; from: 0.85; to: 1.15; duration: 140 }
-                NumberAnimation { target: hit; property: "scale"; to: 1; duration: 160 }
+                ScaleAnimator { target: hit; from: 0.85; to: 1.15; duration: 140 }
+                ScaleAnimator { target: hit; to: 1; duration: 160 }
             }
         }
 
@@ -289,8 +297,8 @@ Item {
                 SequentialAnimation on opacity {
                     running: strip.moving && (strip.state_ === "working" || strip.state_ === "blocked")
                     loops: Animation.Infinite
-                    NumberAnimation { to: 0.3; duration: 650; easing.type: Easing.InOutSine }
-                    NumberAnimation { to: 1; duration: 650; easing.type: Easing.InOutSine }
+                    OpacityAnimator { to: 0.3; duration: 650; easing.type: Easing.InOutSine }
+                    OpacityAnimator { to: 1; duration: 650; easing.type: Easing.InOutSine }
                 }
             }
             Text {
@@ -380,7 +388,7 @@ Item {
         styleColor: "#000000"
         font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.52)
         opacity: hover.hovered ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: 140 } }
+        Behavior on opacity { OpacityAnimator { duration: 140 } }
     }
 
     // The foe's bar: full when the session's context is empty.

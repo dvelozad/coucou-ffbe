@@ -1,7 +1,13 @@
 // A page's button in the popup's header: a drawn mark, no words. The page on
 // show is gold with a bar under it; the name is in the tooltip and for screen
 // readers. Marks: home | chat | drop | new | lab | recap | links.
+//
+// The marks are ShapePaths instead of a Canvas: a Canvas paints on the CPU and
+// re-uploads a texture on every repaint, while the marks sit in the panel
+// header and are asked to repaint on every hover, press and page change. They
+// are drawn in a 24-unit square, as the Canvas was, and scaled to the button.
 import QtQuick
+import QtQuick.Shapes
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
 
@@ -29,100 +35,263 @@ Item {
              : hover.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.1) : "transparent"
         Behavior on color { ColorAnimation { duration: 120 } }
     }
-    Canvas {
+    Item {
         id: art
         anchors.centerIn: parent
         width: Math.round(Kirigami.Units.gridUnit * 1.2)
         height: width
         opacity: nav.current || hover.hovered ? 1 : 0.75
         scale: tap.pressed ? 0.88 : 1
-        Behavior on scale { NumberAnimation { duration: 90 } }
-        property color ink: nav.ink
-        property string mark: nav.mark
-        onInkChanged: requestPaint()
-        onMarkChanged: requestPaint()
-        onWidthChanged: requestPaint()
-        onPaint: {
-            const c = getContext("2d"), s = width / 24;
-            c.reset();
-            c.scale(s, s);
-            c.strokeStyle = art.ink;
-            c.fillStyle = art.ink;
-            c.lineWidth = 2;
-            c.lineJoin = "round";
-            c.lineCap = "round";
-            c.beginPath();
-            if (art.mark === "home") {
-                // A roof and a house with its door.
-                c.moveTo(3, 11.5); c.lineTo(12, 3.5); c.lineTo(21, 11.5);
-                c.moveTo(5.5, 10); c.lineTo(5.5, 20); c.lineTo(18.5, 20); c.lineTo(18.5, 10);
-                c.moveTo(10, 20); c.lineTo(10, 14.5); c.lineTo(14, 14.5); c.lineTo(14, 20);
-                c.stroke();
-            } else if (art.mark === "chat") {
-                // A speech bubble with its tail, and three dots.
-                c.moveTo(6, 4.5); c.lineTo(18, 4.5); c.arcTo(21, 4.5, 21, 7.5, 3);
-                c.lineTo(21, 13.5); c.arcTo(21, 16.5, 18, 16.5, 3);
-                c.lineTo(11, 16.5); c.lineTo(6.5, 20.5); c.lineTo(6.5, 16.5);
-                c.arcTo(3, 16.5, 3, 13.5, 3); c.lineTo(3, 7.5); c.arcTo(3, 4.5, 6, 4.5, 3);
-                c.stroke();
-                [8, 12, 16].forEach(function (x) { c.beginPath(); c.arc(x, 10.5, 1.15, 0, Math.PI * 2); c.fill(); });
-            } else if (art.mark === "drop") {
-                // An arrow into a tray.
-                c.moveTo(12, 3); c.lineTo(12, 14);
-                c.moveTo(7.5, 10); c.lineTo(12, 14.5); c.lineTo(16.5, 10);
-                c.moveTo(3.5, 14.5); c.lineTo(3.5, 19); c.arcTo(3.5, 20.5, 5, 20.5, 1.5);
-                c.lineTo(19, 20.5); c.arcTo(20.5, 20.5, 20.5, 19, 1.5); c.lineTo(20.5, 14.5);
-                c.stroke();
-            } else if (art.mark === "recap") {
-                // A small bar chart on a baseline.
-                c.moveTo(4, 21); c.lineTo(20, 21);
-                c.moveTo(6.5, 19); c.lineTo(6.5, 12);
-                c.moveTo(12, 19); c.lineTo(12, 7);
-                c.moveTo(17.5, 19); c.lineTo(17.5, 10);
-                c.stroke();
-            } else if (art.mark === "lab") {
-                // Mission Control: a flag with a star, its pole planted.
-                c.moveTo(6, 21); c.lineTo(6, 3);
-                c.moveTo(6.5, 4); c.lineTo(16, 4); c.lineTo(13.5, 8);
-                c.lineTo(16, 12); c.lineTo(6.5, 12); c.closePath();
-                c.stroke();
-                // A five-point star beside the flag.
-                const cx = 17, cy = 17, r = 4;
-                c.beginPath();
-                for (let i = 0; i < 5; ++i) {
-                    const outer = -Math.PI / 2 + i * 2 * Math.PI / 5;
-                    const inner = outer + Math.PI / 5;
-                    c.lineTo(cx + Math.cos(outer) * r, cy + Math.sin(outer) * r);
-                    c.lineTo(cx + Math.cos(inner) * r * 0.45, cy + Math.sin(inner) * r * 0.45);
+        Behavior on scale { ScaleAnimator { duration: 90 } }
+
+        // The Canvas drew in a 24-unit square and scaled it to the item; the
+        // shapes keep that square so the coordinates below are the Canvas's.
+        Item {
+            width: 24
+            height: 24
+            anchors.centerIn: parent
+            scale: art.width / 24
+
+            Shape {
+                anchors.fill: parent
+                visible: nav.mark === "home"
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: nav.ink
+                    strokeWidth: 2
+                    capStyle: ShapePath.RoundCap
+                    joinStyle: ShapePath.RoundJoin
+                    fillColor: "transparent"
+                    PathMove { x: 3; y: 11.5 }
+                    PathLine { x: 12; y: 3.5 }
+                    PathLine { x: 21; y: 11.5 }
+                    PathMove { x: 5.5; y: 10 }
+                    PathLine { x: 5.5; y: 20 }
+                    PathLine { x: 18.5; y: 20 }
+                    PathLine { x: 18.5; y: 10 }
+                    PathMove { x: 10; y: 20 }
+                    PathLine { x: 10; y: 14.5 }
+                    PathLine { x: 14; y: 14.5 }
+                    PathLine { x: 14; y: 20 }
                 }
-                c.closePath();
-                c.stroke();
-            } else if (art.mark === "links") {
-                // A chain: two capsule links, overlapping on a diagonal.
-                c.save();
-                c.translate(12, 12);
-                c.rotate(-Math.PI / 4);
-                [-4.4, 4.4].forEach(function (cx) {
-                    const x = cx - 4.6, y = -3.1, w = 9.2, h = 6.2, r = 3.1;
-                    c.beginPath();
-                    c.moveTo(x + r, y);
-                    c.lineTo(x + w - r, y);
-                    c.arcTo(x + w, y, x + w, y + r, r);
-                    c.lineTo(x + w, y + h - r);
-                    c.arcTo(x + w, y + h, x + w - r, y + h, r);
-                    c.lineTo(x + r, y + h);
-                    c.arcTo(x, y + h, x, y + h - r, r);
-                    c.lineTo(x, y + r);
-                    c.arcTo(x, y, x + r, y, r);
-                    c.stroke();
-                });
-                c.restore();
-            } else {
-                // A crystal with a plus in it: summon a session.
-                c.moveTo(12, 2.5); c.lineTo(20.5, 12); c.lineTo(12, 21.5); c.lineTo(3.5, 12); c.closePath();
-                c.moveTo(12, 8.5); c.lineTo(12, 15.5);
-                c.moveTo(8.5, 12); c.lineTo(15.5, 12);
-                c.stroke();
+            }
+
+            Shape {
+                anchors.fill: parent
+                visible: nav.mark === "chat"
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: nav.ink
+                    strokeWidth: 2
+                    capStyle: ShapePath.RoundCap
+                    joinStyle: ShapePath.RoundJoin
+                    fillColor: "transparent"
+                    PathMove { x: 6; y: 4.5 }
+                    PathLine { x: 18; y: 4.5 }
+                    PathAngleArc {
+                        centerX: 18; centerY: 7.5; radiusX: 3; radiusY: 3
+                        startAngle: 270; sweepAngle: 90
+                    }
+                    PathLine { x: 21; y: 13.5 }
+                    PathAngleArc {
+                        centerX: 18; centerY: 13.5; radiusX: 3; radiusY: 3
+                        startAngle: 0; sweepAngle: 90
+                    }
+                    PathLine { x: 11; y: 16.5 }
+                    PathLine { x: 6.5; y: 20.5 }
+                    PathLine { x: 6.5; y: 16.5 }
+                    PathLine { x: 6; y: 16.5 }
+                    PathAngleArc {
+                        centerX: 6; centerY: 13.5; radiusX: 3; radiusY: 3
+                        startAngle: 90; sweepAngle: 90
+                    }
+                    PathLine { x: 3; y: 7.5 }
+                    PathAngleArc {
+                        centerX: 6; centerY: 7.5; radiusX: 3; radiusY: 3
+                        startAngle: 180; sweepAngle: 90
+                    }
+                }
+                ShapePath {
+                    strokeWidth: -1
+                    fillColor: nav.ink
+                    PathAngleArc {
+                        centerX: 8; centerY: 10.5; radiusX: 1.15; radiusY: 1.15
+                        startAngle: 0; sweepAngle: 360
+                    }
+                    PathAngleArc {
+                        centerX: 12; centerY: 10.5; radiusX: 1.15; radiusY: 1.15
+                        startAngle: 0; sweepAngle: 360
+                    }
+                    PathAngleArc {
+                        centerX: 16; centerY: 10.5; radiusX: 1.15; radiusY: 1.15
+                        startAngle: 0; sweepAngle: 360
+                    }
+                }
+            }
+
+            Shape {
+                anchors.fill: parent
+                visible: nav.mark === "drop"
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: nav.ink
+                    strokeWidth: 2
+                    capStyle: ShapePath.RoundCap
+                    joinStyle: ShapePath.RoundJoin
+                    fillColor: "transparent"
+                    PathMove { x: 12; y: 3 }
+                    PathLine { x: 12; y: 14 }
+                    PathMove { x: 7.5; y: 10 }
+                    PathLine { x: 12; y: 14.5 }
+                    PathLine { x: 16.5; y: 10 }
+                    PathMove { x: 3.5; y: 14.5 }
+                    PathLine { x: 3.5; y: 19 }
+                    PathAngleArc {
+                        centerX: 5; centerY: 19; radiusX: 1.5; radiusY: 1.5
+                        startAngle: 180; sweepAngle: -90
+                    }
+                    PathLine { x: 19; y: 20.5 }
+                    PathAngleArc {
+                        centerX: 19; centerY: 19; radiusX: 1.5; radiusY: 1.5
+                        startAngle: 90; sweepAngle: -90
+                    }
+                    PathLine { x: 20.5; y: 14.5 }
+                }
+            }
+
+            Shape {
+                anchors.fill: parent
+                visible: nav.mark === "recap"
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: nav.ink
+                    strokeWidth: 2
+                    capStyle: ShapePath.RoundCap
+                    joinStyle: ShapePath.RoundJoin
+                    fillColor: "transparent"
+                    PathMove { x: 4; y: 21 }
+                    PathLine { x: 20; y: 21 }
+                    PathMove { x: 6.5; y: 19 }
+                    PathLine { x: 6.5; y: 12 }
+                    PathMove { x: 12; y: 19 }
+                    PathLine { x: 12; y: 7 }
+                    PathMove { x: 17.5; y: 19 }
+                    PathLine { x: 17.5; y: 10 }
+                }
+            }
+
+            Shape {
+                anchors.fill: parent
+                visible: nav.mark === "lab"
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: nav.ink
+                    strokeWidth: 2
+                    capStyle: ShapePath.RoundCap
+                    joinStyle: ShapePath.RoundJoin
+                    fillColor: "transparent"
+                    PathMove { x: 6; y: 21 }
+                    PathLine { x: 6; y: 3 }
+                    PathMove { x: 6.5; y: 4 }
+                    PathLine { x: 16; y: 4 }
+                    PathLine { x: 13.5; y: 8 }
+                    PathLine { x: 16; y: 12 }
+                    PathLine { x: 6.5; y: 12 }
+                    PathLine { x: 6.5; y: 4 }
+                    PathMove { x: 17; y: 13 }
+                    PathLine { x: 18.06; y: 15.54 }
+                    PathLine { x: 20.8; y: 15.76 }
+                    PathLine { x: 18.71; y: 17.56 }
+                    PathLine { x: 19.35; y: 20.24 }
+                    PathLine { x: 17; y: 18.8 }
+                    PathLine { x: 14.65; y: 20.24 }
+                    PathLine { x: 15.29; y: 17.56 }
+                    PathLine { x: 13.2; y: 15.76 }
+                    PathLine { x: 15.94; y: 15.54 }
+                    PathLine { x: 17; y: 13 }
+                }
+            }
+
+            Shape {
+                anchors.fill: parent
+                visible: nav.mark === "links"
+                preferredRendererType: Shape.CurveRenderer
+                transform: Rotation { origin.x: 12; origin.y: 12; angle: -45 }
+                ShapePath {
+                    strokeColor: nav.ink
+                    strokeWidth: 2
+                    joinStyle: ShapePath.RoundJoin
+                    fillColor: "transparent"
+                    // The left capsule.
+                    PathMove { x: 6.1; y: 8.9 }
+                    PathLine { x: 9.1; y: 8.9 }
+                    PathAngleArc {
+                        centerX: 9.1; centerY: 12; radiusX: 3.1; radiusY: 3.1
+                        startAngle: 270; sweepAngle: 90
+                    }
+                    PathAngleArc {
+                        centerX: 9.1; centerY: 12; radiusX: 3.1; radiusY: 3.1
+                        startAngle: 0; sweepAngle: 90
+                    }
+                    PathLine { x: 6.1; y: 15.1 }
+                    PathAngleArc {
+                        centerX: 6.1; centerY: 12; radiusX: 3.1; radiusY: 3.1
+                        startAngle: 90; sweepAngle: 90
+                    }
+                    PathAngleArc {
+                        centerX: 6.1; centerY: 12; radiusX: 3.1; radiusY: 3.1
+                        startAngle: 180; sweepAngle: 90
+                    }
+                }
+                ShapePath {
+                    strokeColor: nav.ink
+                    strokeWidth: 2
+                    joinStyle: ShapePath.RoundJoin
+                    fillColor: "transparent"
+                    // The right capsule, overlapping the left one.
+                    PathMove { x: 14.9; y: 8.9 }
+                    PathLine { x: 17.9; y: 8.9 }
+                    PathAngleArc {
+                        centerX: 17.9; centerY: 12; radiusX: 3.1; radiusY: 3.1
+                        startAngle: 270; sweepAngle: 90
+                    }
+                    PathAngleArc {
+                        centerX: 17.9; centerY: 12; radiusX: 3.1; radiusY: 3.1
+                        startAngle: 0; sweepAngle: 90
+                    }
+                    PathLine { x: 14.9; y: 15.1 }
+                    PathAngleArc {
+                        centerX: 14.9; centerY: 12; radiusX: 3.1; radiusY: 3.1
+                        startAngle: 90; sweepAngle: 90
+                    }
+                    PathAngleArc {
+                        centerX: 14.9; centerY: 12; radiusX: 3.1; radiusY: 3.1
+                        startAngle: 180; sweepAngle: 90
+                    }
+                }
+            }
+
+            Shape {
+                anchors.fill: parent
+                visible: nav.mark !== "home" && nav.mark !== "chat" && nav.mark !== "drop"
+                         && nav.mark !== "recap" && nav.mark !== "lab" && nav.mark !== "links"
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: nav.ink
+                    strokeWidth: 2
+                    capStyle: ShapePath.RoundCap
+                    joinStyle: ShapePath.RoundJoin
+                    fillColor: "transparent"
+                    PathMove { x: 12; y: 2.5 }
+                    PathLine { x: 20.5; y: 12 }
+                    PathLine { x: 12; y: 21.5 }
+                    PathLine { x: 3.5; y: 12 }
+                    PathLine { x: 12; y: 2.5 }
+                    PathMove { x: 12; y: 8.5 }
+                    PathLine { x: 12; y: 15.5 }
+                    PathMove { x: 8.5; y: 12 }
+                    PathLine { x: 15.5; y: 12 }
+                }
             }
         }
     }

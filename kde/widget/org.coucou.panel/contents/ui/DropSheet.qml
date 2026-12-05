@@ -8,6 +8,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Shapes
 import QtQuick.Dialogs as Dialogs
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
@@ -175,29 +176,45 @@ Item {
                 color: sheet.dragging ? Qt.alpha("#f5c542", 0.16) : Qt.alpha(Kirigami.Theme.textColor, 0.045)
                 Behavior on color { ColorAnimation { duration: 140 } }
             }
-            // A dashed edge, walking while something is held over it.
-            Canvas {
+            // A dashed edge, walking while something is held over it. ShapePath
+            // draws it on the GPU; the dash pattern is in pen widths, so the
+            // 7/5 pixel dashes of the Canvas are divided by the pen each time.
+            Shape {
                 id: dashes
                 anchors.fill: parent
+                // The curve renderer has no dashed stroke; the geometry one does.
+                preferredRendererType: Shape.GeometryRenderer
                 property real walk: 0
-                property color ink: sheet.dragging ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.35)
-                onWalkChanged: requestPaint()
-                onInkChanged: requestPaint()
-                onWidthChanged: requestPaint()
-                onHeightChanged: requestPaint()
-                onPaint: {
-                    const c = getContext("2d"), r = 8, w = width - 2, h = height - 2;
-                    c.reset();
-                    c.strokeStyle = dashes.ink;
-                    c.lineWidth = sheet.dragging ? 2 : 1.5;
-                    c.setLineDash([7, 5]);
-                    c.lineDashOffset = -dashes.walk;
-                    c.beginPath();
-                    c.moveTo(1 + r, 1); c.lineTo(1 + w - r, 1); c.arcTo(1 + w, 1, 1 + w, 1 + r, r);
-                    c.lineTo(1 + w, 1 + h - r); c.arcTo(1 + w, 1 + h, 1 + w - r, 1 + h, r);
-                    c.lineTo(1 + r, 1 + h); c.arcTo(1, 1 + h, 1, 1 + h - r, r);
-                    c.lineTo(1, 1 + r); c.arcTo(1, 1, 1 + r, 1, r);
-                    c.stroke();
+                readonly property real pen: sheet.dragging ? 2 : 1.5
+                ShapePath {
+                    strokeColor: sheet.dragging ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.35)
+                    strokeWidth: dashes.pen
+                    strokeStyle: ShapePath.DashLine
+                    dashPattern: [7 / dashes.pen, 5 / dashes.pen]
+                    dashOffset: -dashes.walk / dashes.pen
+                    fillColor: "transparent"
+                    PathMove { x: 9; y: 1 }
+                    PathLine { x: dashes.width - 9; y: 1 }
+                    PathAngleArc {
+                        centerX: dashes.width - 9; centerY: 9; radiusX: 8; radiusY: 8
+                        startAngle: 270; sweepAngle: 90
+                    }
+                    PathLine { x: dashes.width - 1; y: dashes.height - 9 }
+                    PathAngleArc {
+                        centerX: dashes.width - 9; centerY: dashes.height - 9
+                        radiusX: 8; radiusY: 8
+                        startAngle: 0; sweepAngle: 90
+                    }
+                    PathLine { x: 9; y: dashes.height - 1 }
+                    PathAngleArc {
+                        centerX: 9; centerY: dashes.height - 9; radiusX: 8; radiusY: 8
+                        startAngle: 90; sweepAngle: 90
+                    }
+                    PathLine { x: 1; y: 9 }
+                    PathAngleArc {
+                        centerX: 9; centerY: 9; radiusX: 8; radiusY: 8
+                        startAngle: 180; sweepAngle: 90
+                    }
                 }
                 NumberAnimation on walk {
                     running: sheet.dragging && sheet.playing && sheet.animationLevel !== "off"
@@ -332,7 +349,7 @@ Item {
                     hot: doorHover.hovered && door.ready
                     opacity: door.ready ? 1 : 0.45
                     scale: doorTap.pressed && door.ready ? 0.97 : 1
-                    Behavior on scale { NumberAnimation { duration: 80 } }
+                    Behavior on scale { ScaleAnimator { duration: 80 } }
 
                     Column {
                         anchors.centerIn: parent

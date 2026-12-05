@@ -281,7 +281,7 @@ Item {
                 visible: lab.snapshot !== null
                 spacing: Kirigami.Units.smallSpacing
                 opacity: !lab.reachable ? 0.55 : 1
-                Behavior on opacity { NumberAnimation { duration: 160 } }
+                Behavior on opacity { OpacityAnimator { duration: 160 } }
 
                 // ── Today ────────────────────────────────────────────────────
                 Section {

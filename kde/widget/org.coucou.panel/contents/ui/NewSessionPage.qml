@@ -7,7 +7,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as Controls
-import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
 import "../code/logic.js" as Logic
 import "../code/chat.js" as Chat
@@ -462,7 +461,7 @@ Item {
                 radius: 8
                 opacity: newSession.ready ? 1 : 0.4
                 scale: goTap.pressed && newSession.ready ? 0.96 : 1
-                Behavior on scale { NumberAnimation { duration: 80 } }
+                Behavior on scale { ScaleAnimator { duration: 80 } }
                 border.width: 1.5
                 border.color: "#fff2b8"
                 gradient: Gradient {

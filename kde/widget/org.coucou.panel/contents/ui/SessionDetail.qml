@@ -13,6 +13,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Shapes
 import QtQuick.Controls as Controls
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
@@ -142,14 +143,19 @@ Item {
                 height: width
                 lit: false
                 hot: backHover.hovered
-                Canvas {
+                Shape {
+                    id: backMark
                     anchors.centerIn: parent
-                    width: parent.width * 0.34; height: parent.height * 0.42
-                    onPaint: {
-                        const c = getContext("2d");
-                        c.reset();
-                        c.beginPath(); c.moveTo(width, 0); c.lineTo(0, height / 2); c.lineTo(width, height); c.closePath();
-                        c.fillStyle = "#ffffff"; c.fill();
+                    width: parent.width * 0.34
+                    height: parent.height * 0.42
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        fillColor: "#ffffff"
+                        strokeWidth: -1
+                        PathMove { x: backMark.width; y: 0 }
+                        PathLine { x: 0; y: backMark.height / 2 }
+                        PathLine { x: backMark.width; y: backMark.height }
+                        PathLine { x: backMark.width; y: 0 }
                     }
                 }
                 HoverHandler { id: backHover; cursorShape: Qt.PointingHandCursor }
@@ -339,8 +345,8 @@ Item {
                             SequentialAnimation on opacity {
                                 running: taskRow.status === "active" && detail.playing && detail.animationLevel !== "off"
                                 loops: Animation.Infinite
-                                NumberAnimation { to: 0.35; duration: 700 }
-                                NumberAnimation { to: 1; duration: 700 }
+                                OpacityAnimator { to: 0.35; duration: 700 }
+                                OpacityAnimator { to: 1; duration: 700 }
                             }
                         }
                         Text {
@@ -506,8 +512,8 @@ Item {
                         running: line.kind === "tool" && Talk.dot(line.modelData) === "running"
                                  && detail.playing && detail.animationLevel !== "off"
                         loops: Animation.Infinite
-                        NumberAnimation { to: 0.25; duration: 500 }
-                        NumberAnimation { to: 1; duration: 500 }
+                        OpacityAnimator { to: 0.25; duration: 500 }
+                        OpacityAnimator { to: 1; duration: 500 }
                     }
                 }
 
@@ -522,6 +528,12 @@ Item {
                     TextEdit {
                         Layout.fillWidth: true
                         visible: line.kind === "user" || line.kind === "assistant"
+                        // A finished answer is expensive to shape and does not
+                        // change; keep it as one cached texture while the dots,
+                        // the battle and the rest of the page move around it.
+                        layer.enabled: line.kind === "assistant" && detail.session !== null
+                                       && detail.session.state !== "working"
+                        layer.smooth: true
                         text: !visible ? "" : line.kind === "assistant" ? line.rich : String(line.modelData.text || "")
                         textFormat: line.kind === "assistant" ? TextEdit.RichText : TextEdit.PlainText
                         readOnly: true
@@ -806,8 +818,8 @@ Item {
                         SequentialAnimation on opacity {
                             running: busy.working && detail.playing && detail.animationLevel !== "off"
                             loops: Animation.Infinite
-                            NumberAnimation { to: 0.6; duration: 900; easing.type: Easing.InOutSine }
-                            NumberAnimation { to: 1; duration: 900; easing.type: Easing.InOutSine }
+                            OpacityAnimator { to: 0.6; duration: 900; easing.type: Easing.InOutSine }
+                            OpacityAnimator { to: 1; duration: 900; easing.type: Easing.InOutSine }
                         }
                     }
                 }

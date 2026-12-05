@@ -8,6 +8,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Shapes
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
 import Qt.labs.qmlmodels
@@ -202,7 +203,7 @@ Item {
                     height: Kirigami.Units.gridUnit * 2
                     opacity: tab.down ? 0.55 : 1
                     scale: tabTap.pressed ? 0.97 : 1
-                    Behavior on scale { NumberAnimation { duration: 80 } }
+                    Behavior on scale { ScaleAnimator { duration: 80 } }
 
                     RowLayout {
                         id: label
@@ -210,19 +211,29 @@ Item {
                         spacing: Kirigami.Units.smallSpacing
 
                         // The menu's pointer, on the chosen one; it nudges, as the cursor does.
-                        Canvas {
-                            id: pointer
+                        Item {
+                            id: cursor
                             visible: tab.on
                             implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.55)
                             implicitHeight: Math.round(Kirigami.Units.gridUnit * 0.6)
+                            Layout.preferredWidth: implicitWidth
+                            Layout.preferredHeight: implicitHeight
                             property real nudge: 0
-                            transform: Translate { x: pointer.nudge }
-                            onPaint: {
-                                const c = getContext("2d");
-                                c.reset();
-                                c.beginPath(); c.moveTo(0, 0); c.lineTo(width, height / 2); c.lineTo(0, height); c.closePath();
-                                c.fillStyle = "#ffffff"; c.fill();
-                                c.lineWidth = 1; c.strokeStyle = "#0a1030"; c.stroke();
+                            transform: Translate { x: cursor.nudge }
+
+                            Shape {
+                                id: pointer
+                                anchors.fill: parent
+                                preferredRendererType: Shape.CurveRenderer
+                                ShapePath {
+                                    fillColor: "#ffffff"
+                                    strokeColor: "#0a1030"
+                                    strokeWidth: 1
+                                    PathMove { x: 0; y: 0 }
+                                    PathLine { x: pointer.width; y: pointer.height / 2 }
+                                    PathLine { x: 0; y: pointer.height }
+                                    PathLine { x: 0; y: 0 }
+                                }
                             }
                             SequentialAnimation on nudge {
                                 running: tab.on && home.playing && home.animationLevel !== "off"
@@ -386,8 +397,8 @@ Item {
                                     SequentialAnimation on opacity {
                                         running: (space.mood === "working" || space.mood === "waiting") && home.playing && home.animationLevel !== "off"
                                         loops: Animation.Infinite
-                                        NumberAnimation { to: 0.35; duration: 700 }
-                                        NumberAnimation { to: 1; duration: 700 }
+                                        OpacityAnimator { to: 0.35; duration: 700 }
+                                        OpacityAnimator { to: 1; duration: 700 }
                                     }
                                 }
                             }
@@ -399,17 +410,21 @@ Item {
                                 anchors.verticalCenter: parent.verticalCenter
                                 anchors.verticalCenterOffset: space.lead / 2
                                 spacing: Kirigami.Units.smallSpacing
-                                Canvas {
+                                Shape {
+                                    id: marker
                                     width: Math.round(Kirigami.Units.gridUnit * 0.5)
                                     height: Math.round(Kirigami.Units.gridUnit * 0.55)
                                     anchors.verticalCenter: parent.verticalCenter
                                     rotation: space.row.folded ? 0 : 90
-                                    Behavior on rotation { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
-                                    onPaint: {
-                                        const c = getContext("2d");
-                                        c.reset();
-                                        c.beginPath(); c.moveTo(0, 0); c.lineTo(width, height / 2); c.lineTo(0, height); c.closePath();
-                                        c.fillStyle = "#f5c542"; c.fill();
+                                    Behavior on rotation { RotationAnimator { duration: 140; easing.type: Easing.OutCubic } }
+                                    preferredRendererType: Shape.CurveRenderer
+                                    ShapePath {
+                                        fillColor: "#f5c542"
+                                        strokeWidth: -1
+                                        PathMove { x: 0; y: 0 }
+                                        PathLine { x: marker.width; y: marker.height / 2 }
+                                        PathLine { x: 0; y: marker.height }
+                                        PathLine { x: 0; y: 0 }
                                     }
                                 }
                                 Text {

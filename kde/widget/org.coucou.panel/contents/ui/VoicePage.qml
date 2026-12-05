@@ -13,6 +13,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Shapes
 import QtQuick.Controls as Controls
 import QtQuick.Dialogs as Dialogs
 import org.kde.plasma.components as PlasmaComponents
@@ -639,7 +640,7 @@ Item {
                 border.width: 2
                 border.color: dictateButton.recording ? "#ffd7d7" : "#fff2b8"
                 scale: dictateTap.pressed && dictateButton.live ? 0.985 : 1
-                Behavior on scale { NumberAnimation { duration: 80 } }
+                Behavior on scale { ScaleAnimator { duration: 80 } }
                 gradient: Gradient {
                     GradientStop {
                         position: 0
@@ -660,40 +661,47 @@ Item {
                     color: dictateButton.recording
                            ? Qt.alpha("#ffffff", 0.2) : Qt.alpha("#2a1c00", 0.12)
 
-                    Canvas {
+                    Shape {
                         id: micArt
                         anchors.centerIn: parent
                         width: Math.round(parent.width * 0.54)
                         height: width
-                        property color ink: dictateButton.recording ? "#fff3f3" : "#2a1c00"
-                        onInkChanged: requestPaint()
-                        onPaint: {
-                            const c = getContext("2d"), w = width;
-                            c.reset();
-                            c.strokeStyle = micArt.ink;
-                            c.lineWidth = Math.max(1.8, w * 0.09);
-                            c.lineCap = "round";
-                            c.lineJoin = "round";
-                            // The capsule.
-                            c.beginPath();
-                            c.moveTo(w * 0.36, w * 0.24);
-                            c.arcTo(w * 0.36, w * 0.1, w * 0.5, w * 0.1, w * 0.14);
-                            c.lineTo(w * 0.64, w * 0.1);
-                            c.arcTo(w * 0.64, w * 0.1, w * 0.64, w * 0.24, w * 0.14);
-                            c.lineTo(w * 0.64, w * 0.46);
-                            c.arcTo(w * 0.64, w * 0.6, w * 0.5, w * 0.6, w * 0.14);
-                            c.lineTo(w * 0.36, w * 0.6);
-                            c.arcTo(w * 0.36, w * 0.6, w * 0.36, w * 0.46, w * 0.14);
-                            c.closePath();
-                            c.stroke();
+                        preferredRendererType: Shape.CurveRenderer
+                        readonly property color ink: dictateButton.recording ? "#fff3f3" : "#2a1c00"
+                        readonly property real w: width
+                        ShapePath {
+                            strokeColor: micArt.ink
+                            strokeWidth: Math.max(1.8, micArt.w * 0.09)
+                            capStyle: ShapePath.RoundCap
+                            joinStyle: ShapePath.RoundJoin
+                            fillColor: "transparent"
+                            // The capsule, rounded on two opposite corners.
+                            PathMove { x: micArt.w * 0.36; y: micArt.w * 0.24 }
+                            PathAngleArc {
+                                centerX: micArt.w * 0.5; centerY: micArt.w * 0.24
+                                radiusX: micArt.w * 0.14; radiusY: micArt.w * 0.14
+                                startAngle: 180; sweepAngle: 90
+                            }
+                            PathLine { x: micArt.w * 0.64; y: micArt.w * 0.1 }
+                            PathLine { x: micArt.w * 0.64; y: micArt.w * 0.46 }
+                            PathAngleArc {
+                                centerX: micArt.w * 0.5; centerY: micArt.w * 0.46
+                                radiusX: micArt.w * 0.14; radiusY: micArt.w * 0.14
+                                startAngle: 0; sweepAngle: 90
+                            }
+                            PathLine { x: micArt.w * 0.36; y: micArt.w * 0.6 }
+                            PathLine { x: micArt.w * 0.36; y: micArt.w * 0.24 }
                             // The cradle and the stand.
-                            c.beginPath();
-                            c.arc(w * 0.5, w * 0.44, w * 0.3, 0, Math.PI);
-                            c.moveTo(w * 0.5, w * 0.74);
-                            c.lineTo(w * 0.5, w * 0.9);
-                            c.moveTo(w * 0.34, w * 0.9);
-                            c.lineTo(w * 0.66, w * 0.9);
-                            c.stroke();
+                            PathMove { x: micArt.w * 0.8; y: micArt.w * 0.44 }
+                            PathAngleArc {
+                                centerX: micArt.w * 0.5; centerY: micArt.w * 0.44
+                                radiusX: micArt.w * 0.3; radiusY: micArt.w * 0.3
+                                startAngle: 0; sweepAngle: 180
+                            }
+                            PathMove { x: micArt.w * 0.5; y: micArt.w * 0.74 }
+                            PathLine { x: micArt.w * 0.5; y: micArt.w * 0.9 }
+                            PathMove { x: micArt.w * 0.34; y: micArt.w * 0.9 }
+                            PathLine { x: micArt.w * 0.66; y: micArt.w * 0.9 }
                         }
                     }
                 }
@@ -713,15 +721,17 @@ Item {
                         running: dictateButton.recording && voice.playing
                                  && voice.animationLevel !== "off"
                         loops: Animation.Infinite
-                        NumberAnimation { from: 1; to: 1.55; duration: 850; easing.type: Easing.OutQuad }
-                        NumberAnimation { from: 1.55; to: 1; duration: 0 }
+                        ScaleAnimator { from: 1; to: 1.55; duration: 850; easing.type: Easing.OutQuad }
+                        // An animator needs a frame to write its value back; 1 ms
+                        // is the instant reset the 0 ms NumberAnimation gave.
+                        ScaleAnimator { from: 1.55; to: 1; duration: 1 }
                     }
                     SequentialAnimation on opacity {
                         running: dictateButton.recording && voice.playing
                                  && voice.animationLevel !== "off"
                         loops: Animation.Infinite
-                        NumberAnimation { from: 0.9; to: 0; duration: 850 }
-                        NumberAnimation { from: 0; to: 0.9; duration: 0 }
+                        OpacityAnimator { from: 0.9; to: 0; duration: 850 }
+                        OpacityAnimator { from: 0; to: 0.9; duration: 1 }
                     }
                 }
 

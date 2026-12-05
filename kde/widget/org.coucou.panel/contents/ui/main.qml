@@ -234,7 +234,10 @@ PlasmoidItem {
     signal celebrate()
 
     function react(mood) {
-        root.asleep = false;
+        // The daemon's sleep is the character resting; waking it here would
+        // stand it up until the next idle tick.
+        if (String(mood) !== "sleep")
+            root.asleep = false;
         reaction(String(mood));
     }
 
@@ -479,7 +482,7 @@ PlasmoidItem {
             height: 2.5
             radius: 1.25
             opacity: root.dragOver ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: 140 } }
+            Behavior on opacity { OpacityAnimator { duration: 140 } }
             gradient: Gradient {
                 orientation: Gradient.Horizontal
                 GradientStop { position: 0; color: Qt.alpha("#f5c542", 0) }
@@ -490,7 +493,7 @@ PlasmoidItem {
         Rectangle {
             anchors.fill: parent
             opacity: root.dragOver ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: 140 } }
+            Behavior on opacity { OpacityAnimator { duration: 140 } }
             gradient: Gradient {
                 GradientStop { position: 0; color: Qt.alpha("#f5c542", 0) }
                 GradientStop { position: 1; color: Qt.alpha("#f5c542", 0.18) }
@@ -1054,7 +1057,7 @@ PlasmoidItem {
                     anchors.top: parent.top
                     height: popup.autoHeight ? Math.max(1, popup.goal - popup.chrome) : parent.height
 
-                    NumberAnimation { id: arrive; target: pageBody; property: "opacity"; to: 1; duration: 240; easing.type: Easing.OutCubic }
+                    OpacityAnimator { id: arrive; target: pageBody; to: 1; duration: 240; easing.type: Easing.OutCubic }
 
                 Loader {
                     id: homeLoader

@@ -59,8 +59,8 @@ Item {
             SequentialAnimation on opacity {
                 running: row.playing && row.level !== "off" && (row.state_ === "working" || row.state_ === "blocked")
                 loops: Animation.Infinite
-                NumberAnimation { to: 0.3; duration: 650 }
-                NumberAnimation { to: 1; duration: 650 }
+                OpacityAnimator { to: 0.3; duration: 650 }
+                OpacityAnimator { to: 1; duration: 650 }
             }
         }
         Text {
