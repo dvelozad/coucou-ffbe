@@ -2,10 +2,11 @@
 //
 // Its state picks the looping sheet (working, waiting, done, idle) and the
 // original motion plays on top of it: an idle breathing bounce, a hop and a "!"
-// badge for a request, a win hop, a lying frame with "z"s asleep, orbiting
-// stars when dizzy and hearts when in love. Reactions arrive from the daemon
-// (`Reaction`) or the model; the sheet fades in 120 ms and keeps its anchor, so
-// sheets of different cell sizes never jump.
+// badge for a request, a win hop, a lying frame with "z"s asleep. The marks
+// over the head (hearts, sparkles, "!", dizzy stars, a sweat drop, the anger
+// vein) are the Actor's emote layer, the same one battle units use. Reactions
+// arrive from the daemon (`Reaction`) or the model; the sheet fades in 120 ms
+// and keeps its anchor, so sheets of different cell sizes never jump.
 //
 // Motion is deliberately cheap: the breathing and sway come from one 8 Hz
 // timer, never from a continuous animation, and everything stops when the
@@ -53,7 +54,7 @@ Item {
         ? sheetOverride
         : (shownMood !== "" && animations ? Anim.sheetFor(state_, shownMood, animations, asleep) : "")
     readonly property bool showBadge: ready && (state_ === "blocked" || shownMood === "alert")
-                                       && Anim.animates(level)
+                                       && Anim.animates(level) && emotes.emoteName !== "alert"
 
     implicitWidth: sprite.implicitWidth
 
@@ -66,22 +67,39 @@ Item {
         // Dizzy runs its course, as in the original.
         if (mood === "dizzy" && name !== "dizzy")
             return;
-        const spec = Logic.MOODS[name];
+        const wanted = String(name);
+        // Wake has no sheet of its own: a hop, and no mark above the head.
+        if (wanted === "wake") {
+            companion.mood = "";
+            hop.restart();
+            emotes.emote(wanted);
+            console.warn("COUCOU " + JSON.stringify({ ev: "mood", mood: wanted,
+                                                       tag: companion.tag,
+                                                       shown: companion.moving }));
+            return;
+        }
+        const spec = Logic.MOODS[wanted];
         if (!spec)
             return;
-        mood = name;
+        mood = wanted;
         moodTimer.interval = Math.max(400, spec.ms);
         moodTimer.restart();
-        console.warn("COUCOU " + JSON.stringify({ ev: "mood", mood: name,
+        // The marks over the head come from the Actor's emote layer; the body
+        // answers with the original's own motion.
+        emotes.emote(wanted);
+        console.warn("COUCOU " + JSON.stringify({ ev: "mood", mood: wanted,
                                                    tag: companion.tag,
                                                    shown: companion.moving }));
         if (!companion.moving)
             return;
-        if (name === "happy" || name === "greet" || name === "love") { hop.restart(); burst.fire(level === "calm" ? 3 : 7); }
-        else if (name === "alert" || name === "surprised") { hop.restart(); burst.fire(level === "calm" ? 1 : 1); }
-        else if (name === "gulp") { gulp.restart(); burst.fire(level === "calm" ? 2 : 4); }
-        else if (name === "annoyed") { squash.restart(); burst.fire(level === "calm" ? 1 : 2); }
-        else if (name === "dizzy") { roll.restart(); burst.fire(level === "calm" ? 3 : 8); }
+        if (wanted === "happy" || wanted === "greet" || wanted === "love" || wanted === "alert")
+            hop.restart();
+        else if (wanted === "gulp")
+            gulp.restart();
+        else if (wanted === "annoyed")
+            squash.restart();
+        else if (wanted === "dizzy")
+            roll.restart();
     }
 
     /** A left click on the body: a reaction and a sound; three in 1.7 s dizzy. */
@@ -175,27 +193,17 @@ Item {
             }
         }
 
-        // Dizzy: three stars going round the head.
-        Item {
-            id: orbits
-            visible: companion.shownMood === "dizzy" && Anim.animates(companion.level)
+        // Emotes are drawn by the same Actor that draws battle units, with no
+        // unit of its own: only its layer over the head shows. The body's own
+        // motion (hop, squash, gulp, roll) stays here.
+        Actor {
+            id: emotes
             anchors.fill: parent
-            rotation: 0
-            NumberAnimation on rotation {
-                running: orbits.visible
-                from: 0; to: 360; duration: 1400; loops: Animation.Infinite
-            }
-            Repeater {
-                model: 3
-                Text {
-                    required property int index
-                    text: "★"
-                    color: Kirigami.Theme.neutralTextColor
-                    font.pixelSize: Math.max(8, companion.height * 0.18)
-                    x: companion.width / 2 + Math.cos(index * 2 * Math.PI / 3) * companion.width * 0.3
-                    y: companion.height * 0.16 + Math.sin(index * 2 * Math.PI / 3) * companion.height * 0.1
-                }
-            }
+            unit: null
+            density: Math.max(0.01, companion.height / 70)
+            level: companion.level
+            playing: companion.moving
+            emoteMovesBody: false
         }
     }
 

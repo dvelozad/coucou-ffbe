@@ -6,6 +6,10 @@
 //
 // The item's bottom centre is the feet. Wide strips (an attack's lunge) spill
 // past the item; clip in the parent if that must not show.
+//
+// Emotes (FEATURES.md 2.2: hearts, sparkles, "!", stars, a sweat drop, the anger
+// vein, "z"s) are drawn in QML in a layer over the head by `emote(name)`: one at
+// a time, once, then gone by itself; the level shortens and shrinks them.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -23,6 +27,16 @@ Item {
     // full | calm | off
     property string level: "full"
     property bool playing: true
+    // The emote over the head (FEATURES.md 2.2), "" when none. `emote()` starts
+    // one; it ends by itself and a newer call replaces it.
+    property string emoteName: ""
+    // Changes on every call, so a repeated emote restarts its marks.
+    property int emoteToken: 0
+    // A host that already moves the body (the companion hops on a reaction)
+    // sets this false, so an emote draws only its marks.
+    property bool emoteMovesBody: true
+    readonly property var emotePlan: Act.emotePlan(actor.emoteName, actor.level)
+    readonly property bool emoteShown: actor.playing && actor.level !== "off" && actor.emoteName !== ""
     // Units face left; mirror for one that looks or walks right.
     property bool mirrored: false
     property bool showShadow: true
@@ -135,9 +149,45 @@ Item {
             actor.playOnce("win", 1800);
     }
 
+    /**
+     * Plays one emote over the head (FEATURES.md 2.2): love, happy, alert,
+     * dizzy, annoyed, sleep, wake, gulp or greet. It ends by itself, a new one
+     * replaces the one playing, and the level "off" draws none.
+     */
+    function emote(name) {
+        if (!actor.playing || actor.level === "off")
+            return;
+        const plan = Act.emotePlan(name, actor.level);
+        if (plan === null)
+            return;
+        actor.emoteName = plan.name;
+        actor.emoteToken += 1;
+        emoteTimer.interval = plan.ms;
+        emoteTimer.restart();
+        if (actor.emoteMovesBody) {
+            if (plan.kind === "hop" || plan.kind === "alert") {
+                hop.restart();
+            } else if ((plan.name === "happy" || plan.name === "greet") && actor.animated) {
+                actor.playOnce("win", plan.ms);
+            }
+        }
+        // A lifecycle fact only: which emote, at which level, and whether drawn.
+        console.warn("COUCOU " + JSON.stringify({ ev: "emote", name: plan.name,
+                                                   level: actor.level, ms: plan.ms,
+                                                   shown: actor.emoteShown }));
+    }
+
+    /** Ends the emote now; the next `emote()` starts a fresh one. */
+    function endEmote() {
+        emoteTimer.stop();
+        actor.emoteName = "";
+    }
+
     onState_Changed: enterState()
     onReadyChanged: enterState()
     onAnimatedChanged: if (animated) enterState()
+    onPlayingChanged: if (!actor.playing) actor.endEmote()
+    onLevelChanged: if (actor.level === "off") actor.endEmote()
     Component.onCompleted: enterState()
 
     // The strip's own clock: a 4-frame idle wakes four times a second, not
@@ -179,6 +229,8 @@ Item {
             actor.scheduleFlourish();
         }
     }
+    // An emote lasts exactly as long as its plan says.
+    Timer { id: emoteTimer; repeat: false; onTriggered: actor.endEmote() }
 
     // ── The ground ──────────────────────────────────────────────────────────
     Rectangle {
@@ -333,6 +385,304 @@ Item {
                     SequentialAnimation {
                         NumberAnimation { target: zed; property: "opacity"; from: 0; to: 0.8; duration: 500 }
                         NumberAnimation { target: zed; property: "opacity"; to: 0; duration: 1900 }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── Emotes, over the head ────────────────────────────────────────────────
+    // Drawn in QML (text glyphs and two small canvases), never from the game's
+    // art. One at a time; `emote()` names it, `emoteTimer` clears it, and the
+    // marks' own models are rebuilt on every call so a repeat starts again.
+    Item {
+        id: emoteLayer
+
+        // The feet stay put; the marks are placed around the top of the body.
+        // A host that gives the body the whole item (the companion in the panel
+        // and on the desktop) has no room above the head, and it clips: there
+        // the marks start lower, over the head, so none is cut off. `u` is the
+        // body height, the unit every mark is measured in.
+        readonly property real headTop: Act.emoteHead(actor.feetY, actor.bodyPx)
+
+        x: actor.feetX
+        y: headTop + body.lift
+        width: 0
+        height: 0
+        visible: actor.emoteShown
+        scale: actor.emotePlan ? Number(actor.emotePlan.scale) : 1
+        transformOrigin: Item.Bottom
+
+        readonly property real u: Math.max(1, actor.bodyPx)
+        readonly property var plan: actor.emotePlan
+        readonly property int ms: plan ? Number(plan.ms) : 0
+        // A fresh array on every call: a repeated emote restarts its marks.
+        readonly property var marks: {
+            const token = actor.emoteToken;
+            return token >= 0 ? Act.emoteMarks(actor.emotePlan) : [];
+        }
+        readonly property color heartColor: "#ff7aa8"
+        readonly property color sparkColor: "#ffe9a3"
+        readonly property color starColor: "#ffe066"
+
+        // Love: two or three small hearts rising and fading.
+        Repeater {
+            model: actor.emoteName === "love" ? emoteLayer.marks : []
+            Text {
+                id: heart
+                required property var modelData
+                readonly property real u: emoteLayer.u
+                readonly property int ms: emoteLayer.ms
+                text: "♥"
+                color: emoteLayer.heartColor
+                font.pixelSize: Math.max(9, u * 0.20 * Number(modelData.size || 1))
+                x: Number(modelData.dx) * u - width / 2
+                y: u * 0.04
+                opacity: 0
+                SequentialAnimation {
+                    running: true
+                    PauseAnimation { duration: Number(heart.modelData.delay || 0) }
+                    PropertyAction { target: heart; property: "opacity"; value: 1 }
+                    ParallelAnimation {
+                        NumberAnimation { target: heart; property: "y"; to: -heart.u * Number(heart.modelData.rise || 0.30)
+                                          duration: Math.max(300, heart.ms - 500); easing.type: Easing.OutQuad }
+                        SequentialAnimation {
+                            PauseAnimation { duration: Math.max(0, heart.ms - 900) }
+                            NumberAnimation { target: heart; property: "opacity"; to: 0; duration: 380 }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Happy and greet: a short sparkle burst, plus the unit's win pose.
+        Repeater {
+            model: actor.emoteName === "happy" || actor.emoteName === "greet" ? emoteLayer.marks : []
+            Text {
+                id: spark
+                required property var modelData
+                readonly property real u: emoteLayer.u
+                readonly property int ms: emoteLayer.ms
+                text: "✦"
+                color: emoteLayer.sparkColor
+                font.pixelSize: Math.max(8, u * 0.16 * Number(modelData.size || 1))
+                x: Number(modelData.dx) * u - width / 2
+                y: u * 0.02
+                opacity: 0
+                SequentialAnimation {
+                    running: true
+                    PauseAnimation { duration: Number(spark.modelData.delay || 0) }
+                    PropertyAction { target: spark; property: "opacity"; value: 1 }
+                    ParallelAnimation {
+                        NumberAnimation { target: spark; property: "y"; to: -spark.u * Number(spark.modelData.rise || 0.26)
+                                          duration: Math.max(300, spark.ms - 500); easing.type: Easing.OutCubic }
+                        NumberAnimation { target: spark; property: "x"
+                                          to: Number(spark.modelData.dx) * spark.u * 1.35 - spark.width / 2
+                                          duration: Math.max(300, spark.ms - 500); easing.type: Easing.OutCubic }
+                        SequentialAnimation {
+                            PauseAnimation { duration: Math.max(0, spark.ms - 900) }
+                            NumberAnimation { target: spark; property: "opacity"; to: 0; duration: 380 }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Alert: the gold "!" pops in with a bounce.
+        Repeater {
+            model: actor.emoteName === "alert" ? emoteLayer.marks : []
+            Item {
+                id: alertMark
+                required property var modelData
+                readonly property real u: emoteLayer.u
+                readonly property int ms: emoteLayer.ms
+                width: Math.max(11, u * 0.30)
+                height: width
+                x: u * 0.14
+                y: -u * 0.34
+                opacity: 0
+                scale: 0.3
+                Rectangle {
+                    anchors.fill: parent
+                    radius: width / 2
+                    color: "#f5c542"
+                    border.width: 1
+                    border.color: "#2a1c00"
+                }
+                Text {
+                    anchors.centerIn: parent
+                    text: "!"
+                    color: "#2a1c00"
+                    font.bold: true
+                    font.pixelSize: parent.height * 0.72
+                }
+                SequentialAnimation {
+                    running: true
+                    PropertyAction { target: alertMark; property: "opacity"; value: 1 }
+                    NumberAnimation { target: alertMark; property: "scale"; to: 1.25
+                                      duration: 150; easing.type: Easing.OutBack }
+                    NumberAnimation { target: alertMark; property: "scale"; to: 0.94; duration: 90 }
+                    NumberAnimation { target: alertMark; property: "scale"; to: 1.0; duration: 90 }
+                    PauseAnimation { duration: Math.max(0, alertMark.ms - 750) }
+                    NumberAnimation { target: alertMark; property: "opacity"; to: 0; duration: 220 }
+                }
+            }
+        }
+
+        // Dizzy: three stars circling the head for two seconds.
+        Item {
+            id: dizzy
+            visible: actor.emoteName === "dizzy"
+            x: 0
+            y: -emoteLayer.u * 0.16
+            width: 0
+            height: 0
+            NumberAnimation on rotation {
+                running: dizzy.visible
+                from: 0
+                to: 360
+                duration: Math.max(500, emoteLayer.ms)
+                loops: Animation.Infinite
+            }
+            Repeater {
+                model: actor.emoteName === "dizzy" ? emoteLayer.marks : []
+                Text {
+                    required property var modelData
+                    readonly property real u: emoteLayer.u
+                    text: "★"
+                    color: emoteLayer.starColor
+                    font.pixelSize: Math.max(7, u * 0.14)
+                    x: Number(modelData.dx) * u - width / 2
+                    y: Number(modelData.dy) * u - height / 2
+                }
+            }
+        }
+
+        // Annoyed: the small anger vein throbs.
+        Repeater {
+            model: actor.emoteName === "annoyed" ? emoteLayer.marks : []
+            Item {
+                id: angerMark
+                required property var modelData
+                readonly property real u: emoteLayer.u
+                readonly property int ms: emoteLayer.ms
+                width: Math.max(10, u * 0.30)
+                height: width
+                x: u * 0.16
+                y: -u * 0.32
+                opacity: 0
+                Canvas {
+                    anchors.fill: parent
+                    onPaint: {
+                        const c = getContext("2d");
+                        c.reset();
+                        const w = width, h = height;
+                        const cx = w / 2, cy = h / 2;
+                        const r = w * 0.16, len = w * 0.30;
+                        c.strokeStyle = "#ff5a3c";
+                        c.lineWidth = Math.max(2, w * 0.10);
+                        c.lineCap = "round";
+                        for (let i = 0; i < 4; i++) {
+                            const a = i * Math.PI / 2 + Math.PI / 4;
+                            c.beginPath();
+                            c.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+                            c.quadraticCurveTo(cx + Math.cos(a + 0.45) * (r + len) * 0.7,
+                                               cy + Math.sin(a + 0.45) * (r + len) * 0.7,
+                                               cx + Math.cos(a) * (r + len),
+                                               cy + Math.sin(a) * (r + len));
+                            c.stroke();
+                        }
+                    }
+                    onWidthChanged: requestPaint()
+                }
+                SequentialAnimation {
+                    running: true
+                    PropertyAction { target: angerMark; property: "opacity"; value: 1 }
+                    SequentialAnimation {
+                        loops: 2
+                        NumberAnimation { target: angerMark; property: "scale"; to: 1.20
+                                          duration: 110; easing.type: Easing.OutQuad }
+                        NumberAnimation { target: angerMark; property: "scale"; to: 0.92; duration: 140 }
+                    }
+                    NumberAnimation { target: angerMark; property: "scale"; to: 1.0; duration: 100 }
+                    PauseAnimation { duration: Math.max(0, angerMark.ms - 800) }
+                    NumberAnimation { target: angerMark; property: "opacity"; to: 0; duration: 200 }
+                }
+            }
+        }
+
+        // Sleep: the existing "z"s, rising one after the other.
+        Repeater {
+            model: actor.emoteName === "sleep" ? emoteLayer.marks : []
+            Text {
+                id: emoteZed
+                required property var modelData
+                readonly property real u: emoteLayer.u
+                readonly property int ms: emoteLayer.ms
+                text: "z"
+                color: Kirigami.Theme.disabledTextColor
+                font.bold: true
+                font.pixelSize: Math.max(8, u * 0.18 * Number(modelData.size || 1))
+                x: Number(modelData.dx) * u - width / 2
+                y: u * 0.04
+                opacity: 0
+                SequentialAnimation {
+                    running: true
+                    PauseAnimation { duration: Number(emoteZed.modelData.delay || 0) }
+                    PropertyAction { target: emoteZed; property: "opacity"; value: 1 }
+                    ParallelAnimation {
+                        NumberAnimation { target: emoteZed; property: "y"; to: -emoteZed.u * Number(emoteZed.modelData.rise || 0.24)
+                                          duration: Math.max(400, emoteZed.ms - 700); easing.type: Easing.OutQuad }
+                        SequentialAnimation {
+                            PauseAnimation { duration: Math.max(0, emoteZed.ms - 1100) }
+                            NumberAnimation { target: emoteZed; property: "opacity"; to: 0; duration: 500 }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Gulp: a sweat drop sliding down the temple.
+        Repeater {
+            model: actor.emoteName === "gulp" ? emoteLayer.marks : []
+            Canvas {
+                id: sweat
+                required property var modelData
+                readonly property real u: emoteLayer.u
+                readonly property int ms: emoteLayer.ms
+                width: Math.max(6, u * 0.14)
+                height: width * 1.5
+                x: u * 0.24
+                y: -u * 0.02
+                opacity: 0
+                onPaint: {
+                    const c = getContext("2d");
+                    c.reset();
+                    const w = width, h = height;
+                    c.beginPath();
+                    c.moveTo(w / 2, 0);
+                    c.quadraticCurveTo(w, h * 0.55, w / 2, h);
+                    c.quadraticCurveTo(0, h * 0.55, w / 2, 0);
+                    c.closePath();
+                    c.fillStyle = "#9ad8ff";
+                    c.fill();
+                    c.beginPath();
+                    c.arc(w * 0.38, h * 0.55, w * 0.10, 0, Math.PI * 2);
+                    c.fillStyle = "#ffffff";
+                    c.fill();
+                }
+                onWidthChanged: requestPaint()
+                SequentialAnimation {
+                    running: true
+                    PauseAnimation { duration: Number(sweat.modelData.delay || 0) }
+                    PropertyAction { target: sweat; property: "opacity"; value: 1 }
+                    ParallelAnimation {
+                        NumberAnimation { target: sweat; property: "y"; to: sweat.u * 0.24
+                                          duration: Math.max(300, sweat.ms - 300); easing.type: Easing.InQuad }
+                        SequentialAnimation {
+                            PauseAnimation { duration: Math.max(0, sweat.ms - 500) }
+                            NumberAnimation { target: sweat; property: "opacity"; to: 0; duration: 300 }
+                        }
                     }
                 }
             }

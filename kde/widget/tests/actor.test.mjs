@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const src = readFileSync(new URL("../org.coucou.panel/contents/code/actor.js", import.meta.url), "utf8").replace(".pragma library", "");
-const A = new Function(`${src}; return { resolve, loops, frameMs, totalMs, origin, scale, place, speedToFit, stateFor, plan, gap, pokeStrip, SHEET_BODY };`)();
+const A = new Function(`${src}; return { resolve, loops, frameMs, totalMs, origin, scale, place, speedToFit, stateFor, plan, gap, pokeStrip, SHEET_BODY, emoteNames, emotePlan, emoteMarks, emoteHead };`)();
 
 const strip = (frameW, frameH, count, extra = {}) => ({ sheet: "x.png", frameW, frameH, count, ...extra });
 const MOG = {
@@ -84,4 +84,98 @@ test("flourish gaps and pokes are bounded", () => {
   assert.equal(A.gap(6000, 12000, 7), 12000);
   assert.deepEqual(A.pokeStrip(0.1, MOG), { strip: "atk", maxMs: 2000 });
   assert.deepEqual(A.pokeStrip(0.9, MOG), { strip: "win", maxMs: 1500 });
+});
+
+// ── Emotes ──────────────────────────────────────────────────────────────────
+
+test("every reaction the daemon sends has an emote, and off draws none", () => {
+  const moods = ["greet", "happy", "alert", "gulp", "sleep", "wake", "dizzy", "love", "annoyed"];
+  assert.deepEqual(A.emoteNames().sort(), moods.slice().sort());
+  for (const name of moods) {
+    const plan = A.emotePlan(name, "full");
+    assert.ok(plan, name);
+    assert.equal(plan.name, name);
+  }
+  assert.equal(A.emotePlan("love", "off"), null);
+  assert.equal(A.emotePlan("nope", "full"), null);
+  assert.equal(A.emotePlan("love", "full").kind, "heart");
+  assert.equal(A.emotePlan("dizzy", "full").kind, "star");
+  assert.equal(A.emotePlan("happy", "full").kind, "spark");
+});
+
+test("calm shortens, shrinks and thins an emote, but never empties it", () => {
+  const full = A.emotePlan("happy", "full");
+  const calm = A.emotePlan("happy", "calm");
+  assert.ok(calm.ms < full.ms);
+  assert.ok(calm.ms >= 300, "a calm emote still lasts long enough to see");
+  assert.ok(calm.scale < full.scale);
+  assert.ok(calm.count < full.count && calm.count >= 1);
+  // A one-mark emote keeps its one mark; wake has none to thin.
+  assert.equal(A.emotePlan("alert", "calm").count, 1);
+  assert.equal(A.emotePlan("wake", "full").count, 0);
+  assert.equal(A.emotePlan("wake", "calm").count, 0);
+  // The level never changes what the emote is: only how big and how long.
+  for (const name of A.emoteNames()) {
+    assert.equal(A.emotePlan(name, "calm").kind, A.emotePlan(name, "full").kind, name);
+    assert.ok(A.emotePlan(name, "calm").ms <= A.emotePlan(name, "full").ms, name);
+    assert.ok(A.emotePlan(name, "calm").count <= A.emotePlan(name, "full").count, name);
+  }
+  // An unrecognised level is the full one, never a silent no-op.
+  assert.deepEqual(A.emotePlan("love", ""), A.emotePlan("love", "full"));
+  // Sleep and dizzy still get at least one mark when thinned.
+  assert.equal(A.emotePlan("sleep", "calm").count, 1);
+  assert.ok(A.emotePlan("dizzy", "calm").count >= 1);
+});
+
+test("marks are deterministic, fanned and staggered", () => {
+  const love = A.emotePlan("love", "full");
+  const marks = A.emoteMarks(love);
+  assert.equal(marks.length, love.count);
+  assert.deepEqual(marks, A.emoteMarks(love), "the same emote looks the same");
+  assert.deepEqual(marks.map((m) => m.dx), [-0.3, 0, 0.3]);
+  assert.deepEqual(marks.map((m) => m.delay), [0, 90, 180]);
+  assert.ok(marks.every((m) => Math.abs(m.dx) <= love.spread));
+  assert.ok(marks.every((m) => m.size > 0 && m.size <= 1));
+  assert.ok(marks.every((m) => m.rise === love.rise), "each mark rises as far as the plan says");
+  assert.deepEqual(A.emoteMarks(A.emotePlan("wake", "full")), []);
+  assert.deepEqual(A.emoteMarks(null), []);
+});
+
+test("no emote is still sending marks after it clears", () => {
+  for (const level of ["full", "calm"]) {
+    for (const name of A.emoteNames()) {
+      const plan = A.emotePlan(name, level);
+      const delays = A.emoteMarks(plan).map((m) => m.delay);
+      if (delays.length === 0)
+        continue;
+      assert.ok(Math.max(...delays) < plan.ms / 2, `${name} at ${level}`);
+      assert.ok(Math.max(...delays) >= 0, name);
+    }
+  }
+});
+
+test("dizzy's stars sit on a squashed ring and z's follow one another", () => {
+  const plan = A.emotePlan("dizzy", "full");
+  const stars = A.emoteMarks(plan);
+  assert.equal(stars.length, 3);
+  for (const star of stars) {
+    const onRing = (star.dx / plan.spread) ** 2 + (star.dy / (plan.spread * 0.4)) ** 2;
+    assert.ok(Math.abs(onRing - 1) < 1e-9, "on the ellipse");
+  }
+  assert.equal(new Set(stars.map((s) => `${s.dx.toFixed(3)}|${s.dy.toFixed(3)}`)).size, 3);
+
+  const zeds = A.emoteMarks(A.emotePlan("sleep", "full"));
+  assert.deepEqual(zeds.map((z) => z.delay), [0, 500]);
+});
+
+test("the emote layer stays inside a box with no room above the head", () => {
+  // A tall item: the layer sits on the head, as it should.
+  assert.equal(A.emoteHead(500, 100), 400);
+  assert.equal(A.emoteHead(500, 100), 500 - 100);
+  // The companion boxes: the body is the whole item, so the layer moves down
+  // far enough that the tallest mark (the alert "!") is still visible.
+  const tight = A.emoteHead(100, 100);
+  assert.equal(tight, 38);
+  assert.ok(tight - 0.34 * 100 >= 0, "the alert mark is inside the top edge");
+  assert.equal(A.emoteHead(0, 0), 0.38, "a degenerate box still has a sane origin");
 });

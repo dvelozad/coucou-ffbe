@@ -183,3 +183,90 @@ function stepKey(session) {
     var last = steps[steps.length - 1];
     return String(last.at || "") + "|" + String(last.text || "") + "|" + steps.length;
 }
+
+// ── Emotes ───────────────────────────────────────────────────────────────────
+// What plays over a unit's head (FEATURES.md 2.2). One at a time, once, then it
+// clears itself. `ms` is how long it stays up at the full level; `kind` picks
+// the marks Actor.qml draws; `count`, `spread` and `rise` place them (fractions
+// of the body height). "calm" shortens and shrinks it; "off" draws nothing.
+var EMOTES = {
+    greet:   { ms: 1800, kind: "spark", count: 3, spread: 0.26, rise: 0.30 },
+    happy:   { ms: 1600, kind: "spark", count: 7, spread: 0.40, rise: 0.38 },
+    alert:   { ms: 1300, kind: "alert", count: 1, spread: 0,    rise: 0 },
+    gulp:    { ms: 1100, kind: "sweat", count: 1, spread: 0,    rise: 0.20 },
+    sleep:   { ms: 3200, kind: "z",     count: 2, spread: 0.18, rise: 0.30 },
+    wake:    { ms: 800,  kind: "hop",   count: 0, spread: 0,    rise: 0 },
+    dizzy:   { ms: 2000, kind: "star",  count: 3, spread: 0.22, rise: 0 },
+    love:    { ms: 1700, kind: "heart", count: 3, spread: 0.30, rise: 0.30 },
+    annoyed: { ms: 1000, kind: "anger", count: 1, spread: 0,    rise: 0 }
+};
+
+/** The moods an emote exists for, whether the daemon or the model sent it. */
+function emoteNames() {
+    return Object.keys(EMOTES);
+}
+
+/**
+ * How one emote plays at `level`: {name, kind, ms, count, scale, spread, rise},
+ * or null for an unknown name or a level that draws nothing.
+ */
+function emotePlan(name, level) {
+    var spec = EMOTES[String(name)];
+    if (!spec || level === "off")
+        return null;
+    var calm = level === "calm";
+    var count = spec.count === 0 ? 0
+        : (calm ? Math.max(1, Math.ceil(spec.count * 0.5)) : spec.count);
+    return {
+        name: String(name),
+        kind: spec.kind,
+        ms: Math.max(300, Math.round(spec.ms * (calm ? 0.6 : 1))),
+        count: count,
+        scale: calm ? 0.72 : 1,
+        spread: spec.spread * (calm ? 0.8 : 1),
+        rise: spec.rise * (calm ? 0.7 : 1)
+    };
+}
+
+/**
+ * Where each mark of an emote starts, relative to the head and in body heights:
+ * [{dx, dy, delay, rise, size}]. A fan for hearts, sparks and "z"s; a ring for
+ * the dizzy stars. Deterministic: the same emote always looks the same, and a
+ * test can check the placement.
+ */
+function emoteMarks(plan) {
+    var out = [];
+    if (!plan)
+        return out;
+    var n = Math.max(0, Math.floor(Number(plan.count) || 0));
+    var star = plan.kind === "star";
+    var stagger = plan.kind === "z" ? 500 : 90;
+    for (var i = 0; i < n; i++) {
+        var fan = n <= 1 ? 0 : (i / (n - 1)) * 2 - 1;
+        var angle = n <= 1 ? 0 : (i / n) * Math.PI * 2;
+        out.push({
+            dx: star ? Math.cos(angle) * plan.spread : fan * plan.spread,
+            dy: star ? Math.sin(angle) * plan.spread * 0.4 : 0,
+            delay: i * stagger,
+            rise: Number(plan.rise) || 0,
+            size: i % 2 === 0 ? 1 : 0.78
+        });
+    }
+    return out;
+}
+
+// The tallest mark (the alert "!") starts this far above the layer's origin,
+// and no mark reaches further up; 0.04 of the body is the margin above it.
+var EMOTE_TOP = 0.34;
+
+/**
+ * Where the emote layer starts, in the item's y. With headroom it is the top of
+ * the body; a host that gives the body the whole item (the panel and the
+ * desktop companion clip at their own bounds) gets a lower origin, so every
+ * mark stays inside and none is cut off.
+ */
+function emoteHead(feetY, bodyPx) {
+    var u = Math.max(1, Number(bodyPx) || 0);
+    var head = (Number(feetY) || 0) - u;
+    return Math.max(head, (EMOTE_TOP + 0.04) * u);
+}

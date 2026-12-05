@@ -153,7 +153,7 @@ Window {
         kid.react("alert");
     }
 
-    /** Forward a daemon reaction to the character. */
+    /** Forward a daemon reaction to the character; its emote layer draws it. */
     function react(name) {
         kid.react(String(name));
     }
