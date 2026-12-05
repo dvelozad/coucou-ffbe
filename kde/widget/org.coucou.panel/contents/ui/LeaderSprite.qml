@@ -44,7 +44,6 @@ Item {
     property bool done: false
     // The sheet being faded out: { anim, base, place, frame }.
     property var fading: null
-    property real fade: 1
     property var lastAnim: null
     property string lastBase: ""
 
@@ -65,13 +64,23 @@ Item {
     }
 
     function beginFade(oldAnim, oldBase, oldFrame) {
-        if (!oldAnim || oldBase === "" || fadeMs <= 0)
+        if (!oldAnim || oldBase === "" || fadeMs <= 0) {
+            fadeIn.stop();
+            fadeOut.stop();
+            fading = null;
+            sheet.opacity = 1;
             return;
+        }
         const p = iconFit ? Anim.iconPlace(oldAnim, idle, width, height)
                           : Anim.place(oldAnim, idle, width, height);
         fading = { anim: oldAnim, base: oldBase, place: p, frame: oldFrame };
-        fade = 0;
+        // The old sheet goes under the new one and both are faded by an
+        // OpacityAnimator on the render thread; the custom `fade` value this
+        // used to share is gone, so neither image is bound to it any more.
+        sheet.opacity = 0;
+        oldLayer.opacity = 1;
         fadeIn.restart();
+        fadeOut.restart();
     }
 
     function syncSheet() {
@@ -80,8 +89,10 @@ Item {
         if (changed) {
             beginFade(lastAnim, lastBase, frame);
         } else {
-            fade = 1;
+            fadeIn.stop();
+            fadeOut.stop();
             fading = null;
+            sheet.opacity = 1;
         }
         lastAnim = anim;
         lastBase = sheetBase;
@@ -92,11 +103,23 @@ Item {
     onAnimChanged: syncSheet()
     onSheetBaseChanged: syncSheet()
 
-    NumberAnimation {
+    OpacityAnimator {
         id: fadeIn
-        target: sprite
-        property: "fade"
+        target: sheet
         to: 1
+        duration: sprite.fadeMs
+        easing.type: Easing.InOutQuad
+        onFinished: {
+            // The old sheet can go once the new one is fully in.
+            sprite.fading = null;
+            sheet.opacity = 1;
+        }
+    }
+    OpacityAnimator {
+        id: fadeOut
+        target: oldLayer
+        from: 1
+        to: 0
         duration: sprite.fadeMs
         easing.type: Easing.InOutQuad
     }
@@ -133,12 +156,12 @@ Item {
         // The sheet being replaced, under the new one.
         Item {
             id: oldLayer
-            visible: sprite.fade < 1 && sprite.fading !== null
+            visible: sprite.fading !== null
             x: sprite.fading ? sprite.fading.place.x : 0
             y: sprite.fading ? sprite.fading.place.y : 0
             width: sprite.fading ? sprite.fading.anim.frameW * sprite.fading.place.zoom : 0
             height: sprite.fading ? sprite.fading.anim.frameH * sprite.fading.place.zoom : 0
-            opacity: 1 - sprite.fade
+            opacity: 0
             clip: true
 
             Image {
@@ -168,7 +191,7 @@ Item {
                 source: sprite.anim ? sprite.sheetBase + "/" + encodeURIComponent(sprite.anim.sheet) : ""
                 smooth: false
                 asynchronous: true
-                opacity: sprite.fade
+                opacity: 1
                 readonly property var origin: sprite.anim
                     ? Anim.frameOrigin(sprite.anim, sprite.frame) : ({ x: 0, y: 0 })
                 x: -origin.x * sprite.zoom

@@ -13,6 +13,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Shapes
 import org.kde.kirigami as Kirigami
 import "../code/actor.js" as Act
 
@@ -319,7 +320,9 @@ Item {
     // The game's hit flash, for an error: the unit goes white for a moment.
     Rectangle {
         id: flashLayer
-        visible: opacity > 0
+        // The animators below write the property back only when they end, so
+        // visibility follows the running animation, not the stale value.
+        visible: flash.running || opacity > 0.01
         opacity: 0
         x: actor.feetX - width / 2
         y: actor.feetY - height
@@ -329,8 +332,8 @@ Item {
         color: "white"
         SequentialAnimation {
             id: flash
-            NumberAnimation { target: flashLayer; property: "opacity"; to: 0.55; duration: 40 }
-            NumberAnimation { target: flashLayer; property: "opacity"; to: 0; duration: 140 }
+            OpacityAnimator { target: flashLayer; to: 0.55; duration: 40 }
+            OpacityAnimator { target: flashLayer; to: 0; duration: 140 }
         }
     }
 
@@ -383,8 +386,8 @@ Item {
                 ParallelAnimation {
                     NumberAnimation { target: zed; property: "rise"; from: 0; to: actor.bodyPx * 0.45; duration: 2400 }
                     SequentialAnimation {
-                        NumberAnimation { target: zed; property: "opacity"; from: 0; to: 0.8; duration: 500 }
-                        NumberAnimation { target: zed; property: "opacity"; to: 0; duration: 1900 }
+                        OpacityAnimator { target: zed; from: 0; to: 0.8; duration: 500 }
+                        OpacityAnimator { target: zed; to: 0; duration: 1900 }
                     }
                 }
             }
@@ -444,11 +447,11 @@ Item {
                     PauseAnimation { duration: Number(heart.modelData.delay || 0) }
                     PropertyAction { target: heart; property: "opacity"; value: 1 }
                     ParallelAnimation {
-                        NumberAnimation { target: heart; property: "y"; to: -heart.u * Number(heart.modelData.rise || 0.30)
-                                          duration: Math.max(300, heart.ms - 500); easing.type: Easing.OutQuad }
+                        YAnimator { target: heart; to: -heart.u * Number(heart.modelData.rise || 0.30)
+                                   duration: Math.max(300, heart.ms - 500); easing.type: Easing.OutQuad }
                         SequentialAnimation {
                             PauseAnimation { duration: Math.max(0, heart.ms - 900) }
-                            NumberAnimation { target: heart; property: "opacity"; to: 0; duration: 380 }
+                            OpacityAnimator { target: heart; to: 0; duration: 380 }
                         }
                     }
                 }
@@ -474,14 +477,14 @@ Item {
                     PauseAnimation { duration: Number(spark.modelData.delay || 0) }
                     PropertyAction { target: spark; property: "opacity"; value: 1 }
                     ParallelAnimation {
-                        NumberAnimation { target: spark; property: "y"; to: -spark.u * Number(spark.modelData.rise || 0.26)
-                                          duration: Math.max(300, spark.ms - 500); easing.type: Easing.OutCubic }
-                        NumberAnimation { target: spark; property: "x"
-                                          to: Number(spark.modelData.dx) * spark.u * 1.35 - spark.width / 2
-                                          duration: Math.max(300, spark.ms - 500); easing.type: Easing.OutCubic }
+                        YAnimator { target: spark; to: -spark.u * Number(spark.modelData.rise || 0.26)
+                                   duration: Math.max(300, spark.ms - 500); easing.type: Easing.OutCubic }
+                        XAnimator { target: spark
+                                   to: Number(spark.modelData.dx) * spark.u * 1.35 - spark.width / 2
+                                   duration: Math.max(300, spark.ms - 500); easing.type: Easing.OutCubic }
                         SequentialAnimation {
                             PauseAnimation { duration: Math.max(0, spark.ms - 900) }
-                            NumberAnimation { target: spark; property: "opacity"; to: 0; duration: 380 }
+                            OpacityAnimator { target: spark; to: 0; duration: 380 }
                         }
                     }
                 }
@@ -519,12 +522,12 @@ Item {
                 SequentialAnimation {
                     running: true
                     PropertyAction { target: alertMark; property: "opacity"; value: 1 }
-                    NumberAnimation { target: alertMark; property: "scale"; to: 1.25
-                                      duration: 150; easing.type: Easing.OutBack }
-                    NumberAnimation { target: alertMark; property: "scale"; to: 0.94; duration: 90 }
-                    NumberAnimation { target: alertMark; property: "scale"; to: 1.0; duration: 90 }
+                    ScaleAnimator { target: alertMark; to: 1.25
+                                    duration: 150; easing.type: Easing.OutBack }
+                    ScaleAnimator { target: alertMark; to: 0.94; duration: 90 }
+                    ScaleAnimator { target: alertMark; to: 1.0; duration: 90 }
                     PauseAnimation { duration: Math.max(0, alertMark.ms - 750) }
-                    NumberAnimation { target: alertMark; property: "opacity"; to: 0; duration: 220 }
+                    OpacityAnimator { target: alertMark; to: 0; duration: 220 }
                 }
             }
         }
@@ -537,7 +540,8 @@ Item {
             y: -emoteLayer.u * 0.16
             width: 0
             height: 0
-            NumberAnimation on rotation {
+            RotationAnimator {
+                target: dizzy
                 running: dizzy.visible
                 from: 0
                 to: 360
@@ -571,42 +575,57 @@ Item {
                 x: u * 0.16
                 y: -u * 0.32
                 opacity: 0
-                Canvas {
+                Shape {
+                    id: angerArt
                     anchors.fill: parent
-                    onPaint: {
-                        const c = getContext("2d");
-                        c.reset();
-                        const w = width, h = height;
-                        const cx = w / 2, cy = h / 2;
-                        const r = w * 0.16, len = w * 0.30;
-                        c.strokeStyle = "#ff5a3c";
-                        c.lineWidth = Math.max(2, w * 0.10);
-                        c.lineCap = "round";
-                        for (let i = 0; i < 4; i++) {
-                            const a = i * Math.PI / 2 + Math.PI / 4;
-                            c.beginPath();
-                            c.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
-                            c.quadraticCurveTo(cx + Math.cos(a + 0.45) * (r + len) * 0.7,
-                                               cy + Math.sin(a + 0.45) * (r + len) * 0.7,
-                                               cx + Math.cos(a) * (r + len),
-                                               cy + Math.sin(a) * (r + len));
-                            c.stroke();
-                        }
+                    preferredRendererType: Shape.CurveRenderer
+                    readonly property real w: width
+                    readonly property real h: height
+                    ShapePath {
+                        strokeColor: "#ff5a3c"
+                        strokeWidth: Math.max(2, angerArt.w * 0.10)
+                        capStyle: ShapePath.RoundCap
+                        fillColor: "transparent"
+                        // Four short veins, each a quadratic curve bending out
+                        // from a ring around the centre.
+                        PathMove { x: angerArt.w * 0.5 + 0.113137 * angerArt.w
+                                   y: angerArt.h * 0.5 + 0.113137 * angerArt.h }
+                        PathQuad { controlX: angerArt.w * 0.5 + 0.105985 * angerArt.w
+                                   controlY: angerArt.h * 0.5 + 0.304058 * angerArt.h
+                                   x: angerArt.w * 0.5 + 0.325269 * angerArt.w
+                                   y: angerArt.h * 0.5 + 0.325269 * angerArt.h }
+                        PathMove { x: angerArt.w * 0.5 - 0.113137 * angerArt.w
+                                   y: angerArt.h * 0.5 + 0.113137 * angerArt.h }
+                        PathQuad { controlX: angerArt.w * 0.5 - 0.304058 * angerArt.w
+                                   controlY: angerArt.h * 0.5 + 0.105985 * angerArt.h
+                                   x: angerArt.w * 0.5 - 0.325269 * angerArt.w
+                                   y: angerArt.h * 0.5 + 0.325269 * angerArt.h }
+                        PathMove { x: angerArt.w * 0.5 - 0.113137 * angerArt.w
+                                   y: angerArt.h * 0.5 - 0.113137 * angerArt.h }
+                        PathQuad { controlX: angerArt.w * 0.5 - 0.105985 * angerArt.w
+                                   controlY: angerArt.h * 0.5 - 0.304058 * angerArt.h
+                                   x: angerArt.w * 0.5 - 0.325269 * angerArt.w
+                                   y: angerArt.h * 0.5 - 0.325269 * angerArt.h }
+                        PathMove { x: angerArt.w * 0.5 + 0.113137 * angerArt.w
+                                   y: angerArt.h * 0.5 - 0.113137 * angerArt.h }
+                        PathQuad { controlX: angerArt.w * 0.5 + 0.304058 * angerArt.w
+                                   controlY: angerArt.h * 0.5 - 0.105985 * angerArt.h
+                                   x: angerArt.w * 0.5 + 0.325269 * angerArt.w
+                                   y: angerArt.h * 0.5 - 0.325269 * angerArt.h }
                     }
-                    onWidthChanged: requestPaint()
                 }
                 SequentialAnimation {
                     running: true
                     PropertyAction { target: angerMark; property: "opacity"; value: 1 }
                     SequentialAnimation {
                         loops: 2
-                        NumberAnimation { target: angerMark; property: "scale"; to: 1.20
-                                          duration: 110; easing.type: Easing.OutQuad }
-                        NumberAnimation { target: angerMark; property: "scale"; to: 0.92; duration: 140 }
+                        ScaleAnimator { target: angerMark; to: 1.20
+                                        duration: 110; easing.type: Easing.OutQuad }
+                        ScaleAnimator { target: angerMark; to: 0.92; duration: 140 }
                     }
-                    NumberAnimation { target: angerMark; property: "scale"; to: 1.0; duration: 100 }
+                    ScaleAnimator { target: angerMark; to: 1.0; duration: 100 }
                     PauseAnimation { duration: Math.max(0, angerMark.ms - 800) }
-                    NumberAnimation { target: angerMark; property: "opacity"; to: 0; duration: 200 }
+                    OpacityAnimator { target: angerMark; to: 0; duration: 200 }
                 }
             }
         }
@@ -631,11 +650,11 @@ Item {
                     PauseAnimation { duration: Number(emoteZed.modelData.delay || 0) }
                     PropertyAction { target: emoteZed; property: "opacity"; value: 1 }
                     ParallelAnimation {
-                        NumberAnimation { target: emoteZed; property: "y"; to: -emoteZed.u * Number(emoteZed.modelData.rise || 0.24)
-                                          duration: Math.max(400, emoteZed.ms - 700); easing.type: Easing.OutQuad }
+                        YAnimator { target: emoteZed; to: -emoteZed.u * Number(emoteZed.modelData.rise || 0.24)
+                                   duration: Math.max(400, emoteZed.ms - 700); easing.type: Easing.OutQuad }
                         SequentialAnimation {
                             PauseAnimation { duration: Math.max(0, emoteZed.ms - 1100) }
-                            NumberAnimation { target: emoteZed; property: "opacity"; to: 0; duration: 500 }
+                            OpacityAnimator { target: emoteZed; to: 0; duration: 500 }
                         }
                     }
                 }
@@ -645,7 +664,7 @@ Item {
         // Gulp: a sweat drop sliding down the temple.
         Repeater {
             model: actor.emoteName === "gulp" ? emoteLayer.marks : []
-            Canvas {
+            Shape {
                 id: sweat
                 required property var modelData
                 readonly property real u: emoteLayer.u
@@ -655,33 +674,35 @@ Item {
                 x: u * 0.24
                 y: -u * 0.02
                 opacity: 0
-                onPaint: {
-                    const c = getContext("2d");
-                    c.reset();
-                    const w = width, h = height;
-                    c.beginPath();
-                    c.moveTo(w / 2, 0);
-                    c.quadraticCurveTo(w, h * 0.55, w / 2, h);
-                    c.quadraticCurveTo(0, h * 0.55, w / 2, 0);
-                    c.closePath();
-                    c.fillStyle = "#9ad8ff";
-                    c.fill();
-                    c.beginPath();
-                    c.arc(w * 0.38, h * 0.55, w * 0.10, 0, Math.PI * 2);
-                    c.fillStyle = "#ffffff";
-                    c.fill();
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    fillColor: "#9ad8ff"
+                    strokeWidth: -1
+                    PathMove { x: sweat.width / 2; y: 0 }
+                    PathQuad { controlX: sweat.width; controlY: sweat.height * 0.55
+                               x: sweat.width / 2; y: sweat.height }
+                    PathQuad { controlX: 0; controlY: sweat.height * 0.55
+                               x: sweat.width / 2; y: 0 }
                 }
-                onWidthChanged: requestPaint()
+                ShapePath {
+                    fillColor: "#ffffff"
+                    strokeWidth: -1
+                    PathAngleArc {
+                        centerX: sweat.width * 0.38; centerY: sweat.height * 0.55
+                        radiusX: sweat.width * 0.10; radiusY: sweat.width * 0.10
+                        startAngle: 0; sweepAngle: 360
+                    }
+                }
                 SequentialAnimation {
                     running: true
                     PauseAnimation { duration: Number(sweat.modelData.delay || 0) }
                     PropertyAction { target: sweat; property: "opacity"; value: 1 }
                     ParallelAnimation {
-                        NumberAnimation { target: sweat; property: "y"; to: sweat.u * 0.24
-                                          duration: Math.max(300, sweat.ms - 300); easing.type: Easing.InQuad }
+                        YAnimator { target: sweat; to: sweat.u * 0.24
+                                   duration: Math.max(300, sweat.ms - 300); easing.type: Easing.InQuad }
                         SequentialAnimation {
                             PauseAnimation { duration: Math.max(0, sweat.ms - 500) }
-                            NumberAnimation { target: sweat; property: "opacity"; to: 0; duration: 300 }
+                            OpacityAnimator { target: sweat; to: 0; duration: 300 }
                         }
                     }
                 }

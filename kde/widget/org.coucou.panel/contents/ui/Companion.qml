@@ -174,7 +174,7 @@ Item {
             x: companion.width * 0.62
             y: companion.height * 0.02
             opacity: visible ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: 120 } }
+            Behavior on opacity { OpacityAnimator { duration: 120 } }
             Rectangle {
                 anchors.centerIn: parent
                 width: parent.width
