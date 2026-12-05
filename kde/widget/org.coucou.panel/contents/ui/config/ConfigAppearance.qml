@@ -28,6 +28,7 @@ KCM.SimpleKCM {
     property string cfg_spaceFold: "open"
     property string cfg_tabLayout: "columns"
     property alias cfg_autoHeight: autoBox.checked
+    property alias cfg_dropStrip: stripBox.checked
     property alias cfg_popupOpacity: popupSlider.value
     property alias cfg_groundOpacity: groundSlider.value
     property alias cfg_stripOpacity: stripSlider.value
@@ -145,6 +146,17 @@ KCM.SimpleKCM {
                 onActivated: page.cfg_spaceFold = String(currentValue)
             }
 
+            Controls.CheckBox {
+                id: stripBox
+                Kirigami.FormData.label: i18n("Dropping files:")
+                text: i18n("Wide drop strip across the middle of the panel")
+            }
+            Controls.Label {
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 22
+                text: i18n("Drag a file up to the top of the screen, around the middle: the strip lights and the Drop page opens.")
+                wrapMode: Text.Wrap
+                opacity: 0.7
+            }
             Controls.CheckBox {
                 id: autoBox
                 Kirigami.FormData.label: i18n("Popup height:")

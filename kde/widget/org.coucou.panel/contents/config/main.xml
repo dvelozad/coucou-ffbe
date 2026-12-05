@@ -52,6 +52,11 @@
          screen allows), changing smoothly from page to page. Off: one height,
          set by dragging the popup's edge. -->
     <entry name="autoHeight" type="Bool"><default>true</default></entry>
+    <!-- The widget takes a wide stretch of the panel as an invisible drop
+         strip: a file dragged up to it lights it, and a short hover opens the
+         Drop page (as a folder springs open in Dolphin). Clicks still only
+         answer on the icon. -->
+    <entry name="dropStrip" type="Bool"><default>true</default></entry>
     <entry name="popupOpacity" type="Int"><default>100</default></entry>
     <entry name="groundOpacity" type="Int"><default>100</default></entry>
     <entry name="stripOpacity" type="Int"><default>100</default></entry>

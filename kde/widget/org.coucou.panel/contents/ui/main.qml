@@ -420,18 +420,91 @@ PlasmoidItem {
     }
 
     // ── The panel ────────────────────────────────────────────────────────────
-    compactRepresentation: MouseArea {
-        Layout.minimumWidth: compactRow.implicitWidth + Kirigami.Units.smallSpacing * 2
-        hoverEnabled: true
-        onClicked: root.expanded = !root.expanded
+    // A file is being held over the panel strip.
+    property bool dragOver: false
 
-        // A file dropped on the panel icon opens the sheet; nothing is copied
-        // or sent before the user chooses where it goes.
+    compactRepresentation: Item {
+        id: strip
+        readonly property bool wide: Plasmoid.configuration.dropStrip
+                                     && Plasmoid.formFactor === PlasmaCore.Types.Horizontal
+        Layout.minimumWidth: compactRow.implicitWidth + Kirigami.Units.smallSpacing * 2
+        // The drop strip: as wide as the panel lets it be, beside its spacers.
+        Layout.fillWidth: strip.wide
+        Layout.preferredWidth: strip.wide ? Kirigami.Units.gridUnit * 40 : Layout.minimumWidth
+
+        // Only the icon answers clicks; the rest of the strip stays the panel's.
+        MouseArea {
+            id: iconArea
+            anchors.centerIn: parent
+            width: compactRow.implicitWidth + Kirigami.Units.smallSpacing * 2
+            height: parent.height
+            hoverEnabled: true
+            onClicked: root.expanded = !root.expanded
+        }
+
+        // A file dragged up to the strip: it lights, and after a short hover
+        // the Drop page opens under it so the drag can go on into it. A file
+        // let go on the strip itself is taken at once. Nothing is copied or
+        // sent before the user chooses where it goes.
         DropArea {
             anchors.fill: parent
+            onEntered: function (drag) {
+                if (!drag.hasUrls)
+                    return;
+                root.dragOver = true;
+                springOpen.restart();
+            }
+            onExited: { root.dragOver = false; springOpen.stop(); }
             onDropped: function (drop) {
+                root.dragOver = false;
+                springOpen.stop();
                 root.takeDrop(drop.urls);
             }
+        }
+        Timer {
+            id: springOpen
+            interval: 350
+            onTriggered: {
+                root.page = "drop";
+                root.expanded = true;
+            }
+        }
+
+        // The light: a gold line along the panel's lower edge, brightest under
+        // the pointer's way in, and a soft wash above it.
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 2.5
+            radius: 1.25
+            opacity: root.dragOver ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 140 } }
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: Qt.alpha("#f5c542", 0) }
+                GradientStop { position: 0.5; color: "#f5c542" }
+                GradientStop { position: 1; color: Qt.alpha("#f5c542", 0) }
+            }
+        }
+        Rectangle {
+            anchors.fill: parent
+            opacity: root.dragOver ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 140 } }
+            gradient: Gradient {
+                GradientStop { position: 0; color: Qt.alpha("#f5c542", 0) }
+                GradientStop { position: 1; color: Qt.alpha("#f5c542", 0.18) }
+            }
+        }
+        Text {
+            visible: strip.wide && root.dragOver
+            anchors.left: compactRow.right
+            anchors.leftMargin: Kirigami.Units.largeSpacing
+            anchors.verticalCenter: parent.verticalCenter
+            text: i18n("Drop it here, kupo!")
+            color: "#f5c542"
+            font.pixelSize: Math.round(parent.height * 0.42)
+            font.weight: Font.DemiBold
         }
 
         RowLayout {
@@ -448,8 +521,8 @@ PlasmoidItem {
                 Layout.fillHeight: true
                 animations: root.panelArt ? root.panelArt.animations : null
                 sheetBase: root.panelArt ? root.panelArt.base : ""
-                state_: root.state_
-                asleep: root.asleep
+                state_: root.dragOver ? "blocked" : root.state_
+                asleep: root.asleep && !root.dragOver
                 level: root.animationLevel
                 playing: root.animationsAllowed && root.panelOnScreen
                 iconFit: true
