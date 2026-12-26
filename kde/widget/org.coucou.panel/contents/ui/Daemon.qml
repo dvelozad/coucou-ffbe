@@ -117,6 +117,8 @@ Item {
     signal reaction(string mood)
     signal requestArrived(var request)
     signal filesOffered(var paths)
+    /** A screen edge given to Coucou was reached: "" or the edge's name. */
+    signal revealAsked(string edge)
     signal launched(string session)
     signal launchFailed(string message)
     signal shareLinkReady(string url, string path)
@@ -1608,6 +1610,9 @@ Item {
             const paths = offer && Array.isArray(offer.files) ? offer.files.map(f => String(f.path || "")).filter(p => p !== "") : [];
             if (paths.length > 0)
                 daemon.filesOffered(paths);
+        }
+        onRevealAsked: function (edge) {
+            daemon.revealAsked(String(edge));
         }
         onReaction: function (mood) {
             daemon.note({ ev: "reaction", mood: String(mood) });

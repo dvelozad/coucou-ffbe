@@ -24,6 +24,22 @@ const MAX_OFFERED: usize = 64;
 /// The last offer, for a Drop page that was not open when it was announced.
 static OFFERED: Mutex<Option<Value>> = Mutex::new(None);
 
+/// The screen side a Reveal came from, as the contract's word. Anything else is
+/// "", which means no particular side.
+fn edge_word(edge: &str) -> &'static str {
+    match edge.trim() {
+        "top" => "top",
+        "bottom" => "bottom",
+        "left" => "left",
+        "right" => "right",
+        "top-left" => "top-left",
+        "top-right" => "top-right",
+        "bottom-left" => "bottom-left",
+        "bottom-right" => "bottom-right",
+        _ => "",
+    }
+}
+
 /// Only real, absolute paths, with the name and size the page shows. Never the
 /// file's contents; nothing is read.
 fn offer(paths: &[String]) -> Value {
@@ -145,6 +161,16 @@ impl Daemon1 {
         offer.to_string()
     }
 
+    /// Ask every UI to show itself (contract 1.11): the pointer reached a
+    /// screen edge the user gave to Coucou. Not caller-checked: it opens what
+    /// the user can already open with a click, and decides nothing.
+    #[zbus(name = "Reveal")]
+    async fn reveal(&self, edge: String, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) {
+        if let Err(err) = Daemon1::reveal_asked(&emitter, edge_word(&edge)).await {
+            eprintln!("daemon: RevealAsked not emitted: {err}");
+        }
+    }
+
     /// The last offer, or an empty one.
     #[zbus(name = "OfferedFiles")]
     async fn offered_files(&self) -> String {
@@ -212,6 +238,11 @@ impl Daemon1 {
 
     #[zbus(signal, name = "FilesOffered")]
     async fn files_offered(emitter: &SignalEmitter<'_>, json: &str) -> zbus::Result<()>;
+
+    /// top | bottom | left | right | top-left | top-right | bottom-left |
+    /// bottom-right, or "" for no particular side.
+    #[zbus(signal, name = "RevealAsked")]
+    async fn reveal_asked(emitter: &SignalEmitter<'_>, edge: &str) -> zbus::Result<()>;
 }
 
 pub(crate) async fn emit_settings_changed(emitter: &SignalEmitter<'_>, json: &str) {
@@ -248,6 +279,17 @@ mod tests {
 
     fn daemon() -> Daemon1 {
         Daemon1 { started: SystemTime::UNIX_EPOCH }
+    }
+
+    #[test]
+    fn a_reveal_names_a_known_edge_or_none() {
+        for edge in ["top", "bottom", "left", "right", "top-left", "top-right", "bottom-left", "bottom-right"] {
+            assert_eq!(edge_word(edge), edge);
+        }
+        assert_eq!(edge_word(" right "), "right");
+        assert_eq!(edge_word(""), "");
+        assert_eq!(edge_word("centre"), "");
+        assert_eq!(edge_word("right; rm -rf"), "");
     }
 
     /// The contract file is the source of truth: a method, signal or property

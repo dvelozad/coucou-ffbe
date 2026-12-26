@@ -321,6 +321,10 @@ PlasmoidItem {
             root.page = "drop";
             root.expanded = true;
         }
+        // The screen edge is a toggle, like Overview's: reach it again to close.
+        function onRevealAsked(edge) {
+            root.expanded = !root.expanded;
+        }
         function onRequestArrived(request) {
             root.handleRequest(request);
         }

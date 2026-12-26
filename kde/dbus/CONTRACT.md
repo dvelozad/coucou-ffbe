@@ -1,4 +1,4 @@
-# The coucoud D-Bus contract, version 1.10
+# The coucoud D-Bus contract, version 1.11
 
 Every UI (Plasma widget, Coucou window, KRunner runner, `coucouctl`) talks to the
 daemon only through this contract. It is **frozen** for Phase 1: a change is
@@ -1060,3 +1060,14 @@ talks to a daemon that serves this; the Plasma widget's `logic.js`
 text: a signal reaches every client on the session bus. The UI that started
 the job reads the text with `Voice1.Transcription(job)` (caller-checked, once,
 kept 30 minutes).
+
+## Added in 1.11: reveal from a screen edge
+
+`Daemon1.Reveal(edge)` asks every UI to show itself, announced by
+`RevealAsked(edge)`. It is what the KWin script `coucou-edge` calls when the
+pointer reaches a screen edge or corner the user gave to Coucou in System
+Settings (Screen Edges). `edge` is `top`, `bottom`, `left`, `right`,
+`top-left`, `top-right`, `bottom-left`, `bottom-right`, or `""` for no
+particular side; any other word is announced as `""`. A UI that is already
+open may close instead: the edge is a toggle. Not caller-checked: it opens what
+a click already opens, and approves, sends or changes nothing.

@@ -54,6 +54,18 @@
     <signal name="FilesOffered">
       <arg name="json" type="s"/>
     </signal>
+    <!-- Added in 1.11. Ask every UI to show itself: the pointer reached a
+         screen edge the user gave to Coucou (the KWin script), or a shortcut.
+         edge is top | bottom | left | right | top-left | top-right |
+         bottom-left | bottom-right, or "" for no particular side; any other
+         word is announced as "". Not caller-checked: it opens what a click
+         already opens and decides nothing. -->
+    <method name="Reveal">
+      <arg name="edge" type="s" direction="in"/>
+    </method>
+    <signal name="RevealAsked">
+      <arg name="edge" type="s"/>
+    </signal>
     <signal name="Reaction">
       <!-- greet | happy | alert | gulp | sleep | wake | dizzy | love | annoyed -->
       <arg name="mood" type="s"/>

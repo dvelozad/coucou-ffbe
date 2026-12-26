@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Description": "Open the Coucou dashboard by pushing the pointer against a screen edge or corner",
+        "EnabledByDefault": true,
+        "Icon": "preferences-desktop-screen-edges",
+        "Id": "coucou-edge",
+        "License": "MIT",
+        "Name": "Coucou Dashboard",
+        "Version": "1.0"
+    },
+    "X-KWin-Border-Activate": true,
+    "X-Plasma-API": "javascript",
+    "X-Plasma-MainScript": "code/main.js"
+}

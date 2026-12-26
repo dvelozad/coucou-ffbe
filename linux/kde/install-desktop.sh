@@ -1,7 +1,8 @@
 #!/bin/sh
 # Installs Coucou's small desktop programs for this user: coucouctl and
 # coucou-krunner in ~/.local/bin, the KRunner runner plugin and its D-Bus
-# activation file, and the Dolphin "Send to Coucou" service menu.
+# activation file, the Dolphin "Send to Coucou" service menu, and the KWin
+# script that opens the dashboard from a screen edge (install-edge.sh).
 #
 # It does NOT touch the daemon, the widget, the user's agent hooks or any
 # running service, and it never answers anything on the user's behalf. Run it
@@ -24,6 +25,7 @@ refresh() {
 
 if [ "${1:-}" = "--uninstall" ]; then
   rm -f "$bin/coucouctl" "$bin/coucou-krunner" "$runner_desktop" "$runner_service" "$service_menu"
+  "$here/install-edge.sh" --uninstall
   refresh
   echo "Removed coucouctl, coucou-krunner, the KRunner runner and the Dolphin menu."
   echo "The daemon, the widget and your agent hooks are untouched."
@@ -53,6 +55,8 @@ mkdir -p "$data/kio/servicemenus"
 sed "s|@BIN@|$bin/coucouctl|g" \
   "$here/servicemenus/coucou-send.desktop.in" > "$service_menu"
 chmod 644 "$service_menu"
+
+"$here/install-edge.sh"
 
 refresh
 echo "Installed:"
