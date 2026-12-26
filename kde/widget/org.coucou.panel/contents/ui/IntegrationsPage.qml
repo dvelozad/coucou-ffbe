@@ -1,8 +1,9 @@
 // i18n is injected by Plasma, so it is not declared in this file.
 // qmllint disable unqualified
-// Integrations: GitHub (pull requests waiting for review, then the user's own
-// open pull requests with a check-state dot) and the phone KDE Connect knows
-// (devices, battery, Ping). Every string here came from GitHub, from a phone's
+// Integrations: what is connected and what is not. GitHub (whether it could be
+// read, the pull requests waiting for review, then the user's own open pull
+// requests with a check-state dot) and the phone KDE Connect knows (devices,
+// battery, Ping). Every string here came from GitHub, from a phone's
 // own name or from the daemon's fixed vocabulary, so all of it is drawn with
 // Text.PlainText and none of it becomes markup or a link.
 //
@@ -26,6 +27,15 @@ Item {
     // A minute changes "12 min ago", and the daemon allows one round a minute
     // for the phone (GitHub paces itself at five).
     property double nowMs: Date.now()
+
+    // The spacing scale (4, 8, 12, 16), the divider and the size of the
+    // monospace figures, as on Home.
+    readonly property real s1: Kirigami.Units.smallSpacing
+    readonly property real s2: Kirigami.Units.smallSpacing * 2
+    readonly property real s3: Kirigami.Units.smallSpacing * 3
+    readonly property real s4: Kirigami.Units.smallSpacing * 4
+    readonly property color line: Qt.alpha(Kirigami.Theme.textColor, 0.14)
+    readonly property real monoSize: Math.round(Kirigami.Units.gridUnit * 0.67)
 
     readonly property var snapshot: bus.snapshot
     readonly property var github: Integrations.section(page.snapshot, "github")
@@ -120,6 +130,16 @@ Item {
         return "";
     }
 
+    // A section's dot: read and whole, read with a part missing, not
+    // available, or not read yet.
+    function sectionToken(section, isAvailable) {
+        if (section === null)
+            return "disabled";
+        if (!isAvailable)
+            return "negative";
+        return Integrations.why(section) !== "" ? "neutral" : "positive";
+    }
+
     function stateText(state) {
         if (state === "connected")
             return i18n("connected");
@@ -137,7 +157,7 @@ Item {
             if (value !== "")
                 out.push(value);
         }
-        return out.join(" · ");
+        return out.join(", ");
     }
 
     Component.onCompleted: page.nowMs = Date.now()
@@ -151,34 +171,97 @@ Item {
         onTriggered: page.refresh()
     }
 
-    // ── A section header ─────────────────────────────────────────────────────
+    // ── The pieces the sections are made of ──────────────────────────────────
+
+    // The line between two rows.
+    component Divider: Rectangle {
+        Layout.fillWidth: true
+        implicitHeight: 1
+        color: page.line
+    }
+
+    component Quiet: Text {
+        color: Kirigami.Theme.textColor
+        opacity: 0.6
+        font: Kirigami.Theme.smallFont
+        textFormat: Text.PlainText
+    }
+
+    // A service's heading: whether it could be read (the dot), its name, who
+    // or what it is, and how old the answer is.
     component Head: RowLayout {
         id: head
 
         property string title: ""
         property string detail: ""
+        property string age: ""
+        property string token: "disabled"
         property int count: -1
         Layout.fillWidth: true
-        Layout.topMargin: Kirigami.Units.smallSpacing
-        spacing: Kirigami.Units.smallSpacing
+        Layout.topMargin: page.s4
+        Layout.bottomMargin: page.s2
+        Layout.leftMargin: page.s1
+        Layout.rightMargin: page.s1
+        spacing: page.s2
 
-        PlasmaComponents.Label {
+        StateDot {
+            token: head.token
+            Layout.alignment: Qt.AlignVCenter
+        }
+        Text {
             text: head.title
-            font.bold: true
-            font.pointSize: Math.round(Kirigami.Theme.defaultFont.pointSize * 1.1)
+            color: Kirigami.Theme.textColor
+            font.family: Kirigami.Theme.defaultFont.family
+            font.pointSize: Kirigami.Theme.defaultFont.pointSize
+            font.weight: Font.DemiBold
             textFormat: Text.PlainText
         }
-        PlasmaComponents.Label {
+        Quiet {
             Layout.fillWidth: true
             text: head.detail
-            opacity: 0.6
             elide: Text.ElideRight
             textFormat: Text.PlainText
         }
-        PlasmaComponents.Label {
+        Quiet {
+            visible: head.age !== ""
+            text: head.age
+        }
+        Text {
             visible: head.count >= 0
             text: String(head.count)
-            opacity: 0.55
+            color: Kirigami.Theme.textColor
+            opacity: 0.6
+            font.family: "monospace"
+            font.pixelSize: page.monoSize
+            textFormat: Text.PlainText
+        }
+    }
+
+    // The name of one list inside a service, and how many rows it has.
+    component ListName: RowLayout {
+        id: listName
+
+        property string title: ""
+        property int count: -1
+        Layout.fillWidth: true
+        Layout.topMargin: page.s2
+        Layout.bottomMargin: page.s1
+        Layout.leftMargin: page.s1
+        Layout.rightMargin: page.s1
+        spacing: page.s2
+
+        Quiet {
+            Layout.fillWidth: true
+            text: listName.title
+            elide: Text.ElideRight
+        }
+        Text {
+            visible: listName.count >= 0
+            text: String(listName.count)
+            color: Kirigami.Theme.textColor
+            opacity: 0.6
+            font.family: "monospace"
+            font.pixelSize: page.monoSize
             textFormat: Text.PlainText
         }
     }
@@ -186,13 +269,16 @@ Item {
     // A dim line for "no rows", "not read" or "not available".
     component Said: PlasmaComponents.Label {
         Layout.fillWidth: true
-        Layout.leftMargin: Kirigami.Units.smallSpacing
+        Layout.leftMargin: page.s1
+        Layout.rightMargin: page.s1
+        Layout.bottomMargin: page.s2
         opacity: 0.62
         wrapMode: Text.Wrap
         textFormat: Text.PlainText
     }
 
-    // One pull request row: a reference and a title, and the facts under them.
+    // One pull request row: its title, and under it where it is and how it
+    // stands. A failed check and a requested change take the desktop's colours.
     component PullRow: ColumnLayout {
         id: pull
 
@@ -201,16 +287,15 @@ Item {
         property string rowTone: "disabled"
 
         Layout.fillWidth: true
-        Layout.leftMargin: Kirigami.Units.smallSpacing
         Layout.preferredHeight: implicitHeight
         spacing: 0
 
+        Divider {}
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: content.implicitHeight + Kirigami.Units.smallSpacing
-            radius: Kirigami.Units.smallSpacing
+            implicitHeight: content.implicitHeight + page.s2 * 2
             color: hover.hovered && pull.row && pull.row.clickable
-                ? Qt.alpha(Kirigami.Theme.textColor, 0.07) : "transparent"
+                ? Qt.alpha(Kirigami.Theme.textColor, 0.06) : "transparent"
             Behavior on color { ColorAnimation { duration: 120 } }
 
             RowLayout {
@@ -218,46 +303,75 @@ Item {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: Kirigami.Units.smallSpacing
-                anchors.rightMargin: Kirigami.Units.smallSpacing
-                spacing: Kirigami.Units.smallSpacing
+                anchors.leftMargin: page.s1
+                anchors.rightMargin: page.s1
+                spacing: page.s2
 
                 StateDot {
                     visible: pull.showChecks
                     token: pull.rowTone
                     Layout.alignment: Qt.AlignTop
+                    Layout.topMargin: Math.round(Kirigami.Units.gridUnit * 0.3)
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 0
+                    spacing: 2
 
-                    RowLayout {
+                    Text {
                         Layout.fillWidth: true
-                        spacing: Kirigami.Units.smallSpacing
-
-                        PlasmaComponents.Label {
-                            text: pull.row ? String(pull.row.ref) : ""
-                            font.bold: true
-                            elide: Text.ElideRight
-                            textFormat: Text.PlainText
-                        }
-                        PlasmaComponents.Label {
-                            Layout.fillWidth: true
-                            text: pull.row ? String(pull.row.title) : ""
-                            wrapMode: Text.Wrap
-                            maximumLineCount: 2
-                            elide: Text.ElideRight
-                            textFormat: Text.PlainText
-                        }
-                    }
-                    PlasmaComponents.Label {
-                        Layout.fillWidth: true
-                        text: pull.row ? page.parts(pull.row.author, pull.row.when,
-                                                    page.checksText(pull.row.checks),
-                                                    page.reviewText(pull.row.review)) : ""
-                        opacity: 0.62
+                        text: pull.row ? String(pull.row.title) : ""
+                        color: Kirigami.Theme.textColor
+                        font: Kirigami.Theme.defaultFont
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 2
                         elide: Text.ElideRight
                         textFormat: Text.PlainText
+                    }
+                    Flow {
+                        id: facts
+                        Layout.fillWidth: true
+                        spacing: page.s2
+
+                        Text {
+                            width: Math.min(implicitWidth, facts.width)
+                            text: pull.row ? String(pull.row.ref) : ""
+                            color: Kirigami.Theme.textColor
+                            opacity: 0.6
+                            font.family: "monospace"
+                            font.pixelSize: page.monoSize
+                            elide: Text.ElideMiddle
+                            textFormat: Text.PlainText
+                        }
+                        Quiet {
+                            visible: text !== ""
+                            width: Math.min(implicitWidth, facts.width)
+                            text: pull.row && pull.row.author !== undefined ? String(pull.row.author) : ""
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                        }
+                        Quiet {
+                            visible: text !== ""
+                            text: pull.row ? String(pull.row.when) : ""
+                            textFormat: Text.PlainText
+                        }
+                        Text {
+                            readonly property bool failing: pull.row !== null && pull.row.checks === "failing"
+                            visible: text !== ""
+                            text: pull.row ? page.checksText(pull.row.checks) : ""
+                            color: failing ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.textColor
+                            opacity: failing ? 1 : 0.6
+                            font: Kirigami.Theme.smallFont
+                            textFormat: Text.PlainText
+                        }
+                        Text {
+                            readonly property bool asked: pull.row !== null && pull.row.review === "changes"
+                            visible: text !== ""
+                            text: pull.row ? page.reviewText(pull.row.review) : ""
+                            color: asked ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.textColor
+                            opacity: asked ? 1 : 0.6
+                            font: Kirigami.Theme.smallFont
+                            textFormat: Text.PlainText
+                        }
                     }
                 }
             }
@@ -271,6 +385,9 @@ Item {
             }
             Accessible.role: Accessible.Button
             Accessible.name: pull.row ? page.parts(pull.row.ref, pull.row.title) : ""
+            Accessible.description: pull.row ? page.parts(pull.row.author, pull.row.when,
+                                                          page.checksText(pull.row.checks),
+                                                          page.reviewText(pull.row.review)) : ""
             Accessible.onPressAction: {
                 if (pull.row !== null && pull.row.clickable === true)
                     page.open(String(pull.row.url));
@@ -279,30 +396,33 @@ Item {
     }
 
     Controls.ScrollView {
+        id: scroll
         anchors.fill: parent
         Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
+        // The page is as wide as the view and no wider: it scrolls one way.
+        contentWidth: availableWidth
         clip: true
 
         ColumnLayout {
             id: column
-            width: parent.width
-            spacing: Kirigami.Units.smallSpacing
+            width: scroll.availableWidth
+            spacing: 0
 
+            // ── The page's name and Refresh ──────────────────────────────────
             RowLayout {
                 Layout.fillWidth: true
-                spacing: Kirigami.Units.smallSpacing
+                Layout.preferredHeight: Math.round(Kirigami.Units.gridUnit * 2.25)
+                spacing: page.s2
 
-                PlasmaComponents.Label {
+                Text {
                     Layout.fillWidth: true
+                    Layout.leftMargin: page.s1
                     text: i18n("Integrations")
-                    font.bold: true
-                    font.pointSize: Math.round(Kirigami.Theme.defaultFont.pointSize * 1.2)
-                    textFormat: Text.PlainText
-                }
-                PlasmaComponents.Label {
-                    visible: page.githubAge !== ""
-                    text: i18n("GitHub as of %1", page.githubAge)
-                    opacity: 0.6
+                    color: Kirigami.Theme.textColor
+                    font.family: Kirigami.Theme.defaultFont.family
+                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.15
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
                     textFormat: Text.PlainText
                 }
                 PlasmaComponents.ToolButton {
@@ -311,11 +431,16 @@ Item {
                     display: PlasmaComponents.AbstractButton.IconOnly
                     enabled: bus.daemonUp && bus.ifaceState !== "absent"
                     onClicked: page.refresh()
+                    PlasmaComponents.ToolTip.text: text
+                    PlasmaComponents.ToolTip.visible: hovered
+                    PlasmaComponents.ToolTip.delay: 500
                 }
             }
+            Divider {}
 
             Notice {
                 Layout.fillWidth: true
+                Layout.topMargin: page.s2
                 visible: !bus.daemonUp
                 kind: "warning"
                 text: i18n("Coucou is not running, so GitHub and the phone cannot be read.")
@@ -323,6 +448,7 @@ Item {
 
             Notice {
                 Layout.fillWidth: true
+                Layout.topMargin: page.s2
                 visible: bus.daemonUp && bus.ifaceState === "absent"
                 kind: "info"
                 text: i18n("This Coucou does not have integrations yet.")
@@ -330,6 +456,7 @@ Item {
 
             Notice {
                 Layout.fillWidth: true
+                Layout.topMargin: page.s2
                 visible: page.linkNotice !== ""
                 kind: "warning"
                 text: page.linkNotice
@@ -339,12 +466,14 @@ Item {
             ColumnLayout {
                 Layout.fillWidth: true
                 visible: bus.daemonUp && bus.ifaceState !== "absent"
-                spacing: Kirigami.Units.smallSpacing
+                spacing: 0
 
                 Head {
                     title: i18n("GitHub")
+                    token: page.sectionToken(page.github, page.githubAvailable)
                     detail: page.githubAvailable && page.login !== ""
                         ? i18n("signed in as %1", page.login) : ""
+                    age: page.githubAge !== "" ? i18n("as of %1", page.githubAge) : ""
                 }
 
                 Said {
@@ -354,6 +483,7 @@ Item {
 
                 Notice {
                     Layout.fillWidth: true
+                    Layout.bottomMargin: page.s2
                     visible: page.github !== null && !page.githubAvailable
                     kind: "warning"
                     text: page.github !== null
@@ -371,14 +501,11 @@ Item {
                 ColumnLayout {
                     Layout.fillWidth: true
                     visible: page.githubAvailable
-                    spacing: Kirigami.Units.smallSpacing
+                    spacing: 0
 
-                    PlasmaComponents.Label {
-                        Layout.fillWidth: true
-                        Layout.topMargin: Kirigami.Units.smallSpacing
-                        text: i18n("Waiting for your review")
-                        font.bold: true
-                        textFormat: Text.PlainText
+                    ListName {
+                        title: i18n("Waiting for your review")
+                        count: page.reviewCount
                     }
                     Said {
                         visible: page.reviewRequests === null
@@ -398,16 +525,15 @@ Item {
                         }
                     }
                     Said {
+                        Layout.topMargin: page.s1
                         visible: page.reviewRequests !== null && page.reviewRequests.more > 0
                         text: i18n("%1 more…", page.reviewRequests !== null ? page.reviewRequests.more : 0)
                     }
 
-                    PlasmaComponents.Label {
-                        Layout.fillWidth: true
-                        Layout.topMargin: Kirigami.Units.smallSpacing
-                        text: i18n("Your pull requests")
-                        font.bold: true
-                        textFormat: Text.PlainText
+                    ListName {
+                        Layout.topMargin: page.s3
+                        title: i18n("Your pull requests")
+                        count: page.myCount
                     }
                     Said {
                         visible: page.myPullRequests === null
@@ -428,21 +554,28 @@ Item {
                         }
                     }
                     Said {
+                        Layout.topMargin: page.s1
                         visible: page.myPullRequests !== null && page.myPullRequests.more > 0
                         text: i18n("%1 more…", page.myPullRequests !== null ? page.myPullRequests.more : 0)
                     }
 
+                    Divider {
+                        visible: page.notifications !== null && page.notifications > 0
+                    }
                     PlasmaComponents.Label {
                         Layout.fillWidth: true
-                        Layout.topMargin: Kirigami.Units.smallSpacing
+                        Layout.topMargin: page.s2
+                        Layout.leftMargin: page.s1
+                        Layout.rightMargin: page.s1
                         visible: page.notifications !== null && page.notifications > 0
                         text: page.notifications === 1
                             ? i18n("1 unread notification")
                             : i18n("%1 unread notifications", page.notifications !== null ? page.notifications : 0)
-                        opacity: 0.7
+                        wrapMode: Text.Wrap
                         textFormat: Text.PlainText
                     }
                     Said {
+                        Layout.topMargin: page.s2
                         visible: page.notifications === null
                         text: i18n("The notification count could not be read.")
                     }
@@ -453,12 +586,14 @@ Item {
             ColumnLayout {
                 Layout.fillWidth: true
                 visible: bus.daemonUp && bus.ifaceState !== "absent"
-                spacing: Kirigami.Units.smallSpacing
+                spacing: 0
 
                 Head {
                     title: i18n("Phone")
-                    detail: page.phoneAge !== "" ? i18n("as of %1", page.phoneAge) : ""
-                    count: page.deviceCount
+                    token: page.sectionToken(page.phone, page.phoneAvailable)
+                    detail: page.phoneAvailable && page.deviceCount >= 0
+                        ? i18np("%1 device", "%1 devices", page.deviceCount) : ""
+                    age: page.phoneAge !== "" ? i18n("as of %1", page.phoneAge) : ""
                 }
 
                 Said {
@@ -468,6 +603,7 @@ Item {
 
                 Notice {
                     Layout.fillWidth: true
+                    Layout.bottomMargin: page.s2
                     visible: page.phone !== null && !page.phoneAvailable
                     kind: "warning"
                     text: page.phone !== null
@@ -484,62 +620,83 @@ Item {
                 Repeater {
                     model: page.phoneAvailable && page.devices !== null ? page.devices.items : []
 
-                    RowLayout {
+                    ColumnLayout {
                         id: device
                         required property var modelData
                         Layout.fillWidth: true
-                        Layout.leftMargin: Kirigami.Units.smallSpacing
-                        spacing: Kirigami.Units.smallSpacing
+                        spacing: 0
 
-                        Kirigami.Icon {
-                            source: device.modelData.state === "unpaired" ? "network-disconnect"
-                                  : device.modelData.state === "unknown" ? "dialog-question"
-                                  : "smartphone"
-                            implicitWidth: Kirigami.Units.iconSizes.small
-                            implicitHeight: implicitWidth
-                            opacity: device.modelData.state === "connected" ? 1 : 0.6
-                        }
-                        ColumnLayout {
+                        Divider {}
+                        RowLayout {
                             Layout.fillWidth: true
-                            spacing: 0
+                            Layout.margins: page.s2
+                            Layout.leftMargin: page.s1
+                            Layout.rightMargin: page.s1
+                            spacing: page.s2
 
-                            PlasmaComponents.Label {
-                                Layout.fillWidth: true
-                                text: String(device.modelData.name)
-                                font.bold: true
-                                elide: Text.ElideRight
-                                textFormat: Text.PlainText
+                            Kirigami.Icon {
+                                // The line-drawn icons, in the text colour.
+                                source: device.modelData.state === "unpaired" ? "network-disconnect-symbolic"
+                                      : device.modelData.state === "unknown" ? "question-symbolic"
+                                      : "smartphone-symbolic"
+                                color: Kirigami.Theme.textColor
+                                implicitWidth: Kirigami.Units.iconSizes.small
+                                implicitHeight: implicitWidth
+                                opacity: device.modelData.state === "connected" ? 1 : 0.6
                             }
-                            PlasmaComponents.Label {
+                            ColumnLayout {
                                 Layout.fillWidth: true
-                                text: page.parts(page.stateText(device.modelData.state),
-                                                 device.modelData.batteryText)
-                                opacity: 0.62
-                                elide: Text.ElideRight
-                                textFormat: Text.PlainText
+                                spacing: 2
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: String(device.modelData.name)
+                                    color: Kirigami.Theme.textColor
+                                    font.family: Kirigami.Theme.defaultFont.family
+                                    font.pointSize: Kirigami.Theme.defaultFont.pointSize
+                                    font.weight: Font.DemiBold
+                                    elide: Text.ElideRight
+                                    textFormat: Text.PlainText
+                                }
+                                Quiet {
+                                    Layout.fillWidth: true
+                                    visible: text !== ""
+                                    text: page.parts(page.stateText(device.modelData.state),
+                                                     device.modelData.batteryText)
+                                    elide: Text.ElideRight
+                                    textFormat: Text.PlainText
+                                }
                             }
-                        }
-                        PlasmaComponents.Button {
-                            text: i18n("Ping")
-                            enabled: device.modelData.canPing
-                            onClicked: page.ping(String(device.modelData.id))
+                            PlasmaComponents.Button {
+                                text: i18n("Ping")
+                                enabled: device.modelData.canPing
+                                onClicked: page.ping(String(device.modelData.id))
+                            }
                         }
                     }
                 }
 
                 Said {
+                    Layout.topMargin: page.s1
                     visible: page.pingNotice !== ""
                     text: page.pingNotice
                     opacity: 0.8
                 }
             }
 
-            Said {
-                Layout.fillWidth: true
+            Divider {
+                Layout.topMargin: page.s3
                 visible: bus.daemonUp && bus.ifaceState !== "absent"
-                Layout.topMargin: Kirigami.Units.smallSpacing
+            }
+            Quiet {
+                Layout.fillWidth: true
+                Layout.topMargin: page.s2
+                Layout.bottomMargin: page.s2
+                Layout.leftMargin: page.s1
+                Layout.rightMargin: page.s1
+                visible: bus.daemonUp && bus.ifaceState !== "absent"
                 text: i18n("Approvals reach the phone through KDE Connect's own notification sync; this page only pings it.")
-                opacity: 0.5
+                wrapMode: Text.Wrap
             }
         }
     }

@@ -24,14 +24,13 @@ KCM.SimpleKCM {
     property alias cfg_textSize: sizeBox.value
     property alias cfg_lineSpacing: lineBox.value
     property alias cfg_toolLines: toolBox.value
-    property string cfg_listStyle: "battles"
+    property string cfg_openAs: "drawer"
+    property string cfg_drawerSide: "left"
     property string cfg_spaceFold: "open"
-    property string cfg_tabLayout: "columns"
     property alias cfg_autoHeight: autoBox.checked
     property alias cfg_dropStrip: stripBox.checked
     property alias cfg_popupOpacity: popupSlider.value
     property alias cfg_groundOpacity: groundSlider.value
-    property alias cfg_stripOpacity: stripSlider.value
 
     readonly property var families: [i18n("The desktop's font")].concat(Qt.fontFamilies())
     readonly property var paletteModel: Palettes.NAMES.map(row => ({ value: row[0], label: row[1] }))
@@ -102,34 +101,44 @@ KCM.SimpleKCM {
 
             Kirigami.Separator {
                 Kirigami.FormData.isSection: true
-                Kirigami.FormData.label: i18n("Home")
+                Kirigami.FormData.label: i18n("Dashboard")
             }
             Controls.ComboBox {
-                id: viewBox
-                Kirigami.FormData.label: i18n("Show a session as:")
+                id: openBox
+                Kirigami.FormData.label: i18n("Open the dashboard:")
                 readonly property var choices: [
-                    { value: "battles", label: i18n("A battle strip") },
-                    { value: "compact", label: i18n("A compact battle strip") },
-                    { value: "lines", label: i18n("A plain line, no art") }
+                    { value: "drawer", label: i18n("As a drawer on a screen edge") },
+                    { value: "popup", label: i18n("As a popup under the panel") }
                 ]
                 model: choices
                 textRole: "label"
                 valueRole: "value"
-                Component.onCompleted: currentIndex = page.indexOf(choices, page.cfg_listStyle, "value")
-                onActivated: page.cfg_listStyle = String(currentValue)
+                Component.onCompleted: currentIndex = page.indexOf(choices, page.cfg_openAs, "value")
+                onActivated: page.cfg_openAs = String(currentValue)
             }
             Controls.ComboBox {
-                id: tabBox
-                Kirigami.FormData.label: i18n("A space's tabs:")
+                id: sideBox
+                Kirigami.FormData.label: i18n("Drawer side:")
+                enabled: page.cfg_openAs !== "popup"
                 readonly property var choices: [
-                    { value: "columns", label: i18n("Side by side, in columns") },
-                    { value: "stacked", label: i18n("One under the other") }
+                    { value: "left", label: i18n("Left") },
+                    { value: "right", label: i18n("Right") }
                 ]
                 model: choices
                 textRole: "label"
                 valueRole: "value"
-                Component.onCompleted: currentIndex = page.indexOf(choices, page.cfg_tabLayout, "value")
-                onActivated: page.cfg_tabLayout = String(currentValue)
+                Component.onCompleted: currentIndex = page.indexOf(choices, page.cfg_drawerSide, "value")
+                onActivated: page.cfg_drawerSide = String(currentValue)
+            }
+            Controls.Label {
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 22
+                text: i18n("To open it by pushing the pointer against a screen edge, choose an edge for “Coucou Dashboard” in System Settings, Screen Edges. Drag the drawer's inner edge to set its width.")
+                wrapMode: Text.Wrap
+                opacity: 0.7
+            }
+            Controls.Button {
+                text: i18n("Screen Edges…")
+                onClicked: Qt.openUrlExternally("systemsettings://kcm_kwinscreenedges")
             }
             Controls.ComboBox {
                 id: foldBox
@@ -159,6 +168,7 @@ KCM.SimpleKCM {
             }
             Controls.CheckBox {
                 id: autoBox
+                enabled: page.cfg_openAs === "popup"
                 Kirigami.FormData.label: i18n("Popup height:")
                 text: i18n("As tall as the page needs")
             }
@@ -177,14 +187,9 @@ KCM.SimpleKCM {
                 Controls.Slider { id: groundSlider; from: 0; to: 100; stepSize: 5; Layout.preferredWidth: Kirigami.Units.gridUnit * 12 }
                 Controls.Label { text: i18n("%1 %", groundSlider.value) }
             }
-            RowLayout {
-                Kirigami.FormData.label: i18n("Battle strips:")
-                Controls.Slider { id: stripSlider; from: 0; to: 100; stepSize: 5; Layout.preferredWidth: Kirigami.Units.gridUnit * 12 }
-                Controls.Label { text: i18n("%1 %", stripSlider.value) }
-            }
             Controls.Label {
                 Layout.maximumWidth: Kirigami.Units.gridUnit * 22
-                text: i18n("100 % is opaque. What shows through the popup is blurred by the desktop's own Blur effect; its strength is set for all windows in Desktop Effects. The conversation ground applies to a colour scheme other than “Follow the desktop”.")
+                text: i18n("100 % is opaque. The drawer is always opaque; this is for the popup. What shows through the popup is blurred by the desktop's own Blur effect; its strength is set for all windows in Desktop Effects. The conversation ground applies to a colour scheme other than “Follow the desktop”.")
                 wrapMode: Text.Wrap
                 opacity: 0.7
             }

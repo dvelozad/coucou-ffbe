@@ -1,14 +1,14 @@
 // i18n is injected by Plasma, so it is not declared in this file.
 // qmllint disable unqualified
 // The drop sheet: files that were dragged onto the widget (or picked here) and
-// the five things one can do with them. A transfer's refusals are shown with
-// the one confirmation that would let it through, and a share link is created
-// only by an explicit click.
+// where they can go. It reads from the top: the files, the four places to send
+// them, the chosen place's own form with its one button, then how the transfer
+// went. A transfer's refusals are shown with the one confirmation that would
+// let it through, and a share link is created only by an explicit click.
 pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Shapes
 import QtQuick.Dialogs as Dialogs
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
@@ -19,13 +19,24 @@ Item {
 
     property var daemon: null
     property var files: []
-    // The companion who carries the files.
+    // The sheet draws no companion and nothing on it moves but the progress
+    // bar; main.qml still sets these.
     property var units: null
     property string companionDir: ""
     property string animationLevel: "full"
     property bool playing: true
     // As tall as what is on it.
     readonly property real wantedHeight: column.implicitHeight + Kirigami.Units.largeSpacing
+
+    // The spacing scale: 4, 8, 12, 16.
+    readonly property real s1: Kirigami.Units.smallSpacing
+    readonly property real s2: Kirigami.Units.smallSpacing * 2
+    readonly property real s3: Kirigami.Units.smallSpacing * 3
+    readonly property real s4: Kirigami.Units.smallSpacing * 4
+    readonly property color line: Qt.alpha(Kirigami.Theme.textColor, 0.14)
+    readonly property real monoSize: Math.round(Kirigami.Units.gridUnit * 0.72)
+    // Side by side where there is room, one under the other in a narrow drawer.
+    readonly property bool wide: sheet.width >= Kirigami.Units.gridUnit * 32
     readonly property bool dragging: dropZone.containsDrag
 
     // "" | session | project | drive
@@ -157,449 +168,445 @@ Item {
         }
     }
 
-    ColumnLayout {
-        id: column
+    // The label above an input, and above a group of choices.
+    component FieldLabel: PlasmaComponents.Label {
+        Layout.fillWidth: true
+        font: Kirigami.Theme.smallFont
+        opacity: 0.65
+        elide: Text.ElideRight
+    }
+
+    PlasmaComponents.ScrollView {
+        id: scroller
         anchors.fill: parent
-        spacing: Kirigami.Units.smallSpacing * 1.5
+        contentWidth: availableWidth
+        contentHeight: column.implicitHeight
+        PlasmaComponents.ScrollBar.horizontal.policy: PlasmaComponents.ScrollBar.AlwaysOff
 
-        // ── Where files land: the companion waits by a marked spot ───────────
-        Item {
-            id: landing
-            Layout.fillWidth: true
-            implicitHeight: Kirigami.Units.gridUnit * (sheet.files.length === 0 ? 7.5 : 4.6)
-            Behavior on implicitHeight { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+        ColumnLayout {
+            id: column
+            width: scroller.availableWidth
+            spacing: sheet.s3
 
-            Rectangle {
-                id: spot
-                anchors.fill: parent
-                radius: 8
-                color: sheet.dragging ? Qt.alpha("#f5c542", 0.16) : Qt.alpha(Kirigami.Theme.textColor, 0.045)
-                Behavior on color { ColorAnimation { duration: 140 } }
-            }
-            // A dashed edge, walking while something is held over it. ShapePath
-            // draws it on the GPU; the dash pattern is in pen widths, so the
-            // 7/5 pixel dashes of the Canvas are divided by the pen each time.
-            Shape {
-                id: dashes
-                anchors.fill: parent
-                // The curve renderer has no dashed stroke; the geometry one does.
-                preferredRendererType: Shape.GeometryRenderer
-                property real walk: 0
-                readonly property real pen: sheet.dragging ? 2 : 1.5
-                ShapePath {
-                    strokeColor: sheet.dragging ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.35)
-                    strokeWidth: dashes.pen
-                    strokeStyle: ShapePath.DashLine
-                    dashPattern: [7 / dashes.pen, 5 / dashes.pen]
-                    dashOffset: -dashes.walk / dashes.pen
-                    fillColor: "transparent"
-                    PathMove { x: 9; y: 1 }
-                    PathLine { x: dashes.width - 9; y: 1 }
-                    PathAngleArc {
-                        centerX: dashes.width - 9; centerY: 9; radiusX: 8; radiusY: 8
-                        startAngle: 270; sweepAngle: 90
-                    }
-                    PathLine { x: dashes.width - 1; y: dashes.height - 9 }
-                    PathAngleArc {
-                        centerX: dashes.width - 9; centerY: dashes.height - 9
-                        radiusX: 8; radiusY: 8
-                        startAngle: 0; sweepAngle: 90
-                    }
-                    PathLine { x: 9; y: dashes.height - 1 }
-                    PathAngleArc {
-                        centerX: 9; centerY: dashes.height - 9; radiusX: 8; radiusY: 8
-                        startAngle: 90; sweepAngle: 90
-                    }
-                    PathLine { x: 1; y: 9 }
-                    PathAngleArc {
-                        centerX: 9; centerY: 9; radiusX: 8; radiusY: 8
-                        startAngle: 180; sweepAngle: 90
-                    }
-                }
-                NumberAnimation on walk {
-                    running: sheet.dragging && sheet.playing && sheet.animationLevel !== "off"
-                    from: 0; to: 24; duration: 700; loops: Animation.Infinite
-                }
-            }
-            Actor {
-                id: porter
-                x: Kirigami.Units.gridUnit * 1.2
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: Kirigami.Units.smallSpacing * 1.5
-                unit: sheet.units ? sheet.units.unitFor(sheet.companionDir) : null
-                density: sheet.files.length === 0 ? 1.0 : 0.72
-                // It cheers for what it is handed, and readies itself while you hold something over it.
-                state_: sheet.dragging ? "waiting" : sheet.transferState === "done" ? "success" : "idle"
-                level: sheet.animationLevel
-                playing: sheet.playing && sheet.visible
-                interactive: true
-            }
-            ColumnLayout {
-                anchors.left: porter.right
-                anchors.leftMargin: Kirigami.Units.largeSpacing * 1.5
-                anchors.right: parent.right
-                anchors.rightMargin: Kirigami.Units.largeSpacing
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 3
+            // ── The files: dropped anywhere on this page, or chosen ──────────
+            Surface {
+                id: landing
+                Layout.fillWidth: true
+                // Something is held over the page: the line takes the highlight colour.
+                selected: sheet.dragging
+                implicitHeight: landingColumn.implicitHeight + sheet.s3 * 2
 
-                Text {
-                    Layout.fillWidth: true
-                    text: sheet.dragging ? i18n("Let go, kupo!")
-                        : sheet.files.length === 0 ? i18n("Drop files here")
-                        : i18np("%1 file ready", "%1 files ready", sheet.files.length)
-                    color: sheet.dragging ? "#f5c542" : Kirigami.Theme.textColor
-                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.95)
-                    font.weight: Font.DemiBold
-                    elide: Text.ElideRight
-                }
-                Text {
-                    Layout.fillWidth: true
-                    visible: sheet.files.length === 0
-                    text: i18n("Then send them to a session, the chat, a project folder or your Drive. Nothing leaves this computer until you choose where.")
-                    color: Kirigami.Theme.textColor
-                    opacity: 0.6
-                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.66)
-                    wrapMode: Text.Wrap
-                }
-                PlasmaComponents.Button {
-                    text: sheet.files.length === 0 ? i18n("Choose files…") : i18n("Add more…")
-                    icon.name: "document-open"
-                    onClicked: picker.open()
-                }
-            }
-        }
-
-        // ── The files, and what can be done with each ────────────────────────
-        Flow {
-            Layout.fillWidth: true
-            Layout.preferredHeight: visible ? implicitHeight : 0
-            visible: sheet.files.length > 0
-            spacing: Kirigami.Units.smallSpacing
-
-            Repeater {
-                model: sheet.fileRows
-
-                Rectangle {
-                    id: fileChip
-                    required property var modelData
-                    width: chipRow.implicitWidth + Kirigami.Units.smallSpacing * 2
-                    height: chipRow.implicitHeight + Kirigami.Units.smallSpacing
-                    radius: 5
-                    color: Qt.alpha(Kirigami.Theme.textColor, 0.07)
-                    border.width: 1
-                    border.color: Qt.alpha("#f5c542", 0.35)
+                ColumnLayout {
+                    id: landingColumn
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: sheet.s3
+                    spacing: sheet.s2
 
                     RowLayout {
-                        id: chipRow
-                        anchors.centerIn: parent
-                        spacing: Kirigami.Units.smallSpacing / 2
+                        Layout.fillWidth: true
+                        spacing: sheet.s2
 
-                        Kirigami.Icon {
-                            source: Drop.iconFor(String(fileChip.modelData.name))
-                            implicitWidth: Kirigami.Units.iconSizes.small
-                            implicitHeight: implicitWidth
-                        }
                         PlasmaComponents.Label {
-                            text: String(fileChip.modelData.name)
-                        }
-                        PlasmaComponents.ToolButton {
-                            icon.name: "dialog-close"
-                            text: i18n("Remove")
-                            display: PlasmaComponents.AbstractButton.IconOnly
-                            onClicked: sheet.removeFile(String(fileChip.modelData.path))
-                        }
-                    }
-                }
-            }
-        }
-
-        // ── Where to: four doors ─────────────────────────────────────────────
-        GridLayout {
-            Layout.fillWidth: true
-            columns: width > Kirigami.Units.gridUnit * 30 ? 4 : 2
-            columnSpacing: Kirigami.Units.smallSpacing * 1.5
-            rowSpacing: Kirigami.Units.smallSpacing * 1.5
-
-            Repeater {
-                model: [
-                    { key: "session", icon: "utilities-terminal", title: i18n("A session"),
-                      note: i18np("%1 open", "%1 open", sheet.sessionRows.length),
-                      ready: sheet.files.length > 0 && sheet.sessionRows.length > 0 },
-                    { key: "chat", icon: "comment", title: i18n("The chat"),
-                      note: i18n("Ask about them"),
-                      ready: sheet.daemon !== null && sheet.daemon.chatAvailable && sheet.files.length > 0 },
-                    { key: "project", icon: "folder-cloud", title: i18n("A project"),
-                      note: i18np("%1 project", "%1 projects", sheet.projectRows.length),
-                      ready: sheet.daemon !== null && sheet.daemon.storageAvailable
-                             && sheet.files.length > 0 && sheet.projectRows.length > 0 },
-                    { key: "drive", icon: "cloud-upload", title: i18n("Your Drive"),
-                      note: sheet.driveRows.length > 0 ? String(sheet.driveRows[0].label || sheet.driveRows[0].remote || "") : i18n("Not set up"),
-                      ready: sheet.daemon !== null && sheet.daemon.storageAvailable
-                             && sheet.files.length > 0 && sheet.driveRows.length > 0 }
-                ]
-
-                FFWindow {
-                    id: door
-                    required property var modelData
-                    readonly property bool ready: door.modelData.ready === true
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: 1
-                    implicitHeight: Math.round(Kirigami.Units.gridUnit * 4.2)
-                    lit: sheet.mode === String(door.modelData.key)
-                    hot: doorHover.hovered && door.ready
-                    opacity: door.ready ? 1 : 0.45
-                    scale: doorTap.pressed && door.ready ? 0.97 : 1
-                    Behavior on scale { ScaleAnimator { duration: 80 } }
-
-                    Column {
-                        anchors.centerIn: parent
-                        width: parent.width - Kirigami.Units.largeSpacing
-                        spacing: 2
-                        Kirigami.Icon {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            source: String(door.modelData.icon)
-                            width: Kirigami.Units.iconSizes.medium
-                            height: width
-                            color: "#ffffff"
-                            isMask: true
-                        }
-                        Text {
-                            width: parent.width
-                            horizontalAlignment: Text.AlignHCenter
-                            text: String(door.modelData.title)
-                            color: "#ffffff"
-                            style: Text.Outline
-                            styleColor: "#0a1030"
-                            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.72)
+                            Layout.fillWidth: true
+                            text: sheet.dragging ? i18n("Release to add the files")
+                                : sheet.files.length === 0 ? i18n("Drop files here")
+                                : i18np("%1 file", "%1 files", sheet.files.length)
                             font.weight: Font.DemiBold
                             elide: Text.ElideRight
                         }
-                        Text {
-                            width: parent.width
-                            horizontalAlignment: Text.AlignHCenter
-                            text: String(door.modelData.note)
-                            color: "#c9d3e6"
-                            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.58)
-                            elide: Text.ElideRight
+                        PlasmaComponents.Button {
+                            visible: sheet.files.length > 0
+                            text: i18n("Add more…")
+                            icon.name: "document-open"
+                            onClicked: picker.open()
                         }
                     }
-                    HoverHandler { id: doorHover; cursorShape: door.ready ? Qt.PointingHandCursor : Qt.ArrowCursor }
-                    TapHandler {
-                        id: doorTap
-                        onTapped: {
-                            if (!door.ready)
-                                return;
-                            const key = String(door.modelData.key);
-                            if (key === "chat")
-                                sheet.attachToChat();
-                            else
-                                sheet.mode = sheet.mode === key ? "" : key;
-                        }
-                    }
-                    Accessible.role: Accessible.Button
-                    Accessible.name: String(door.modelData.title)
-                }
-            }
-        }
-
-        // ── A destination's own form ─────────────────────────────────────────
-        RowLayout {
-            Layout.fillWidth: true
-            visible: sheet.mode === "session"
-            spacing: Kirigami.Units.smallSpacing
-
-            PlasmaComponents.ComboBox {
-                id: sessionBox
-                Layout.fillWidth: true
-                model: sheet.sessionRows
-                textRole: "label"
-                currentIndex: sheet.sessionIndex
-                onCurrentIndexChanged: sheet.sessionIndex = currentIndex
-            }
-            PlasmaComponents.Button {
-                text: i18n("Send")
-                enabled: sheet.sessionRows.length > 0
-                onClicked: sheet.sendToSession()
-            }
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            visible: sheet.mode === "project"
-            spacing: Kirigami.Units.smallSpacing
-
-            PlasmaComponents.ComboBox {
-                id: projectBox
-                Layout.fillWidth: true
-                model: sheet.projectRows
-                textRole: "label"
-                currentIndex: sheet.projectIndex
-                onCurrentIndexChanged: sheet.projectIndex = currentIndex
-            }
-            PlasmaComponents.TextField {
-                Layout.fillWidth: true
-                placeholderText: i18n("Folder inside the project (optional)")
-                onTextChanged: sheet.subdir = text
-            }
-            PlasmaComponents.Button {
-                text: i18n("Copy")
-                enabled: sheet.projectRows.length > 0
-                onClicked: sheet.copyToProject()
-            }
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            visible: sheet.mode === "drive"
-            spacing: Kirigami.Units.smallSpacing
-
-            PlasmaComponents.TextField {
-                Layout.fillWidth: true
-                text: sheet.target
-                placeholderText: "gdrive:Shared/results"
-                onTextChanged: sheet.target = text
-            }
-            PlasmaComponents.Button {
-                text: i18n("Upload")
-                enabled: String(sheet.target).indexOf(":") > 0
-                onClicked: sheet.upload()
-            }
-        }
-
-        // ── A transfer in flight, its result, or why it was refused ──────────
-        ColumnLayout {
-            Layout.fillWidth: true
-            visible: sheet.transferState === "sending" || sheet.transferState === "running"
-            spacing: Kirigami.Units.smallSpacing / 2
-
-            RowLayout {
-                Layout.fillWidth: true
-                PlasmaComponents.Label {
-                    Layout.fillWidth: true
-                    text: String(sheet.transfer.file || "") !== ""
-                          ? String(sheet.transfer.file) : i18n("Copying…")
-                    elide: Text.ElideMiddle
-                }
-                PlasmaComponents.Label {
-                    text: String(sheet.transfer.percent || 0) + " %"
-                    opacity: 0.7
-                }
-            }
-            PlasmaComponents.ProgressBar {
-                Layout.fillWidth: true
-                from: 0
-                to: 100
-                value: Number(sheet.transfer.percent || 0)
-            }
-        }
-
-        Notice {
-            Layout.fillWidth: true
-            visible: sheet.transferState === "refused"
-            kind: "warning"
-            text: String(sheet.transfer.message || "")
-            actionText: String(sheet.transfer.flag || "") === ""
-                        ? "" : (String(sheet.transfer.flag) === "confirmRaw"
-                                ? i18n("Send anyway (raw output)")
-                                : i18n("Send anyway (large file)"))
-            onActionTriggered: {
-                if (sheet.daemon !== null)
-                    sheet.daemon.retryTransfer(String(sheet.transfer.flag || ""));
-            }
-        }
-
-        Notice {
-            Layout.fillWidth: true
-            visible: sheet.transferState === "error"
-            kind: "error"
-            text: String(sheet.transfer.message || i18n("The copy failed."))
-        }
-
-        ColumnLayout {
-            Layout.fillWidth: true
-            visible: sheet.transferState === "done"
-            spacing: Kirigami.Units.smallSpacing / 2
-
-            PlasmaComponents.Label {
-                Layout.fillWidth: true
-                text: i18n("Copied %1 file(s).",
-                           sheet.transfer.done ? sheet.transfer.done.length : 0)
-                color: Kirigami.Theme.positiveTextColor
-                wrapMode: Text.Wrap
-            }
-            Repeater {
-                model: sheet.transfer.done || []
-
-                PlasmaComponents.Label {
-                    required property var modelData
-                    Layout.fillWidth: true
-                    text: String(modelData.to || "")
-                    font.family: "monospace"
-                    opacity: 0.65
-                    elide: Text.ElideMiddle
-                }
-            }
-        }
-
-        // ── Share links ──────────────────────────────────────────────────────
-        ColumnLayout {
-            Layout.fillWidth: true
-            visible: sheet.files.length > 0
-            spacing: Kirigami.Units.smallSpacing / 2
-
-            PlasmaComponents.Label {
-                Layout.fillWidth: true
-                text: i18n("Share a file already in Dropbox")
-                opacity: 0.7
-            }
-
-            Repeater {
-                model: sheet.fileRows
-
-                RowLayout {
-                    required property var modelData
-                    Layout.fillWidth: true
-                    spacing: Kirigami.Units.smallSpacing
-
                     PlasmaComponents.Label {
                         Layout.fillWidth: true
-                        text: String(modelData.name)
-                        elide: Text.ElideMiddle
+                        visible: sheet.files.length === 0
+                        text: i18n("Then choose where they go: a session, the chat, a project folder or your Drive. Nothing leaves this computer until you choose.")
+                        font: Kirigami.Theme.smallFont
+                        opacity: 0.65
+                        wrapMode: Text.Wrap
                     }
                     PlasmaComponents.Button {
-                        text: i18n("Copy share link")
-                        icon.name: "insert-link"
-                        enabled: sheet.shareable(String(modelData.path))
-                        onClicked: sheet.daemon.shareLink(
-                                       sheet.shareTarget(String(modelData.path)))
+                        visible: sheet.files.length === 0
+                        text: i18n("Choose files…")
+                        icon.name: "document-open"
+                        onClicked: picker.open()
+                    }
+
+                    // One line per file: its name, a share link, and a way out.
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        visible: sheet.files.length > 0
+                        spacing: 0
+
+                        Repeater {
+                            model: sheet.fileRows
+
+                            ColumnLayout {
+                                id: fileRow
+                                required property var modelData
+                                Layout.fillWidth: true
+                                spacing: 0
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    implicitHeight: 1
+                                    color: sheet.line
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: sheet.s1
+
+                                    PlasmaComponents.Label {
+                                        Layout.fillWidth: true
+                                        text: String(fileRow.modelData.name)
+                                        textFormat: Text.PlainText
+                                        elide: Text.ElideMiddle
+                                    }
+                                    PlasmaComponents.ToolButton {
+                                        icon.name: "insert-link"
+                                        text: i18n("Copy share link")
+                                        display: PlasmaComponents.AbstractButton.IconOnly
+                                        enabled: sheet.shareable(String(fileRow.modelData.path))
+                                        onClicked: sheet.daemon.shareLink(
+                                                       sheet.shareTarget(String(fileRow.modelData.path)))
+                                        PlasmaComponents.ToolTip.text: text
+                                        PlasmaComponents.ToolTip.visible: hovered
+                                        PlasmaComponents.ToolTip.delay: 500
+                                    }
+                                    PlasmaComponents.ToolButton {
+                                        icon.name: "dialog-close"
+                                        text: i18n("Remove")
+                                        display: PlasmaComponents.AbstractButton.IconOnly
+                                        onClicked: sheet.removeFile(String(fileRow.modelData.path))
+                                        PlasmaComponents.ToolTip.text: text
+                                        PlasmaComponents.ToolTip.visible: hovered
+                                        PlasmaComponents.ToolTip.delay: 500
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 1
+                            color: sheet.line
+                        }
+                        PlasmaComponents.Label {
+                            Layout.fillWidth: true
+                            Layout.topMargin: sheet.s2
+                            text: i18n("A share link can be copied for a file that is already in Dropbox.")
+                            font: Kirigami.Theme.smallFont
+                            opacity: 0.65
+                            wrapMode: Text.Wrap
+                        }
+                        PlasmaComponents.Label {
+                            Layout.fillWidth: true
+                            Layout.topMargin: sheet.s2
+                            visible: sheet.shareUrl !== ""
+                            text: i18n("Link copied. Anyone with the link may be able to open this file.")
+                            color: Kirigami.Theme.neutralTextColor
+                            wrapMode: Text.Wrap
+                        }
+                        TextEdit {
+                            Layout.fillWidth: true
+                            Layout.topMargin: sheet.s1
+                            Layout.preferredHeight: visible ? Math.max(contentHeight, font.pixelSize * 1.4) : 0
+                            visible: sheet.shareUrl !== ""
+                            text: sheet.shareUrl
+                            readOnly: true
+                            selectByMouse: true
+                            activeFocusOnPress: false
+                            wrapMode: TextEdit.WrapAnywhere
+                            textFormat: TextEdit.PlainText
+                            font.family: "monospace"
+                            font.pixelSize: sheet.monoSize
+                            color: Kirigami.Theme.textColor
+                            selectionColor: Kirigami.Theme.highlightColor
+                            selectedTextColor: Kirigami.Theme.highlightedTextColor
+                        }
                     }
                 }
             }
 
-            PlasmaComponents.Label {
+            // ── Where to: four places ────────────────────────────────────────
+            ColumnLayout {
                 Layout.fillWidth: true
-                visible: sheet.shareUrl !== ""
-                text: i18n("Link copied. Anyone with the link may be able to open this file.")
-                color: Kirigami.Theme.neutralTextColor
-                wrapMode: Text.Wrap
+                Layout.topMargin: sheet.s1
+                spacing: sheet.s1
+
+                FieldLabel { text: i18n("Send to") }
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: sheet.wide ? 4 : 2
+                    columnSpacing: sheet.s2
+                    rowSpacing: sheet.s2
+
+                    Repeater {
+                        model: [
+                            { key: "session", title: i18n("A session"),
+                              note: i18np("%1 open", "%1 open", sheet.sessionRows.length),
+                              ready: sheet.files.length > 0 && sheet.sessionRows.length > 0 },
+                            { key: "chat", title: i18n("The chat"),
+                              note: i18n("Attach and open it"),
+                              ready: sheet.daemon !== null && sheet.daemon.chatAvailable && sheet.files.length > 0 },
+                            { key: "project", title: i18n("A project"),
+                              note: i18np("%1 project", "%1 projects", sheet.projectRows.length),
+                              ready: sheet.daemon !== null && sheet.daemon.storageAvailable
+                                     && sheet.files.length > 0 && sheet.projectRows.length > 0 },
+                            { key: "drive", title: i18n("Your Drive"),
+                              note: sheet.driveRows.length > 0 ? String(sheet.driveRows[0].label || sheet.driveRows[0].remote || "") : i18n("Not set up"),
+                              ready: sheet.daemon !== null && sheet.daemon.storageAvailable
+                                     && sheet.files.length > 0 && sheet.driveRows.length > 0 }
+                        ]
+
+                        // A place: the chosen one has the highlight line; one
+                        // that cannot take the files now is dimmed.
+                        Surface {
+                            id: door
+                            required property var modelData
+                            readonly property bool ready: door.modelData.ready === true
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            implicitHeight: doorText.implicitHeight + sheet.s2 * 2
+                            selected: sheet.mode === String(door.modelData.key)
+                            hot: doorHover.hovered && door.ready
+                            color: door.selected ? Qt.tint(Kirigami.Theme.backgroundColor, Qt.alpha(Kirigami.Theme.highlightColor, 0.2))
+                                 : door.hot ? Qt.tint(Kirigami.Theme.backgroundColor, Qt.alpha(Kirigami.Theme.textColor, 0.06))
+                                 : Kirigami.Theme.backgroundColor
+                            opacity: door.ready ? 1 : 0.5
+
+                            Column {
+                                id: doorText
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.leftMargin: sheet.s3
+                                anchors.rightMargin: sheet.s3
+                                spacing: 2
+                                Text {
+                                    width: parent.width
+                                    text: String(door.modelData.title)
+                                    color: Kirigami.Theme.textColor
+                                    font: Kirigami.Theme.defaultFont
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    width: parent.width
+                                    text: String(door.modelData.note)
+                                    textFormat: Text.PlainText
+                                    color: Kirigami.Theme.textColor
+                                    opacity: 0.6
+                                    font: Kirigami.Theme.smallFont
+                                    elide: Text.ElideRight
+                                }
+                            }
+                            HoverHandler { id: doorHover; cursorShape: door.ready ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                            TapHandler {
+                                onTapped: {
+                                    if (!door.ready)
+                                        return;
+                                    const key = String(door.modelData.key);
+                                    if (key === "chat")
+                                        sheet.attachToChat();
+                                    else
+                                        sheet.mode = sheet.mode === key ? "" : key;
+                                }
+                            }
+                            Accessible.role: Accessible.Button
+                            Accessible.name: String(door.modelData.title)
+                        }
+                    }
+                }
             }
-            TextEdit {
+
+            // ── The chosen place's own form, and its one button ──────────────
+            ColumnLayout {
                 Layout.fillWidth: true
-                Layout.preferredHeight: visible ? Math.max(contentHeight, font.pixelSize * 1.4) : 0
-                visible: sheet.shareUrl !== ""
-                text: sheet.shareUrl
-                readOnly: true
-                selectByMouse: true
-                activeFocusOnPress: false
-                wrapMode: TextEdit.WrapAnywhere
-                textFormat: TextEdit.PlainText
-                font.family: "monospace"
-                color: Kirigami.Theme.textColor
-                selectionColor: Kirigami.Theme.highlightColor
-                selectedTextColor: Kirigami.Theme.highlightedTextColor
+                visible: sheet.mode === "session"
+                spacing: sheet.s1
+
+                FieldLabel { text: i18n("Session") }
+                PlasmaComponents.ComboBox {
+                    id: sessionBox
+                    Layout.fillWidth: true
+                    model: sheet.sessionRows
+                    textRole: "label"
+                    currentIndex: sheet.sessionIndex
+                    onCurrentIndexChanged: sheet.sessionIndex = currentIndex
+                }
+                CardButton {
+                    Layout.topMargin: sheet.s2
+                    text: i18n("Send")
+                    kind: "primary"
+                    enabled: sheet.sessionRows.length > 0
+                    onTapped: sheet.sendToSession()
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: sheet.mode === "project"
+                spacing: sheet.s1
+
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: sheet.wide ? 2 : 1
+                    columnSpacing: sheet.s4
+                    rowSpacing: sheet.s3
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        spacing: sheet.s1
+
+                        FieldLabel { text: i18n("Project") }
+                        PlasmaComponents.ComboBox {
+                            id: projectBox
+                            Layout.fillWidth: true
+                            model: sheet.projectRows
+                            textRole: "label"
+                            currentIndex: sheet.projectIndex
+                            onCurrentIndexChanged: sheet.projectIndex = currentIndex
+                        }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        spacing: sheet.s1
+
+                        FieldLabel { text: i18n("Folder inside the project (optional)") }
+                        PlasmaComponents.TextField {
+                            Layout.fillWidth: true
+                            font.family: "monospace"
+                            font.pixelSize: sheet.monoSize
+                            onTextChanged: sheet.subdir = text
+                        }
+                    }
+                }
+                CardButton {
+                    Layout.topMargin: sheet.s2
+                    text: i18n("Copy")
+                    kind: "primary"
+                    enabled: sheet.projectRows.length > 0
+                    onTapped: sheet.copyToProject()
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: sheet.mode === "drive"
+                spacing: sheet.s1
+
+                FieldLabel { text: i18n("Destination on the Drive") }
+                PlasmaComponents.TextField {
+                    Layout.fillWidth: true
+                    text: sheet.target
+                    font.family: "monospace"
+                    font.pixelSize: sheet.monoSize
+                    placeholderText: "gdrive:Shared/results"
+                    onTextChanged: sheet.target = text
+                }
+                CardButton {
+                    Layout.topMargin: sheet.s2
+                    text: i18n("Upload")
+                    kind: "primary"
+                    enabled: String(sheet.target).indexOf(":") > 0
+                    onTapped: sheet.upload()
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text
+                }
+            }
+
+            // ── A transfer in flight, its result, or why it was refused ──────
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: sheet.transferState === "sending" || sheet.transferState === "running"
+                spacing: sheet.s1
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: sheet.s2
+                    PlasmaComponents.Label {
+                        Layout.fillWidth: true
+                        text: String(sheet.transfer.file || "") !== ""
+                              ? String(sheet.transfer.file) : i18n("Copying…")
+                        textFormat: Text.PlainText
+                        elide: Text.ElideMiddle
+                    }
+                    PlasmaComponents.Label {
+                        text: String(sheet.transfer.percent || 0) + " %"
+                        font.family: "monospace"
+                        font.pixelSize: sheet.monoSize
+                        opacity: 0.65
+                    }
+                }
+                PlasmaComponents.ProgressBar {
+                    Layout.fillWidth: true
+                    from: 0
+                    to: 100
+                    value: Number(sheet.transfer.percent || 0)
+                }
+            }
+
+            Notice {
+                Layout.fillWidth: true
+                visible: sheet.transferState === "refused"
+                kind: "warning"
+                text: String(sheet.transfer.message || "")
+                actionText: String(sheet.transfer.flag || "") === ""
+                            ? "" : (String(sheet.transfer.flag) === "confirmRaw"
+                                    ? i18n("Send anyway (raw output)")
+                                    : i18n("Send anyway (large file)"))
+                onActionTriggered: {
+                    if (sheet.daemon !== null)
+                        sheet.daemon.retryTransfer(String(sheet.transfer.flag || ""));
+                }
+            }
+
+            Notice {
+                Layout.fillWidth: true
+                visible: sheet.transferState === "error"
+                kind: "error"
+                text: String(sheet.transfer.message || i18n("The copy failed."))
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: sheet.transferState === "done"
+                spacing: sheet.s1
+
+                PlasmaComponents.Label {
+                    Layout.fillWidth: true
+                    text: i18np("Copied %1 file.", "Copied %1 files.",
+                                sheet.transfer.done ? sheet.transfer.done.length : 0)
+                    color: Kirigami.Theme.positiveTextColor
+                    wrapMode: Text.Wrap
+                }
+                Repeater {
+                    model: sheet.transfer.done || []
+
+                    PlasmaComponents.Label {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        text: String(modelData.to || "")
+                        textFormat: Text.PlainText
+                        font.family: "monospace"
+                        font.pixelSize: sheet.monoSize
+                        opacity: 0.65
+                        elide: Text.ElideMiddle
+                    }
+                }
             }
         }
-
-        Item { Layout.fillHeight: true }
     }
 }

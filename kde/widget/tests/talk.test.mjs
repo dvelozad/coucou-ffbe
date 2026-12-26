@@ -47,5 +47,5 @@ test("a task list: doing, to do, a few done, the rest counted", () => {
     assert.ok(Math.abs(Talk.taskProgress(tasks) - 26 / 28) < 1e-9);
     assert.equal(Talk.taskProgress(null), 0);
     assert.equal(Talk.diffNote({ added: 2, removed: 1 }), "+2 −1");
-    assert.equal(Talk.diffNote({ added: 40, created: true }), "new file · 40 lines");
+    assert.equal(Talk.diffNote({ added: 40, created: true }), "new file, 40 lines");
 });

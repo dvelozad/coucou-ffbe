@@ -83,9 +83,9 @@ function taskProgress(tasks) {
     return total > 0 ? Math.max(0, Math.min(1, Number(tasks.done || 0) / total)) : 0;
 }
 
-/** "+12 −3" for an edit's diff, "new file · 40 lines" for a file written. */
+/** "+12 −3" for an edit's diff, "new file, 40 lines" for a file written. */
 function diffNote(diff) {
     if (!diff) return "";
-    if (diff.created) return "new file · " + Number(diff.added || 0) + (Number(diff.added) === 1 ? " line" : " lines");
+    if (diff.created) return "new file, " + Number(diff.added || 0) + (Number(diff.added) === 1 ? " line" : " lines");
     return "+" + Number(diff.added || 0) + " −" + Number(diff.removed || 0);
 }

@@ -11,7 +11,7 @@ const names = ["acceptsContract", "interfaceMissing", "visibleSessions", "sessio
   "overallState", "moodFor", "dotFor", "isAsleep", "lastStep", "agoText", "sortRequests", "requestById",
   "queueIndex", "clickAllowed", "clickEvidence", "pointerName", "optionsOf", "answersJson", "launchRequest",
   "replyText", "ANSWER_KEYS", "keyAllowed", "animFor", "frameOrigin", "frameMs", "MOODS", "moodSheet",
-  "framePlace", "iconPlace", "slap", "SOUNDS", "IDLE_SLEEP_MS", "CLICK_GUARD_MS"];
+  "framePlace", "iconPlace", "slap", "SOUNDS", "IDLE_SLEEP_MS", "CLICK_GUARD_MS", "drawerSide"];
 const L = new Function(`${src}; return { ${names.join(",")} };`)();
 
 const session = (over) => Object.assign({
@@ -319,4 +319,16 @@ test("three slaps in under two seconds make it dizzy", () => {
 
 test("the sound map names files that exist in coucou-lab", () => {
   assert.deepEqual(L.SOUNDS, { request: "approval", done: "finish", error: "error", send: "send" });
+});
+
+test("the drawer's side follows a left or right edge, and stays for the others", () => {
+  assert.equal(L.drawerSide("left"), "left");
+  assert.equal(L.drawerSide("bottom-left"), "left");
+  assert.equal(L.drawerSide("top-right"), "right");
+  assert.equal(L.drawerSide("right"), "right");
+  assert.equal(L.drawerSide("top"), "");
+  assert.equal(L.drawerSide("bottom"), "");
+  assert.equal(L.drawerSide(""), "");
+  assert.equal(L.drawerSide(undefined), "");
+  assert.equal(L.drawerSide("sideways"), "");
 });

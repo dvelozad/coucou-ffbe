@@ -276,7 +276,7 @@ function ruleWhen(iso, nowMs) {
             : Math.round(seconds / 86400) + " d ago";
     var date = new Date(at);
     var pad = function (n) { return (n < 10 ? "0" : "") + n; };
-    return ago + " · " + date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-"
+    return ago + ", " + date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-"
         + pad(date.getDate()) + " " + pad(date.getHours()) + ":" + pad(date.getMinutes());
 }
 

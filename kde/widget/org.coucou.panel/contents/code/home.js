@@ -51,7 +51,7 @@ function greeting(hour) {
     return "Good evening";
 }
 
-/** "2 waiting for you · 3 working · 44 sessions". */
+/** "2 waiting for you, 3 working, 44 sessions". */
 function statusLine(summary) {
     if (!summary || !summary.total) return "No sessions yet";
     var parts = [];
@@ -59,13 +59,13 @@ function statusLine(summary) {
     if (summary.working > 0) parts.push(summary.working + " working");
     if (summary.unseen > 0) parts.push(summary.unseen + " finished");
     parts.push(summary.total + (summary.total === 1 ? " session" : " sessions"));
-    return parts.join(" · ");
+    return parts.join(", ");
 }
 
-/** "remote · 12 sessions" / "5 sessions". */
+/** "remote, 12 sessions" / "5 sessions". */
 function machineNote(group) {
     var n = group.count + (group.count === 1 ? " session" : " sessions");
-    return group.machine.remote ? "remote · " + n : n;
+    return group.machine.remote ? "remote, " + n : n;
 }
 
 /** One machine's sessions as a single list, the urgent first, each with its workspace's label. */
@@ -211,4 +211,60 @@ function tabName(label, id) {
 /** How many tab columns fit: each at least `min` wide, never more than the tabs or `cap`. */
 function columnCount(width, min, tabs, cap) {
     return Math.max(1, Math.min(tabs, cap, Math.floor(width / Math.max(1, min))));
+}
+
+// ── One list, a row per session ──────────────────────────────────────────────
+
+/**
+ * The one word of a session row's status column, as a token the page words:
+ * needs | error | working | done | idle | gone. "done" is a finish nobody has
+ * looked at yet; one that was seen is idle again.
+ */
+function statusToken(session) {
+    var state = String((session && session.state) || "idle");
+    if (state === "blocked") return "needs";
+    if (state === "error") return "error";
+    if (state === "working") return "working";
+    if (state === "done") return session.seen === false ? "done" : "idle";
+    if (state === "gone") return "gone";
+    return "idle";
+}
+
+/** A folder's own name, for the line under a session that is not doing anything. */
+function folderName(path) {
+    var text = String(path || "").replace(/\/+$/, "");
+    if (text === "") return "";
+    var at = text.lastIndexOf("/");
+    return at >= 0 ? text.slice(at + 1) : text;
+}
+
+/** The line under a session's name: what it is doing, else where it lives. */
+function taskLine(session, lastStep) {
+    var token = statusToken(session);
+    var step = String(lastStep || "");
+    if ((token === "working" || token === "needs" || token === "error") && step !== "")
+        return step;
+    return folderName(session && session.cwd);
+}
+
+/** { sessionId: [request, …] }, each list in the queue's order. */
+function requestsBySession(requests) {
+    var out = {};
+    (requests || []).forEach(function (r) {
+        var id = String((r && r.session) || "");
+        if (!out[id]) out[id] = [];
+        out[id].push(r);
+    });
+    return out;
+}
+
+/**
+ * The requests no row on show can carry: their session is in a folded space, on
+ * another machine, or unknown. They are shown above the list, so a request is
+ * never out of reach.
+ */
+function strayRequests(requests, rows) {
+    var shown = {};
+    (rows || []).forEach(function (r) { if (r.kind === "session") shown[String(r.key)] = true; });
+    return (requests || []).filter(function (r) { return shown[String((r && r.session) || "")] !== true; });
 }

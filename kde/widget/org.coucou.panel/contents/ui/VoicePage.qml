@@ -1,10 +1,11 @@
 // i18n is injected by Plasma, so it is not declared in this file.
 // qmllint disable unqualified
-// Voice: everything Hex can do on one page. A large dictation button (idle,
-// recording with a pulse, transcribing), where its text goes and the shortcut;
-// the dictations Hex kept (copy a line, paste the last one); Words (Hex's
-// vocabulary); Meetings (record, list, search, send one to a project); the
-// model; and a file to transcribe, with its text and a Copy button.
+// Voice: everything Hex can do on one page, in the order it is asked for.
+// First whether Hex is listening and where the text goes, with the button that
+// starts and stops it and the shortcut; then the dictations Hex kept (copy a
+// line, paste the last one); Meetings (record, list, search, send one to a
+// project); a file to transcribe, with its text and a Copy button; and the two
+// settings, Words (Hex's vocabulary) and the model.
 //
 // The 2.0 calls live in VoiceExtras, which talks through Daemon.call: this page
 // keeps only what it shows. Dictation text and transcribed text are the user's:
@@ -13,7 +14,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Shapes
 import QtQuick.Controls as Controls
 import QtQuick.Dialogs as Dialogs
 import org.kde.plasma.components as PlasmaComponents
@@ -26,10 +26,19 @@ Item {
     id: voice
 
     property var daemon: null
-    // The popup passes these on other pages; the defaults keep this page whole
-    // until main.qml is changed to pass them here as well.
+    // The popup passes these to every page. Nothing on this page moves, so
+    // they are held and not read.
     property bool playing: true
     property string animationLevel: "full"
+
+    // The spacing scale (4, 8, 12, 16), the divider and the size of the
+    // monospace figures, as on Home.
+    readonly property real s1: Kirigami.Units.smallSpacing
+    readonly property real s2: Kirigami.Units.smallSpacing * 2
+    readonly property real s3: Kirigami.Units.smallSpacing * 3
+    readonly property real s4: Kirigami.Units.smallSpacing * 4
+    readonly property color line: Qt.alpha(Kirigami.Theme.textColor, 0.14)
+    readonly property real monoSize: Math.round(Kirigami.Units.gridUnit * 0.67)
 
     // Where the next dictation's text goes: "" is Hex's own paste at the focus.
     property string target: ""
@@ -95,7 +104,7 @@ Item {
         parts.push(state);
         if (meeting.elapsedSeconds !== null && meeting.elapsedSeconds !== undefined)
             parts.push(Voice.elapsedClock(meeting.elapsedSeconds));
-        return parts.join(" · ");
+        return parts.join(", ");
     }
     // The page is as tall as what it shows, like NewSessionPage.
     readonly property real wantedHeight: body.implicitHeight + Kirigami.Units.largeSpacing * 2
@@ -200,12 +209,28 @@ Item {
         });
     }
 
+    // Whether Hex is listening, in one or two words.
     function stateText() {
         if (voice.phase === "recording")
-            return i18n("Listening — tap to stop");
+            return i18n("Listening");
         if (voice.phase === "transcribing")
             return i18n("Transcribing…");
-        return i18n("Speak");
+        return i18n("Not listening");
+    }
+
+    // What the one button does: it stops a recording, else it starts one
+    // (and waits, greyed, while Hex is transcribing).
+    function actionText() {
+        return voice.phase === "recording" ? i18n("Stop") : i18n("Start dictation");
+    }
+
+    // The state dot's token: recording, working on it, or at rest.
+    function stateToken() {
+        if (voice.phase === "recording")
+            return "negative";
+        if (voice.phase === "transcribing")
+            return "neutral";
+        return "disabled";
     }
 
     function stateNote() {
@@ -503,99 +528,100 @@ Item {
         }
     }
 
-    // A choice among a few: a chip, lit when it is the one (as NewSessionPage).
-    component Choice: Rectangle {
-        id: choice
-        property string label: ""
-        property string note: ""
-        property bool on: false
-        property bool usable: true
-        signal picked()
-        width: choiceRow.implicitWidth + Kirigami.Units.largeSpacing * 1.6
-        height: Math.round(Kirigami.Units.gridUnit * 1.6)
-        radius: height / 2
-        opacity: choice.usable ? 1 : 0.4
-        color: choice.on ? Qt.alpha("#f5c542", 0.22)
-             : choiceHover.hovered && choice.usable ? Qt.alpha(Kirigami.Theme.textColor, 0.14) : Qt.alpha(Kirigami.Theme.textColor, 0.06)
-        border.width: choice.on ? 1.5 : 1
-        border.color: choice.on ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.16)
-        Behavior on color { ColorAnimation { duration: 120 } }
-        Row {
-            id: choiceRow
-            anchors.centerIn: parent
-            spacing: 5
-            Text {
-                text: choice.label
-                color: Kirigami.Theme.textColor
-                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.7)
-                font.weight: choice.on ? Font.Bold : Font.Normal
-                anchors.verticalCenter: parent.verticalCenter
-            }
-            Text {
-                visible: choice.note !== ""
-                text: choice.note
-                color: Kirigami.Theme.textColor
-                opacity: 0.5
-                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.58)
-                anchors.verticalCenter: parent.verticalCenter
-            }
-        }
-        HoverHandler { id: choiceHover; cursorShape: choice.usable ? Qt.PointingHandCursor : Qt.ArrowCursor }
-        TapHandler { onTapped: if (choice.usable) choice.picked() }
-        Accessible.role: Accessible.RadioButton
-        Accessible.name: choice.label
-        Accessible.checked: choice.on
+    // ── The pieces the page is made of ───────────────────────────────────────
+
+    // The line between two rows or two parts.
+    component Divider: Rectangle {
+        Layout.fillWidth: true
+        implicitHeight: 1
+        color: voice.line
     }
 
-    // A step's name, as the game's menu headers are.
-    component Step: RowLayout {
-        property string label: ""
+    component Quiet: Text {
+        color: Kirigami.Theme.textColor
+        opacity: 0.6
+        font: Kirigami.Theme.smallFont
+        textFormat: Text.PlainText
+    }
+
+    // A part's name, under a line that sets it apart from the part above.
+    component Part: ColumnLayout {
+        id: part
+        property string title: ""
         Layout.fillWidth: true
-        Layout.topMargin: Kirigami.Units.smallSpacing
-        spacing: Kirigami.Units.smallSpacing
+        Layout.topMargin: voice.s4
+        spacing: 0
+
+        Divider {}
         Text {
-            text: parent.label
-            color: "#f5c542"
-            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.62)
-            font.weight: Font.Bold
-            font.capitalization: Font.AllUppercase
-            font.letterSpacing: 0.8
-        }
-        Rectangle {
             Layout.fillWidth: true
-            implicitHeight: 1
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0; color: Qt.alpha("#f5c542", 0.6) }
-                GradientStop { position: 1; color: Qt.alpha("#f5c542", 0.05) }
-            }
+            Layout.topMargin: voice.s3
+            Layout.bottomMargin: voice.s1
+            Layout.leftMargin: voice.s1
+            text: part.title
+            color: Kirigami.Theme.textColor
+            font.family: Kirigami.Theme.defaultFont.family
+            font.pointSize: Kirigami.Theme.defaultFont.pointSize
+            font.weight: Font.DemiBold
+            elide: Text.ElideRight
+            textFormat: Text.PlainText
         }
+    }
+
+    // A sentence that explains a part, or says it is empty.
+    component Said: Quiet {
+        Layout.fillWidth: true
+        Layout.leftMargin: voice.s1
+        Layout.rightMargin: voice.s1
+        Layout.bottomMargin: voice.s2
+        wrapMode: Text.Wrap
+    }
+
+    // The name of an input, above it.
+    component FieldName: Quiet {
+        Layout.fillWidth: true
+        Layout.leftMargin: voice.s1
+        Layout.topMargin: voice.s1
+        Layout.bottomMargin: voice.s1
+        elide: Text.ElideRight
     }
 
     Controls.ScrollView {
+        id: scroll
         anchors.fill: parent
         Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
+        // The page is as wide as the view and no wider: it scrolls one way.
+        contentWidth: availableWidth
 
         ColumnLayout {
             id: body
-            width: parent.width
-            spacing: Kirigami.Units.smallSpacing
+            width: scroll.availableWidth
+            spacing: 0
 
+            // ── The page's name, the way back, and Hex's own settings ────────
             RowLayout {
                 Layout.fillWidth: true
-                spacing: Kirigami.Units.smallSpacing
+                Layout.preferredHeight: Math.round(Kirigami.Units.gridUnit * 2.25)
+                spacing: voice.s1
 
                 PlasmaComponents.ToolButton {
                     icon.name: "go-previous"
                     text: i18n("Back")
                     display: PlasmaComponents.AbstractButton.IconOnly
                     onClicked: voice.back()
+                    PlasmaComponents.ToolTip.text: text
+                    PlasmaComponents.ToolTip.visible: hovered
+                    PlasmaComponents.ToolTip.delay: 500
                 }
-                PlasmaComponents.Label {
+                Text {
                     Layout.fillWidth: true
                     text: i18n("Voice")
-                    font.bold: true
-                    font.pointSize: Math.round(Kirigami.Theme.defaultFont.pointSize * 1.15)
+                    color: Kirigami.Theme.textColor
+                    font.family: Kirigami.Theme.defaultFont.family
+                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.15
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
                 }
                 PlasmaComponents.Button {
                     text: i18n("Open Hex settings")
@@ -604,17 +630,21 @@ Item {
                     onClicked: voice.daemon.openHex()
                 }
             }
+            Divider {}
 
             PlasmaComponents.Label {
                 Layout.fillWidth: true
+                Layout.topMargin: voice.s3
+                Layout.leftMargin: voice.s1
                 visible: voice.daemon !== null && !voice.daemon.voiceAvailable
                 text: i18n("This Coucou does not have voice yet.")
-                opacity: 0.7
+                opacity: 0.6
                 wrapMode: Text.Wrap
             }
 
             Notice {
                 Layout.fillWidth: true
+                Layout.topMargin: voice.s2
                 visible: voice.daemon !== null && voice.daemon.voiceAvailable
                          && !voice.hexRunning
                 kind: "warning"
@@ -626,210 +656,168 @@ Item {
                 }
             }
 
-            // ── Dictate ─────────────────────────────────────────────────────
-            Step { label: i18n("Dictate") }
-
-            Rectangle {
-                id: dictateButton
-                Layout.fillWidth: true
-                implicitHeight: Math.round(Kirigami.Units.gridUnit * 5.2)
-                radius: 12
+            // ── Dictation: is it listening, and where does the text go ───────
+            Surface {
+                id: dictateBox
                 readonly property bool recording: voice.phase === "recording"
                 readonly property bool live: voice.hexRunning && voice.phase !== "transcribing"
-                opacity: voice.hexRunning ? 1 : 0.55
-                border.width: 2
-                border.color: dictateButton.recording ? "#ffd7d7" : "#fff2b8"
-                scale: dictateTap.pressed && dictateButton.live ? 0.985 : 1
-                Behavior on scale { ScaleAnimator { duration: 80 } }
-                gradient: Gradient {
-                    GradientStop {
-                        position: 0
-                        color: dictateButton.recording ? "#ff7a7a"
-                             : dictateHover.hovered && dictateButton.live ? "#ffe07a" : "#f7d060"
-                    }
-                    GradientStop { position: 0.55; color: dictateButton.recording ? "#e0484c" : "#d9a02a" }
-                    GradientStop { position: 1; color: dictateButton.recording ? "#a01f28" : "#b97c0a" }
-                }
-
-                Rectangle {
-                    id: mic
-                    x: Kirigami.Units.gridUnit * 1.4
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Math.round(Kirigami.Units.gridUnit * 3.1)
-                    height: width
-                    radius: width / 2
-                    color: dictateButton.recording
-                           ? Qt.alpha("#ffffff", 0.2) : Qt.alpha("#2a1c00", 0.12)
-
-                    Shape {
-                        id: micArt
-                        anchors.centerIn: parent
-                        width: Math.round(parent.width * 0.54)
-                        height: width
-                        preferredRendererType: Shape.CurveRenderer
-                        readonly property color ink: dictateButton.recording ? "#fff3f3" : "#2a1c00"
-                        readonly property real w: width
-                        ShapePath {
-                            strokeColor: micArt.ink
-                            strokeWidth: Math.max(1.8, micArt.w * 0.09)
-                            capStyle: ShapePath.RoundCap
-                            joinStyle: ShapePath.RoundJoin
-                            fillColor: "transparent"
-                            // The capsule, rounded on two opposite corners.
-                            PathMove { x: micArt.w * 0.36; y: micArt.w * 0.24 }
-                            PathAngleArc {
-                                centerX: micArt.w * 0.5; centerY: micArt.w * 0.24
-                                radiusX: micArt.w * 0.14; radiusY: micArt.w * 0.14
-                                startAngle: 180; sweepAngle: 90
-                            }
-                            PathLine { x: micArt.w * 0.64; y: micArt.w * 0.1 }
-                            PathLine { x: micArt.w * 0.64; y: micArt.w * 0.46 }
-                            PathAngleArc {
-                                centerX: micArt.w * 0.5; centerY: micArt.w * 0.46
-                                radiusX: micArt.w * 0.14; radiusY: micArt.w * 0.14
-                                startAngle: 0; sweepAngle: 90
-                            }
-                            PathLine { x: micArt.w * 0.36; y: micArt.w * 0.6 }
-                            PathLine { x: micArt.w * 0.36; y: micArt.w * 0.24 }
-                            // The cradle and the stand.
-                            PathMove { x: micArt.w * 0.8; y: micArt.w * 0.44 }
-                            PathAngleArc {
-                                centerX: micArt.w * 0.5; centerY: micArt.w * 0.44
-                                radiusX: micArt.w * 0.3; radiusY: micArt.w * 0.3
-                                startAngle: 0; sweepAngle: 180
-                            }
-                            PathMove { x: micArt.w * 0.5; y: micArt.w * 0.74 }
-                            PathLine { x: micArt.w * 0.5; y: micArt.w * 0.9 }
-                            PathMove { x: micArt.w * 0.34; y: micArt.w * 0.9 }
-                            PathLine { x: micArt.w * 0.66; y: micArt.w * 0.9 }
-                        }
-                    }
-                }
-
-                // The recording pulse. Hex's status has no audio level to drive
-                // it from, so it is a heartbeat, not a meter.
-                Rectangle {
-                    anchors.centerIn: mic
-                    width: mic.width
-                    height: mic.width
-                    radius: width / 2
-                    color: "transparent"
-                    border.width: 2
-                    border.color: "#fff2b8"
-                    visible: dictateButton.recording
-                    SequentialAnimation on scale {
-                        running: dictateButton.recording && voice.playing
-                                 && voice.animationLevel !== "off"
-                        loops: Animation.Infinite
-                        ScaleAnimator { from: 1; to: 1.55; duration: 850; easing.type: Easing.OutQuad }
-                        // An animator needs a frame to write its value back; 1 ms
-                        // is the instant reset the 0 ms NumberAnimation gave.
-                        ScaleAnimator { from: 1.55; to: 1; duration: 1 }
-                    }
-                    SequentialAnimation on opacity {
-                        running: dictateButton.recording && voice.playing
-                                 && voice.animationLevel !== "off"
-                        loops: Animation.Infinite
-                        OpacityAnimator { from: 0.9; to: 0; duration: 850 }
-                        OpacityAnimator { from: 0; to: 0.9; duration: 1 }
-                    }
-                }
+                Layout.fillWidth: true
+                Layout.topMargin: voice.s3
+                implicitHeight: dictateColumn.implicitHeight + voice.s3 * 2
 
                 ColumnLayout {
-                    anchors.left: mic.right
-                    anchors.leftMargin: Kirigami.Units.largeSpacing
+                    id: dictateColumn
+                    anchors.left: parent.left
                     anchors.right: parent.right
-                    anchors.rightMargin: Kirigami.Units.largeSpacing
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 2
+                    anchors.top: parent.top
+                    anchors.margins: voice.s3
+                    spacing: voice.s2
 
-                    Text {
+                    RowLayout {
                         Layout.fillWidth: true
-                        text: voice.stateText()
-                        color: dictateButton.recording ? "#fff3f3" : "#2a1c00"
-                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.95)
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
+                        spacing: voice.s2
+
+                        StateDot {
+                            token: voice.stateToken()
+                            Layout.alignment: Qt.AlignVCenter
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: voice.stateText()
+                            color: dictateBox.recording ? Kirigami.Theme.negativeTextColor
+                                                        : Kirigami.Theme.textColor
+                            opacity: voice.phase === "idle" ? 0.8 : 1
+                            font.family: Kirigami.Theme.defaultFont.family
+                            font.pointSize: Kirigami.Theme.defaultFont.pointSize
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+                        PlasmaComponents.Button {
+                            visible: dictateBox.recording
+                            text: i18n("Cancel")
+                            icon.name: "dialog-cancel"
+                            onClicked: {
+                                if (voice.daemon !== null)
+                                    voice.daemon.cancelDictation();
+                            }
+                        }
+                        CardButton {
+                            id: dictateButton
+                            text: voice.actionText()
+                            kind: "primary"
+                            enabled: dictateBox.live || dictateBox.recording
+                            onTapped: voice.dictate()
+                            HoverHandler {
+                                cursorShape: dictateButton.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            }
+                            Accessible.role: Accessible.Button
+                            Accessible.name: dictateButton.text
+                            Accessible.description: voice.stateText()
+                            Accessible.onPressAction: {
+                                if (dictateButton.enabled)
+                                    voice.dictate();
+                            }
+                        }
                     }
+
                     Text {
                         Layout.fillWidth: true
                         text: voice.stateNote()
-                        color: dictateButton.recording ? "#ffe3e3" : "#3a2a05"
-                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.66)
+                        color: Kirigami.Theme.textColor
+                        font: Kirigami.Theme.defaultFont
                         wrapMode: Text.Wrap
                     }
-                }
 
-                HoverHandler {
-                    id: dictateHover
-                    cursorShape: dictateButton.live ? Qt.PointingHandCursor : Qt.ArrowCursor
-                }
-                TapHandler {
-                    id: dictateTap
-                    onTapped: if (dictateButton.live || dictateButton.recording) voice.dictate()
-                }
-                Accessible.role: Accessible.Button
-                Accessible.name: voice.stateText()
-            }
+                    Divider { Layout.topMargin: voice.s1 }
 
-            // Where the text goes, and the shortcut that starts it anywhere.
-            Flow {
-                Layout.fillWidth: true
-                spacing: Kirigami.Units.smallSpacing
+                    // Where the text goes: one of two, chosen while Hex is idle.
+                    Quiet {
+                        Layout.fillWidth: true
+                        text: i18n("The text goes")
+                    }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: voice.s1
 
-                Choice {
-                    label: i18n("At the cursor")
-                    on: voice.target === ""
-                    usable: voice.phase === "idle"
-                    onPicked: voice.target = ""
-                }
-                Choice {
-                    label: i18n("To the chat")
-                    on: voice.target === "chat"
-                    usable: voice.phase === "idle"
-                    onPicked: voice.target = "chat"
-                }
-                PlasmaComponents.Button {
-                    visible: voice.phase === "recording"
-                    text: i18n("Cancel")
-                    icon.name: "dialog-cancel"
-                    onClicked: {
-                        if (voice.daemon !== null)
-                            voice.daemon.cancelDictation();
+                        CardButton {
+                            id: toCursor
+                            readonly property bool on: voice.target === ""
+                            text: i18n("At the cursor")
+                            kind: toCursor.on ? "selected" : "normal"
+                            enabled: voice.phase === "idle"
+                            onTapped: voice.target = ""
+                            Accessible.role: Accessible.RadioButton
+                            Accessible.name: toCursor.text
+                            Accessible.checked: toCursor.on
+                            Accessible.onPressAction: if (toCursor.enabled) voice.target = ""
+                        }
+                        CardButton {
+                            id: toChat
+                            readonly property bool on: voice.target === "chat"
+                            text: i18n("To the chat")
+                            kind: toChat.on ? "selected" : "normal"
+                            enabled: voice.phase === "idle"
+                            onTapped: voice.target = "chat"
+                            Accessible.role: Accessible.RadioButton
+                            Accessible.name: toChat.text
+                            Accessible.checked: toChat.on
+                            Accessible.onPressAction: if (toChat.enabled) voice.target = "chat"
+                        }
+                    }
+
+                    // The shortcut that starts a dictation from anywhere.
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: voice.s1
+                        spacing: voice.s2
+
+                        Quiet {
+                            Layout.fillWidth: voice.shortcut === ""
+                            text: voice.shortcut !== ""
+                                  ? i18n("Shortcut")
+                                  : i18n("Hex does not report its dictation shortcut here.")
+                            wrapMode: Text.Wrap
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            visible: voice.shortcut !== ""
+                            text: voice.shortcut
+                            color: Kirigami.Theme.textColor
+                            font.family: "monospace"
+                            font.pixelSize: voice.monoSize
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                        }
                     }
                 }
             }
 
             PlasmaComponents.Label {
                 Layout.fillWidth: true
-                text: voice.shortcut !== ""
-                      ? i18n("Shortcut: %1", voice.shortcut)
-                      : i18n("Hex does not report its dictation shortcut here.")
-                opacity: 0.7
-                wrapMode: Text.Wrap
-            }
-
-            PlasmaComponents.Label {
-                Layout.fillWidth: true
+                Layout.topMargin: voice.s2
+                Layout.leftMargin: voice.s1
                 visible: voice.daemon !== null && voice.daemon.voiceError !== ""
                 text: voice.daemon !== null ? String(voice.daemon.voiceError) : ""
                 color: Kirigami.Theme.negativeTextColor
                 wrapMode: Text.Wrap
+                textFormat: Text.PlainText
             }
 
             Notice {
                 Layout.fillWidth: true
+                Layout.topMargin: voice.s2
                 visible: voice.pageError !== ""
                 kind: "error"
                 text: voice.pageError
             }
 
-            // ── Recent ──────────────────────────────────────────────────────
-            Step { label: i18n("Recent") }
+            // ── Recent dictations ───────────────────────────────────────────
+            Part { title: i18n("Recent dictations") }
 
             RowLayout {
                 Layout.fillWidth: true
-                spacing: Kirigami.Units.smallSpacing
+                Layout.bottomMargin: voice.s2
+                spacing: voice.s2
 
                 PlasmaComponents.Button {
                     text: i18n("Paste last at the cursor")
@@ -838,24 +826,25 @@ Item {
                              && voice.phase === "idle" && voice.extrasState !== "absent"
                     onClicked: voice.pasteLast()
                 }
-                PlasmaComponents.Label {
+                // Said for a moment after the click that did it.
+                Text {
                     visible: voice.pasted
                     text: i18n("Pasted")
                     color: Kirigami.Theme.positiveTextColor
+                    font: Kirigami.Theme.smallFont
                 }
-                PlasmaComponents.Label {
+                Text {
                     visible: voice.copied
                     text: i18n("Copied")
                     color: Kirigami.Theme.positiveTextColor
+                    font: Kirigami.Theme.smallFont
                 }
                 Item { Layout.fillWidth: true }
             }
 
-            PlasmaComponents.Label {
-                Layout.fillWidth: true
+            Said {
                 visible: voice.dictations.length === 0
                 text: i18n("No dictations yet")
-                opacity: 0.6
             }
 
             Repeater {
@@ -864,199 +853,102 @@ Item {
                 ColumnLayout {
                     id: dictation
                     required property var modelData
+                    readonly property bool shown: voice.expanded[String(dictation.modelData.key || "")] === true
                     Layout.fillWidth: true
-                    spacing: Kirigami.Units.smallSpacing / 2
+                    spacing: 0
 
+                    Divider {}
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: Kirigami.Units.smallSpacing
+                        Layout.topMargin: voice.s1
+                        Layout.bottomMargin: voice.s1
+                        Layout.leftMargin: voice.s1
+                        spacing: voice.s2
 
-                        PlasmaComponents.Label {
+                        Text {
+                            Layout.minimumWidth: Math.round(Kirigami.Units.gridUnit * 4.5)
                             text: Logic.agoText(String(dictation.modelData.at || ""), Date.now())
+                            color: Kirigami.Theme.textColor
                             opacity: 0.6
+                            font.family: "monospace"
+                            font.pixelSize: voice.monoSize
                         }
-                        PlasmaComponents.Label {
+                        Text {
+                            id: appName
                             Layout.fillWidth: true
-                            text: {
-                                const parts = [];
-                                if (String(dictation.modelData.app || "") !== "")
-                                    parts.push(String(dictation.modelData.app));
-                                parts.push(i18n("%1 words",
-                                                Number(dictation.modelData.words) || 0));
-                                return parts.join(" · ");
-                            }
+                            visible: text !== ""
+                            text: String(dictation.modelData.app || "")
+                            color: Kirigami.Theme.textColor
+                            font: Kirigami.Theme.defaultFont
                             elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                        }
+                        Quiet {
+                            Layout.fillWidth: !appName.visible
+                            text: i18n("%1 words", Number(dictation.modelData.words) || 0)
                         }
                         PlasmaComponents.ToolButton {
                             icon.name: "edit-copy"
                             text: i18n("Copy")
                             display: PlasmaComponents.AbstractButton.IconOnly
                             onClicked: voice.copyEntry(dictation.modelData)
+                            PlasmaComponents.ToolTip.text: text
+                            PlasmaComponents.ToolTip.visible: hovered
+                            PlasmaComponents.ToolTip.delay: 500
                         }
                         PlasmaComponents.Button {
-                            text: voice.expanded[String(dictation.modelData.key || "")] === true
-                                  ? i18n("Hide text") : i18n("Show text")
+                            // One width for both words, so the row does not shift.
+                            Layout.minimumWidth: Math.round(Kirigami.Units.gridUnit * 5)
+                            text: dictation.shown ? i18n("Hide text") : i18n("Show text")
                             onClicked: voice.toggle(dictation.modelData)
                         }
                     }
 
+                    // The dictated words, shown only when asked for.
                     Rectangle {
                         Layout.fillWidth: true
-                        visible: voice.expanded[String(dictation.modelData.key || "")] === true
-                        implicitHeight: textColumn.implicitHeight + Kirigami.Units.smallSpacing * 2
-                        radius: Kirigami.Units.smallSpacing
+                        Layout.bottomMargin: voice.s2
+                        visible: dictation.shown
+                        implicitHeight: textColumn.implicitHeight + voice.s2 * 2
+                        radius: 6
                         color: Kirigami.Theme.alternateBackgroundColor
+                        border.width: 1
+                        border.color: voice.line
 
                         ColumnLayout {
                             id: textColumn
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.top: parent.top
-                            anchors.margins: Kirigami.Units.smallSpacing
-                            spacing: Kirigami.Units.smallSpacing / 2
+                            anchors.margins: voice.s2
+                            spacing: 0
 
                             PlasmaComponents.Label {
                                 Layout.fillWidth: true
                                 text: voice.textFor(dictation.modelData)
                                 visible: text !== ""
                                 wrapMode: Text.Wrap
+                                textFormat: Text.PlainText
                             }
                             PlasmaComponents.Label {
                                 Layout.fillWidth: true
                                 visible: voice.textFor(dictation.modelData) === ""
                                 text: i18n("No text kept for this dictation")
                                 opacity: 0.6
+                                wrapMode: Text.Wrap
                             }
                         }
                     }
                 }
-            }
-
-            // ── Words ──────────────────────────────────────────────────────
-            Step {
-                label: i18n("Words")
-                visible: voice.extrasState !== "absent"
-            }
-            PlasmaComponents.Label {
-                Layout.fillWidth: true
-                visible: voice.extrasState !== "absent"
-                text: i18n("Names Hex should know: people, products, projects. It hears them better once they are here.")
-                opacity: 0.7
-                wrapMode: Text.Wrap
-            }
-            PlasmaComponents.Label {
-                Layout.fillWidth: true
-                visible: voice.extrasState !== "absent" && !voice.wordsLoaded
-                text: i18n("Reading the words…")
-                opacity: 0.6
-            }
-            PlasmaComponents.Label {
-                Layout.fillWidth: true
-                visible: voice.extrasState !== "absent" && voice.wordsLoaded
-                         && voice.words.length === 0
-                text: i18n("No words yet; add a name below.")
-                opacity: 0.6
-            }
-            Flow {
-                Layout.fillWidth: true
-                visible: voice.extrasState !== "absent"
-                spacing: Kirigami.Units.smallSpacing
-
-                Repeater {
-                    model: voice.words
-
-                    Rectangle {
-                        id: wordChip
-                        required property var modelData
-                        readonly property bool sure: voice.removing === modelData.term
-                        width: wordRow.implicitWidth + Kirigami.Units.smallSpacing * 2
-                        height: wordRow.implicitHeight + Kirigami.Units.smallSpacing / 2
-                        radius: height / 2
-                        color: wordChip.sure ? Qt.alpha("#e0484c", 0.18)
-                             : Qt.alpha(Kirigami.Theme.textColor, 0.07)
-                        border.width: 1
-                        border.color: wordChip.sure ? "#e0484c"
-                                    : Qt.alpha(Kirigami.Theme.textColor, 0.14)
-
-                        RowLayout {
-                            id: wordRow
-                            anchors.centerIn: parent
-                            spacing: 2
-                            Text {
-                                text: wordChip.modelData.term
-                                color: Kirigami.Theme.textColor
-                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.7)
-                                font.weight: Font.DemiBold
-                            }
-                            Text {
-                                visible: wordChip.modelData.soundsLike.length > 0
-                                text: wordChip.modelData.soundsLike.join(", ")
-                                color: Kirigami.Theme.textColor
-                                opacity: 0.5
-                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.58)
-                                elide: Text.ElideRight
-                            }
-                            PlasmaComponents.ToolButton {
-                                readonly property bool sure: wordChip.sure
-                                icon.name: sure ? "" : "dialog-close"
-                                text: sure ? i18n("Remove?") : i18n("Remove")
-                                display: sure ? PlasmaComponents.AbstractButton.TextOnly
-                                              : PlasmaComponents.AbstractButton.IconOnly
-                                onClicked: voice.removeWord(wordChip.modelData.term)
-                            }
-                        }
-                    }
-                }
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                visible: voice.extrasState !== "absent"
-                spacing: Kirigami.Units.smallSpacing
-
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: Math.round(Kirigami.Units.gridUnit * 2.1)
-                    radius: 8
-                    color: Qt.alpha(Kirigami.Theme.textColor, 0.06)
-                    border.width: wordField.activeFocus ? 1.5 : 1
-                    border.color: wordField.activeFocus ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.2)
-
-                    Controls.TextField {
-                        id: wordField
-                        anchors.fill: parent
-                        anchors.leftMargin: Kirigami.Units.largeSpacing
-                        anchors.rightMargin: Kirigami.Units.smallSpacing
-                        background: null
-                        verticalAlignment: TextInput.AlignVCenter
-                        color: Kirigami.Theme.textColor
-                        placeholderTextColor: Qt.alpha(Kirigami.Theme.textColor, 0.45)
-                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.7)
-                        placeholderText: i18n("A name Hex should know")
-                        onTextChanged: voice.wordDraft = text
-                        onAccepted: voice.addWord()
-                    }
-                }
-                PlasmaComponents.Button {
-                    text: i18n("Add")
-                    icon.name: "list-add"
-                    enabled: Voice.wordCheck(voice.wordDraft) === ""
-                    onClicked: voice.addWord()
-                }
-            }
-            PlasmaComponents.Label {
-                Layout.fillWidth: true
-                visible: voice.extrasState !== "absent" && voice.wordProblem() !== ""
-                text: voice.wordProblem()
-                color: Kirigami.Theme.negativeTextColor
-                wrapMode: Text.Wrap
             }
 
             // ── Meetings ───────────────────────────────────────────────────
-            Step { label: i18n("Meetings") }
+            Part { title: i18n("Meetings") }
 
             RowLayout {
                 Layout.fillWidth: true
-                spacing: Kirigami.Units.smallSpacing
+                Layout.bottomMargin: voice.s2
+                spacing: voice.s2
 
                 PlasmaComponents.Button {
                     text: voice.meetingRecording ? i18n("Stop the meeting")
@@ -1069,40 +961,26 @@ Item {
                 PlasmaComponents.Label {
                     Layout.fillWidth: true
                     text: voice.meetingLine
-                    opacity: voice.meetingBusy ? 1 : 0.7
+                    opacity: voice.meetingBusy ? 1 : 0.6
                     color: voice.meetingRecording ? Kirigami.Theme.negativeTextColor
                                                   : Kirigami.Theme.textColor
                     wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
                 }
             }
 
+            FieldName { text: i18n("Search the transcripts") }
             RowLayout {
                 Layout.fillWidth: true
-                spacing: Kirigami.Units.smallSpacing
+                Layout.bottomMargin: voice.s2
+                spacing: voice.s2
 
-                Rectangle {
+                PlasmaComponents.TextField {
+                    id: meetingSearchField
                     Layout.fillWidth: true
-                    implicitHeight: Math.round(Kirigami.Units.gridUnit * 2.1)
-                    radius: 8
-                    color: Qt.alpha(Kirigami.Theme.textColor, 0.06)
-                    border.width: meetingSearchField.activeFocus ? 1.5 : 1
-                    border.color: meetingSearchField.activeFocus ? "#f5c542"
-                                  : Qt.alpha(Kirigami.Theme.textColor, 0.2)
-
-                    Controls.TextField {
-                        id: meetingSearchField
-                        anchors.fill: parent
-                        anchors.leftMargin: Kirigami.Units.largeSpacing
-                        anchors.rightMargin: Kirigami.Units.smallSpacing
-                        background: null
-                        verticalAlignment: TextInput.AlignVCenter
-                        color: Kirigami.Theme.textColor
-                        placeholderTextColor: Qt.alpha(Kirigami.Theme.textColor, 0.45)
-                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.7)
-                        placeholderText: i18n("Search the transcripts…")
-                        onTextChanged: voice.meetingQuery = text
-                        onAccepted: voice.searchMeetings()
-                    }
+                    Accessible.name: i18n("Search the transcripts")
+                    onTextChanged: voice.meetingQuery = text
+                    onAccepted: voice.searchMeetings()
                 }
                 PlasmaComponents.Button {
                     text: i18n("Search")
@@ -1118,140 +996,107 @@ Item {
                 }
             }
 
-            PlasmaComponents.Label {
-                Layout.fillWidth: true
+            Said {
                 visible: voice.searching
                 text: i18n("Searching Hex's transcripts…")
-                opacity: 0.7
             }
 
-            RowLayout {
+            FieldName {
+                visible: projectBox.visible
+                text: i18n("Project a meeting is sent to")
+            }
+            PlasmaComponents.ComboBox {
+                id: projectBox
                 Layout.fillWidth: true
+                Layout.bottomMargin: voice.s2
                 visible: voice.shownMeetings.length > 0 && voice.projects.length > 0
-                spacing: Kirigami.Units.smallSpacing
-
-                PlasmaComponents.Label {
-                    text: i18n("Send to project")
-                    opacity: 0.7
-                }
-                PlasmaComponents.ComboBox {
-                    id: projectBox
-                    Layout.fillWidth: true
-                    model: voice.projects
-                    textRole: "label"
-                    currentIndex: voice.projectIndex
-                    onCurrentIndexChanged: voice.projectIndex = currentIndex
-                }
+                model: voice.projects
+                textRole: "label"
+                currentIndex: voice.projectIndex
+                onCurrentIndexChanged: voice.projectIndex = currentIndex
+                Accessible.name: i18n("Project a meeting is sent to")
             }
 
-            PlasmaComponents.Label {
-                Layout.fillWidth: true
+            Said {
                 visible: voice.shownMeetings.length === 0
                 text: voice.searched ? i18n("No meeting matches that search.")
                                      : i18n("No recorded meetings")
-                opacity: 0.6
-                wrapMode: Text.Wrap
             }
 
             Repeater {
                 model: voice.shownMeetings
 
-                RowLayout {
+                ColumnLayout {
+                    id: meeting
                     required property var modelData
+                    readonly property string ago: Logic.agoText(String(meeting.modelData.startedAt || ""),
+                                                                 Date.now())
+                    readonly property string length: Voice.meetingLength(meeting.modelData)
                     Layout.fillWidth: true
-                    spacing: Kirigami.Units.smallSpacing
+                    spacing: 0
 
-                    ColumnLayout {
+                    Divider {}
+                    RowLayout {
                         Layout.fillWidth: true
-                        spacing: 0
+                        Layout.topMargin: voice.s2
+                        Layout.bottomMargin: voice.s2
+                        Layout.leftMargin: voice.s1
+                        spacing: voice.s2
 
-                        PlasmaComponents.Label {
+                        ColumnLayout {
                             Layout.fillWidth: true
-                            text: String(modelData.title || "")
-                            font.bold: true
-                            elide: Text.ElideRight
-                        }
-                        PlasmaComponents.Label {
-                            Layout.fillWidth: true
-                            text: {
-                                const parts = [];
-                                const ago = Logic.agoText(String(modelData.startedAt || ""),
-                                                          Date.now());
-                                if (ago !== "")
-                                    parts.push(ago);
-                                const length = Voice.meetingLength(modelData);
-                                if (length !== "")
-                                    parts.push(length);
-                                return parts.join(" · ");
+                            spacing: 2
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: String(meeting.modelData.title || "")
+                                color: Kirigami.Theme.textColor
+                                font.family: Kirigami.Theme.defaultFont.family
+                                font.pointSize: Kirigami.Theme.defaultFont.pointSize
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                                textFormat: Text.PlainText
                             }
-                            opacity: 0.65
+                            RowLayout {
+                                Layout.fillWidth: true
+                                visible: meeting.ago !== "" || meeting.length !== ""
+                                spacing: voice.s2
+
+                                Quiet {
+                                    visible: meeting.ago !== ""
+                                    text: meeting.ago
+                                }
+                                Quiet {
+                                    visible: meeting.length !== ""
+                                    text: meeting.length
+                                }
+                                Item { Layout.fillWidth: true }
+                            }
                         }
-                    }
 
-                    PlasmaComponents.Button {
-                        text: i18n("Send to project")
-                        enabled: voice.projects.length > 0
-                        onClicked: voice.saveMeeting(String(modelData.id || ""))
-                    }
-                }
-            }
-
-            // ── Model ──────────────────────────────────────────────────────
-            Step {
-                label: i18n("Model")
-                visible: voice.extrasState !== "absent"
-            }
-            PlasmaComponents.Label {
-                Layout.fillWidth: true
-                visible: voice.extrasState !== "absent"
-                text: i18n("The model Hex transcribes with. Only installed models can be chosen; Hex installs the others in its own window.")
-                opacity: 0.7
-                wrapMode: Text.Wrap
-            }
-            PlasmaComponents.Label {
-                Layout.fillWidth: true
-                visible: voice.extrasState !== "absent" && !voice.modelsLoaded
-                text: i18n("Reading the models…")
-                opacity: 0.6
-            }
-            PlasmaComponents.Label {
-                Layout.fillWidth: true
-                visible: voice.extrasState !== "absent" && voice.modelsLoaded
-                         && voice.models.length === 0
-                text: i18n("No models listed.")
-                opacity: 0.6
-            }
-            Flow {
-                Layout.fillWidth: true
-                visible: voice.extrasState !== "absent"
-                spacing: Kirigami.Units.smallSpacing
-
-                Repeater {
-                    model: voice.models
-                    Choice {
-                        required property var modelData
-                        label: modelData.label
-                        note: modelData.installed
-                              ? (voice.choosingModel === modelData.id
-                                 ? i18n("switching…") : modelData.size)
-                              : i18n("not installed")
-                        usable: modelData.installed && voice.phase === "idle"
-                                && voice.choosingModel === ""
-                        on: modelData.selected
-                        onPicked: voice.chooseModel(modelData.id)
+                        PlasmaComponents.Button {
+                            text: i18n("Send to project")
+                            enabled: voice.projects.length > 0
+                            onClicked: voice.saveMeeting(String(meeting.modelData.id || ""))
+                        }
                     }
                 }
             }
 
             // ── Transcribe a file ──────────────────────────────────────────
-            Step {
-                label: i18n("Transcribe a file")
+            Part {
+                title: i18n("Transcribe a file")
                 visible: voice.extrasState !== "absent"
+            }
+            Said {
+                visible: voice.extrasState !== "absent"
+                text: i18n("Audio or video. Nothing is pasted or saved to History.")
             }
             RowLayout {
                 Layout.fillWidth: true
+                Layout.bottomMargin: voice.s2
                 visible: voice.extrasState !== "absent"
-                spacing: Kirigami.Units.smallSpacing
+                spacing: voice.s2
 
                 PlasmaComponents.Button {
                     text: i18n("Choose a file…")
@@ -1259,13 +1104,15 @@ Item {
                     enabled: !voice.transcribing
                     onClicked: transcriber.open()
                 }
-                PlasmaComponents.Label {
+                Text {
                     Layout.fillWidth: true
-                    text: voice.transcribePath !== ""
-                          ? Drop.basename(voice.transcribePath)
-                          : i18n("Audio or video; nothing is pasted or saved to History.")
-                    opacity: 0.7
+                    text: voice.transcribePath !== "" ? Drop.basename(voice.transcribePath) : ""
+                    color: Kirigami.Theme.textColor
+                    opacity: 0.8
+                    font.family: "monospace"
+                    font.pixelSize: voice.monoSize
                     elide: Text.ElideMiddle
+                    textFormat: Text.PlainText
                 }
                 PlasmaComponents.Button {
                     visible: voice.transcribePath !== "" && !voice.transcribing
@@ -1275,41 +1122,39 @@ Item {
                     onClicked: voice.startTranscribe()
                 }
             }
-            PlasmaComponents.Label {
-                Layout.fillWidth: true
+            Said {
                 visible: voice.transcribing
                 text: i18n("Hex is transcribing the file…")
-                opacity: 0.75
             }
             Notice {
                 Layout.fillWidth: true
+                Layout.bottomMargin: voice.s2
                 visible: voice.transcribedError !== ""
                 kind: "error"
                 text: voice.transcribeError(voice.transcribedError)
             }
-            Rectangle {
+            Surface {
                 Layout.fillWidth: true
+                Layout.bottomMargin: voice.s2
                 visible: voice.transcribedText !== ""
-                implicitHeight: resultColumn.implicitHeight + Kirigami.Units.smallSpacing * 2
-                radius: Kirigami.Units.smallSpacing
-                color: Kirigami.Theme.alternateBackgroundColor
+                implicitHeight: resultColumn.implicitHeight + voice.s2 * 2
 
                 ColumnLayout {
                     id: resultColumn
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.margins: Kirigami.Units.smallSpacing
-                    spacing: Kirigami.Units.smallSpacing / 2
+                    anchors.margins: voice.s2
+                    spacing: voice.s2
 
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: Kirigami.Units.smallSpacing
-                        PlasmaComponents.Label {
+                        spacing: voice.s2
+                        Quiet {
                             Layout.fillWidth: true
                             text: i18n("%1 characters, not saved to History",
                                        voice.transcribedChars)
-                            opacity: 0.6
+                            wrapMode: Text.Wrap
                         }
                         PlasmaComponents.Button {
                             text: i18n("Copy")
@@ -1327,6 +1172,7 @@ Item {
                         wrapMode: TextEdit.Wrap
                         textFormat: TextEdit.PlainText
                         color: Kirigami.Theme.textColor
+                        font.family: Kirigami.Theme.defaultFont.family
                         font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.76)
                         selectionColor: Kirigami.Theme.highlightColor
                         selectedTextColor: Kirigami.Theme.highlightedTextColor
@@ -1334,7 +1180,229 @@ Item {
                 }
             }
 
-            Item { Layout.preferredHeight: Kirigami.Units.smallSpacing }
+            // ── Words ──────────────────────────────────────────────────────
+            Part {
+                title: i18n("Words")
+                visible: voice.extrasState !== "absent"
+            }
+            Said {
+                visible: voice.extrasState !== "absent"
+                text: i18n("Names Hex should know: people, products, projects. It hears them better once they are here.")
+            }
+            Said {
+                visible: voice.extrasState !== "absent" && !voice.wordsLoaded
+                text: i18n("Reading the words…")
+            }
+            Said {
+                visible: voice.extrasState !== "absent" && voice.wordsLoaded
+                         && voice.words.length === 0
+                text: i18n("No words yet. Add a name below.")
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: voice.extrasState !== "absent"
+                spacing: 0
+
+                Repeater {
+                    model: voice.words
+
+                    ColumnLayout {
+                        id: word
+                        required property var modelData
+                        readonly property bool sure: voice.removing === word.modelData.term
+                        Layout.fillWidth: true
+                        spacing: 0
+
+                        Divider {}
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: voice.s1
+                            Layout.preferredHeight: Math.round(Kirigami.Units.gridUnit * 2)
+                            spacing: voice.s2
+
+                            Text {
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: implicitWidth + 1
+                                text: word.modelData.term
+                                color: Kirigami.Theme.textColor
+                                font: Kirigami.Theme.defaultFont
+                                elide: Text.ElideRight
+                                textFormat: Text.PlainText
+                            }
+                            Quiet {
+                                Layout.fillWidth: true
+                                visible: word.modelData.soundsLike.length > 0
+                                text: word.modelData.soundsLike.join(", ")
+                                elide: Text.ElideRight
+                            }
+                            Item {
+                                Layout.fillWidth: true
+                                visible: word.modelData.soundsLike.length === 0
+                            }
+                            // One click asks, the second removes.
+                            PlasmaComponents.ToolButton {
+                                visible: !word.sure
+                                icon.name: "edit-delete"
+                                text: i18n("Remove")
+                                display: PlasmaComponents.AbstractButton.IconOnly
+                                onClicked: voice.removeWord(word.modelData.term)
+                                PlasmaComponents.ToolTip.text: text
+                                PlasmaComponents.ToolTip.visible: hovered
+                                PlasmaComponents.ToolTip.delay: 500
+                            }
+                            PlasmaComponents.Button {
+                                visible: word.sure
+                                text: i18n("Remove?")
+                                onClicked: voice.removeWord(word.modelData.term)
+                            }
+                        }
+                    }
+                }
+                Divider { visible: voice.words.length > 0 }
+            }
+            FieldName {
+                visible: voice.extrasState !== "absent"
+                Layout.topMargin: voice.s2
+                text: i18n("A name Hex should know")
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: voice.extrasState !== "absent"
+                spacing: voice.s2
+
+                PlasmaComponents.TextField {
+                    id: wordField
+                    Layout.fillWidth: true
+                    Accessible.name: i18n("A name Hex should know")
+                    onTextChanged: voice.wordDraft = text
+                    onAccepted: voice.addWord()
+                }
+                PlasmaComponents.Button {
+                    text: i18n("Add")
+                    icon.name: "list-add"
+                    enabled: Voice.wordCheck(voice.wordDraft) === ""
+                    onClicked: voice.addWord()
+                }
+            }
+            PlasmaComponents.Label {
+                Layout.fillWidth: true
+                Layout.topMargin: voice.s1
+                Layout.leftMargin: voice.s1
+                visible: voice.extrasState !== "absent" && voice.wordProblem() !== ""
+                text: voice.wordProblem()
+                color: Kirigami.Theme.negativeTextColor
+                font: Kirigami.Theme.smallFont
+                wrapMode: Text.Wrap
+            }
+
+            // ── Model ──────────────────────────────────────────────────────
+            Part {
+                title: i18n("Model")
+                visible: voice.extrasState !== "absent"
+            }
+            Said {
+                visible: voice.extrasState !== "absent"
+                text: i18n("The model Hex transcribes with. Only installed models can be chosen; Hex installs the others in its own window.")
+            }
+            Said {
+                visible: voice.extrasState !== "absent" && !voice.modelsLoaded
+                text: i18n("Reading the models…")
+            }
+            Said {
+                visible: voice.extrasState !== "absent" && voice.modelsLoaded
+                         && voice.models.length === 0
+                text: i18n("No models listed.")
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: voice.extrasState !== "absent"
+                spacing: 0
+
+                Repeater {
+                    model: voice.models
+
+                    ColumnLayout {
+                        id: choice
+                        required property var modelData
+                        readonly property bool switching: voice.choosingModel === choice.modelData.id
+                        readonly property bool usable: choice.modelData.installed && voice.phase === "idle"
+                                                       && voice.choosingModel === ""
+                        Layout.fillWidth: true
+                        spacing: 0
+
+                        Divider {}
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: voice.s1
+                            Layout.rightMargin: voice.s1
+                            Layout.preferredHeight: Math.round(Kirigami.Units.gridUnit * 2)
+                            spacing: voice.s2
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: choice.modelData.label
+                                color: Kirigami.Theme.textColor
+                                opacity: choice.modelData.installed ? 1 : 0.6
+                                font.family: Kirigami.Theme.defaultFont.family
+                                font.pointSize: Kirigami.Theme.defaultFont.pointSize
+                                font.weight: choice.modelData.selected ? Font.DemiBold : Font.Normal
+                                elide: Text.ElideRight
+                                textFormat: Text.PlainText
+                            }
+                            Text {
+                                visible: choice.modelData.installed && choice.modelData.size !== ""
+                                text: choice.modelData.size
+                                color: Kirigami.Theme.textColor
+                                opacity: 0.6
+                                font.family: "monospace"
+                                font.pixelSize: voice.monoSize
+                                textFormat: Text.PlainText
+                            }
+                            // How it stands, in a column of its own: not
+                            // installed, being switched to, in use, or a
+                            // button that switches to it.
+                            Item {
+                                Layout.preferredWidth: Math.round(Kirigami.Units.gridUnit * 5)
+                                Layout.fillHeight: true
+
+                                Quiet {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: !choice.modelData.installed
+                                    text: i18n("not installed")
+                                }
+                                Quiet {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: choice.switching
+                                    text: i18n("switching…")
+                                }
+                                Text {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: choice.modelData.selected && !choice.switching
+                                    text: i18n("In use")
+                                    color: Kirigami.Theme.textColor
+                                    font: Kirigami.Theme.smallFont
+                                }
+                                PlasmaComponents.Button {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: choice.modelData.installed && !choice.modelData.selected
+                                             && !choice.switching
+                                    text: i18n("Use")
+                                    enabled: choice.usable
+                                    onClicked: voice.chooseModel(choice.modelData.id)
+                                    Accessible.name: i18n("Use %1", choice.modelData.label)
+                                }
+                            }
+                        }
+                    }
+                }
+                Divider { visible: voice.models.length > 0 }
+            }
+
+            Item { Layout.preferredHeight: voice.s2 }
         }
     }
 }

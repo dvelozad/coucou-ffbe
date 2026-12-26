@@ -148,7 +148,7 @@ function sessionChoices(sessions) {
     return list.map(function (s) {
         var harness = String(s.harnessLabel || s.harness || "");
         var title = String(s.title || s.id);
-        return { id: String(s.id), label: harness === "" ? title : title + " — " + harness };
+        return { id: String(s.id), label: harness === "" ? title : title + ", " + harness };
     });
 }
 

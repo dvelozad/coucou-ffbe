@@ -139,10 +139,10 @@ test("failures of the rules page, in words", () => {
 test("when a rule was made: relative, then the exact minute", () => {
     const now = Date.now();
     const twoMinutes = A.ruleWhen(new Date(now - 120000).toISOString(), now);
-    assert.match(twoMinutes, /^2 min ago · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
-    assert.match(A.ruleWhen(new Date(now - 3000).toISOString(), now), /^just now · /);
-    assert.match(A.ruleWhen(new Date(now - 3 * 3600000).toISOString(), now), /^3 h ago · /);
-    assert.match(A.ruleWhen(new Date(now - 3 * 86400000).toISOString(), now), /^3 d ago · /);
+    assert.match(twoMinutes, /^2 min ago, \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+    assert.match(A.ruleWhen(new Date(now - 3000).toISOString(), now), /^just now, /);
+    assert.match(A.ruleWhen(new Date(now - 3 * 3600000).toISOString(), now), /^3 h ago, /);
+    assert.match(A.ruleWhen(new Date(now - 3 * 86400000).toISOString(), now), /^3 d ago, /);
     // Never a guessed date.
     assert.equal(A.ruleWhen("not a date", now), "not a date");
     assert.equal(A.ruleWhen("", now), "");

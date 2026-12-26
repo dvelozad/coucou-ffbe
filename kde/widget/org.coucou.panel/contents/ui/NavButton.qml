@@ -1,11 +1,11 @@
-// A page's button in the popup's header: a drawn mark, no words. The page on
-// show is gold with a bar under it; the name is in the tooltip and for screen
-// readers. Marks: home | chat | drop | new | lab | recap | links.
+// A page's button in the dashboard's tab row: a drawn mark, no words. The page
+// on show has the text colour and a line under it; the others are quieter. The
+// name is in the tooltip and for screen readers.
+// Marks: home | chat | drop | new | lab | recap | links | voice | more.
 //
 // The marks are ShapePaths instead of a Canvas: a Canvas paints on the CPU and
-// re-uploads a texture on every repaint, while the marks sit in the panel
-// header and are asked to repaint on every hover, press and page change. They
-// are drawn in a 24-unit square, as the Canvas was, and scaled to the button.
+// re-uploads a texture on every repaint. They are drawn in a 24-unit square and
+// scaled to the button.
 import QtQuick
 import QtQuick.Shapes
 import org.kde.plasma.components as PlasmaComponents
@@ -17,32 +17,30 @@ Item {
     property string mark: "home"
     property string name: ""
     property bool current: false
-    // A small red count on the corner (sessions waiting, files held).
+    // A count beside the mark (sessions waiting, files held); 0 shows nothing.
     property int badge: 0
 
     signal chosen()
 
-    implicitWidth: Math.round(Kirigami.Units.gridUnit * 2.3)
-    implicitHeight: Math.round(Kirigami.Units.gridUnit * 2)
+    implicitWidth: Math.round(Kirigami.Units.gridUnit * 2.25)
+    implicitHeight: Math.round(Kirigami.Units.gridUnit * 2.25)
 
-    readonly property color ink: nav.current ? "#f5c542" : Kirigami.Theme.textColor
+    readonly property color ink: Kirigami.Theme.textColor
 
     Rectangle {
         anchors.fill: parent
-        anchors.margins: 2
-        radius: 7
-        color: nav.current ? Qt.alpha("#f5c542", 0.14)
-             : hover.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.1) : "transparent"
+        anchors.topMargin: 4
+        anchors.bottomMargin: 4
+        radius: 6
+        color: hover.hovered || nav.activeFocus ? Qt.alpha(Kirigami.Theme.textColor, 0.08) : "transparent"
         Behavior on color { ColorAnimation { duration: 120 } }
     }
     Item {
         id: art
         anchors.centerIn: parent
-        width: Math.round(Kirigami.Units.gridUnit * 1.2)
+        width: Math.round(Kirigami.Units.gridUnit * 1.1)
         height: width
-        opacity: nav.current || hover.hovered ? 1 : 0.75
-        scale: tap.pressed ? 0.88 : 1
-        Behavior on scale { ScaleAnimator { duration: 90 } }
+        opacity: nav.current ? 1 : hover.hovered ? 0.85 : 0.6
 
         // The Canvas drew in a 24-unit square and scaled it to the item; the
         // shapes keep that square so the coordinates below are the Canvas's.
@@ -271,10 +269,55 @@ Item {
                 }
             }
 
+            // A microphone: the capsule, its cradle and its stand.
+            Shape {
+                anchors.fill: parent
+                visible: nav.mark === "voice"
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: nav.ink
+                    strokeWidth: 2
+                    capStyle: ShapePath.RoundCap
+                    joinStyle: ShapePath.RoundJoin
+                    fillColor: "transparent"
+                    PathMove { x: 9; y: 6 }
+                    PathArc { x: 15; y: 6; radiusX: 3; radiusY: 3 }
+                    PathLine { x: 15; y: 11 }
+                    PathArc { x: 9; y: 11; radiusX: 3; radiusY: 3 }
+                    PathLine { x: 9; y: 6 }
+                    PathMove { x: 5.5; y: 11 }
+                    PathArc { x: 18.5; y: 11; radiusX: 6.5; radiusY: 6.5; direction: PathArc.Counterclockwise }
+                    PathMove { x: 12; y: 17.5 }
+                    PathLine { x: 12; y: 21 }
+                    PathMove { x: 8.5; y: 21 }
+                    PathLine { x: 15.5; y: 21 }
+                }
+            }
+
+            // Three dots: what else there is.
+            Shape {
+                anchors.fill: parent
+                visible: nav.mark === "more"
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: nav.ink
+                    strokeWidth: 2.6
+                    capStyle: ShapePath.RoundCap
+                    fillColor: "transparent"
+                    PathMove { x: 5; y: 12 }
+                    PathLine { x: 5.01; y: 12 }
+                    PathMove { x: 12; y: 12 }
+                    PathLine { x: 12.01; y: 12 }
+                    PathMove { x: 19; y: 12 }
+                    PathLine { x: 19.01; y: 12 }
+                }
+            }
+
             Shape {
                 anchors.fill: parent
                 visible: nav.mark !== "home" && nav.mark !== "chat" && nav.mark !== "drop"
                          && nav.mark !== "recap" && nav.mark !== "lab" && nav.mark !== "links"
+                         && nav.mark !== "voice" && nav.mark !== "more"
                 preferredRendererType: Shape.CurveRenderer
                 ShapePath {
                     strokeColor: nav.ink
@@ -295,34 +338,28 @@ Item {
             }
         }
     }
-    // The bar under the page on show.
+    // The line under the page on show.
     Rectangle {
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        width: nav.current ? parent.width * 0.5 : 0
-        height: 2.5
-        radius: 1.25
-        color: "#f5c542"
-        Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-    }
-    Rectangle {
-        visible: nav.badge > 0
+        visible: nav.current
+        anchors.left: parent.left
         anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.margins: 1
-        width: Math.max(height, badgeText.implicitWidth + 6)
-        height: Math.round(Kirigami.Units.gridUnit * 0.78)
-        radius: height / 2
-        color: "#e0484c"
-        border.color: "#ffffff"
-        Text {
-            id: badgeText
-            anchors.centerIn: parent
-            text: String(nav.badge)
-            color: "white"
-            font.bold: true
-            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.52)
-        }
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: 6
+        anchors.rightMargin: 6
+        height: 2
+        color: Kirigami.Theme.highlightColor
+    }
+    Text {
+        visible: nav.badge > 0
+        anchors.left: art.right
+        anchors.leftMargin: -2
+        anchors.bottom: art.top
+        anchors.bottomMargin: -Math.round(Kirigami.Units.gridUnit * 0.45)
+        text: String(nav.badge)
+        color: Kirigami.Theme.neutralTextColor
+        font.family: "monospace"
+        font.weight: Font.Bold
+        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.6)
     }
 
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
@@ -331,7 +368,7 @@ Item {
     PlasmaComponents.ToolTip.visible: hover.hovered
     PlasmaComponents.ToolTip.delay: 400
     Accessible.role: Accessible.Button
-    Accessible.name: nav.name
+    Accessible.name: nav.badge > 0 ? nav.name + " (" + nav.badge + ")" : nav.name
     activeFocusOnTab: true
     Keys.onReturnPressed: nav.chosen()
     Keys.onSpacePressed: nav.chosen()

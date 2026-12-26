@@ -22,7 +22,7 @@ QtObject {
         bg: String(Kirigami.Theme.backgroundColor),
         text: String(Kirigami.Theme.textColor),
         dim: self.mix(0.6),
-        user: "#f5c542",
+        user: String(Kirigami.Theme.highlightColor),
         link: String(Kirigami.Theme.linkColor),
         heading: String(Kirigami.Theme.textColor),
         codeBg: self.mix(0.08),

@@ -10,6 +10,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Shapes
 import QtQuick.Controls as Controls
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
@@ -39,6 +40,12 @@ Item {
     readonly property string branchName: Changes.branch(view.diff)
     readonly property bool cut: Changes.truncated(view.diff)
     readonly property real wantedHeight: Kirigami.Units.gridUnit * 44
+
+    // The spacing scale (4, 8, 12) and the divider, as on Home.
+    readonly property real s1: Kirigami.Units.smallSpacing
+    readonly property real s2: Kirigami.Units.smallSpacing * 2
+    readonly property real s3: Kirigami.Units.smallSpacing * 3
+    readonly property color line: Qt.alpha(Kirigami.Theme.textColor, 0.14)
 
     function refresh() {
         if (view.daemon === null || view.sessionId === "" || view.unavailable)
@@ -160,7 +167,7 @@ Item {
         if (count === 0)
             return i18n("No changes");
         return i18np("%1 file", "%1 files", count)
-            + " · +" + view.counts.added + " −" + view.counts.removed;
+            + ", +" + view.counts.added + " −" + view.counts.removed;
     }
 
     onSessionIdChanged: {
@@ -186,40 +193,56 @@ Item {
         }
     }
 
+    // The fold mark of a file, drawn as on Home.
+    component Chevron: Shape {
+        id: chevron
+        property bool down: false
+        width: 10
+        height: 10
+        preferredRendererType: Shape.CurveRenderer
+        rotation: chevron.down ? 90 : 0
+        ShapePath {
+            strokeColor: Kirigami.Theme.textColor
+            strokeWidth: 1.6
+            capStyle: ShapePath.RoundCap
+            joinStyle: ShapePath.RoundJoin
+            fillColor: "transparent"
+            PathMove { x: 3.5; y: 1.5 }
+            PathLine { x: 7; y: 5 }
+            PathLine { x: 3.5; y: 8.5 }
+        }
+    }
+
     ColumnLayout {
         id: column
         anchors.fill: parent
-        spacing: Kirigami.Units.smallSpacing
+        spacing: 0
 
+        // ── What this is, on which branch, and the two things to do ──────────
         RowLayout {
             Layout.fillWidth: true
-            spacing: Kirigami.Units.smallSpacing
+            spacing: view.s2
 
-            PlasmaComponents.Label {
+            Text {
+                Layout.leftMargin: view.s1
                 text: i18n("Changes")
-                font.bold: true
+                color: Kirigami.Theme.textColor
+                font.family: Kirigami.Theme.defaultFont.family
+                font.pointSize: Kirigami.Theme.defaultFont.pointSize
+                font.weight: Font.DemiBold
                 textFormat: Text.PlainText
             }
-
-            // The branch, as a small chip.
-            Rectangle {
-                visible: view.branchName !== ""
-                implicitWidth: branchLabel.implicitWidth + Kirigami.Units.smallSpacing * 2
-                implicitHeight: branchLabel.implicitHeight + Kirigami.Units.smallSpacing
-                radius: height / 2
-                color: Qt.alpha(Kirigami.Theme.textColor, 0.08)
-                PlasmaComponents.Label {
-                    id: branchLabel
-                    anchors.centerIn: parent
-                    text: view.branchName
-                    textFormat: Text.PlainText
-                    font.family: view.mono()
-                    font.pixelSize: view.monoSize()
-                    opacity: 0.8
-                }
+            // The branch, as its name.
+            Text {
+                Layout.fillWidth: true
+                text: view.branchName
+                textFormat: Text.PlainText
+                color: Kirigami.Theme.textColor
+                opacity: 0.6
+                elide: Text.ElideMiddle
+                font.family: view.mono()
+                font.pixelSize: view.monoSize()
             }
-
-            Item { Layout.fillWidth: true }
 
             PlasmaComponents.ToolButton {
                 text: i18n("Refresh")
@@ -227,6 +250,9 @@ Item {
                 display: PlasmaComponents.AbstractButton.IconOnly
                 enabled: view.daemon !== null && view.sessionId !== "" && !view.unavailable
                 onClicked: view.refresh()
+                PlasmaComponents.ToolTip.text: text
+                PlasmaComponents.ToolTip.visible: hovered
+                PlasmaComponents.ToolTip.delay: 500
             }
             PlasmaComponents.Button {
                 text: i18n("Open in editor")
@@ -236,27 +262,60 @@ Item {
             }
         }
 
-        PlasmaComponents.Label {
+        // Where the repository is, then how much changed.
+        Text {
             Layout.fillWidth: true
+            Layout.topMargin: view.s1
+            Layout.leftMargin: view.s1
+            Layout.rightMargin: view.s1
             visible: view.rootPath !== ""
             text: view.rootPath
             textFormat: Text.PlainText
             elide: Text.ElideMiddle
+            color: Kirigami.Theme.textColor
+            opacity: 0.6
             font.family: view.mono()
             font.pixelSize: view.monoSize()
-            opacity: 0.55
         }
 
-        PlasmaComponents.Label {
+        RowLayout {
             Layout.fillWidth: true
-            visible: view.repo
-            text: view.summaryLine()
-            textFormat: Text.PlainText
-            opacity: 0.7
+            Layout.topMargin: view.s1
+            Layout.leftMargin: view.s1
+            Layout.rightMargin: view.s1
+            // With nothing changed, the list below says so.
+            visible: view.repo && view.counts.files > 0
+            spacing: view.s2
+            Accessible.role: Accessible.StaticText
+            Accessible.name: view.summaryLine()
+
+            Text {
+                text: i18np("%1 file", "%1 files", view.counts.files)
+                textFormat: Text.PlainText
+                color: Kirigami.Theme.textColor
+                opacity: 0.6
+                font: Kirigami.Theme.smallFont
+            }
+            Text {
+                text: "+" + view.counts.added
+                textFormat: Text.PlainText
+                color: view.toneColor("ok")
+                font.family: view.mono()
+                font.pixelSize: view.monoSize()
+            }
+            Text {
+                text: "−" + view.counts.removed
+                textFormat: Text.PlainText
+                color: view.toneColor("bad")
+                font.family: view.mono()
+                font.pixelSize: view.monoSize()
+            }
+            Item { Layout.fillWidth: true }
         }
 
         Notice {
             Layout.fillWidth: true
+            Layout.topMargin: view.s2
             visible: view.unavailable
             kind: "info"
             text: i18n("This Coucou does not show a session's changes yet.")
@@ -264,6 +323,7 @@ Item {
 
         Notice {
             Layout.fillWidth: true
+            Layout.topMargin: view.s2
             visible: view.errorText !== ""
             kind: "error"
             text: view.errorText
@@ -271,6 +331,8 @@ Item {
 
         PlasmaComponents.Label {
             Layout.fillWidth: true
+            Layout.topMargin: view.s2
+            Layout.leftMargin: view.s1
             visible: view.loading && view.diff === null
             text: i18n("Reading the changes…")
             textFormat: Text.PlainText
@@ -281,6 +343,7 @@ Item {
             id: list
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.topMargin: view.s2
             visible: view.diff !== null
             clip: true
             model: view.rows
@@ -302,58 +365,64 @@ Item {
                     width: parent.width
                     spacing: 0
 
-                    // ── One file: status, path, counts, fold ─────────────────
+                    // ── One file: fold, status, path, counts ─────────────────
                     Rectangle {
                         Layout.fillWidth: true
                         visible: row.kind === "file"
-                        implicitHeight: fileRow.implicitHeight + Kirigami.Units.smallSpacing * 1.5
-                        radius: 4
-                        color: fileHover.hovered && row.entry.open
-                            ? Qt.alpha(Kirigami.Theme.highlightColor, 0.16)
-                            : fileHover.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.07) : "transparent"
+                        implicitHeight: Math.max(Math.round(Kirigami.Units.gridUnit * 1.75),
+                                                 fileRow.implicitHeight + view.s2)
+                        color: fileHover.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.06) : "transparent"
                         Behavior on color { ColorAnimation { duration: 120 } }
 
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            height: 1
+                            color: view.line
+                        }
                         RowLayout {
                             id: fileRow
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
-                            anchors.leftMargin: Kirigami.Units.smallSpacing
-                            anchors.rightMargin: Kirigami.Units.smallSpacing
-                            spacing: Kirigami.Units.smallSpacing
+                            anchors.leftMargin: view.s1
+                            anchors.rightMargin: view.s2
+                            spacing: view.s2
 
-                            PlasmaComponents.Label {
-                                text: row.entry.open ? "▾" : "▸"
-                                textFormat: Text.PlainText
-                                opacity: 0.65
-                                font.pixelSize: Math.round(view.monoSize() * 1.1)
+                            Chevron {
+                                down: row.entry.open === true
+                                opacity: 0.7
                             }
-                            PlasmaComponents.Label {
+                            Text {
                                 // M / A / D / R / ?
                                 text: String(row.entry.letter || "")
                                 textFormat: Text.PlainText
                                 color: view.toneColor(row.entry.tone)
                                 font.family: view.mono()
                                 font.pixelSize: view.monoSize()
-                                font.bold: true
-                                Layout.minimumWidth: Kirigami.Units.gridUnit * 0.9
+                                font.weight: Font.DemiBold
+                                horizontalAlignment: Text.AlignHCenter
+                                Layout.minimumWidth: Math.round(Kirigami.Units.gridUnit * 0.9)
                             }
-                            PlasmaComponents.Label {
+                            Text {
                                 Layout.fillWidth: true
                                 text: String(row.entry.path || "")
                                 textFormat: Text.PlainText
                                 elide: Text.ElideMiddle
+                                color: Kirigami.Theme.textColor
                                 font.family: view.mono()
                                 font.pixelSize: view.monoSize()
                             }
-                            PlasmaComponents.Label {
+                            Text {
                                 visible: row.entry.binary === true
                                 text: i18n("binary")
                                 textFormat: Text.PlainText
-                                opacity: 0.5
-                                font.pixelSize: Math.round(view.monoSize() * 0.9)
+                                color: Kirigami.Theme.textColor
+                                opacity: 0.6
+                                font: Kirigami.Theme.smallFont
                             }
-                            PlasmaComponents.Label {
+                            Text {
                                 visible: Number(row.entry.added || 0) > 0
                                 text: "+" + Number(row.entry.added || 0)
                                 textFormat: Text.PlainText
@@ -361,7 +430,7 @@ Item {
                                 font.family: view.mono()
                                 font.pixelSize: view.monoSize()
                             }
-                            PlasmaComponents.Label {
+                            Text {
                                 visible: Number(row.entry.removed || 0) > 0
                                 text: "−" + Number(row.entry.removed || 0)
                                 textFormat: Text.PlainText
@@ -383,9 +452,12 @@ Item {
                     }
 
                     // ── A hunk's @@ line ────────────────────────────────────
-                    PlasmaComponents.Label {
+                    Text {
                         Layout.fillWidth: true
-                        Layout.leftMargin: Kirigami.Units.smallSpacing
+                        Layout.leftMargin: view.s1
+                        Layout.rightMargin: view.s1
+                        Layout.topMargin: view.s1
+                        Layout.bottomMargin: view.s1
                         visible: row.kind === "hunk"
                         text: String(row.entry.header || "")
                         textFormat: Text.PlainText
@@ -407,9 +479,9 @@ Item {
 
                         Text {
                             id: lineText
-                            x: Kirigami.Units.smallSpacing
+                            x: view.s1
                             y: 1
-                            width: parent.width - Kirigami.Units.smallSpacing * 2
+                            width: parent.width - view.s1 * 2
                             text: String(row.entry.sign || " ") + "  " + String(row.entry.text || "")
                             textFormat: Text.PlainText
                             wrapMode: Text.WrapAnywhere
@@ -423,17 +495,24 @@ Item {
                     // ── A note: binary, cut, not a repository ───────────────
                     PlasmaComponents.Label {
                         Layout.fillWidth: true
-                        Layout.leftMargin: Kirigami.Units.smallSpacing
-                        Layout.rightMargin: Kirigami.Units.smallSpacing
+                        Layout.margins: view.s2
+                        Layout.leftMargin: view.s1
+                        Layout.rightMargin: view.s1
                         visible: row.kind === "note"
                         text: view.noteLabel(row.entry.text)
                         textFormat: Text.PlainText
                         color: view.dimColor()
                         wrapMode: Text.Wrap
-                        font.pixelSize: Math.round(view.monoSize() * 0.95)
+                        font: Kirigami.Theme.smallFont
                     }
                 }
             }
+        }
+
+        // Before the first answer there is no list: the heading stays on top.
+        Item {
+            Layout.fillHeight: true
+            visible: !list.visible
         }
     }
 }

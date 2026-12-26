@@ -1,14 +1,17 @@
 // i18n is injected by Plasma, so it is not declared in this file.
 // qmllint disable unqualified
-// Home: the sessions as battles. Tabs in the game's style choose the machine;
-// under them, one column laid out as herdr is: each space, its tabs, and a
-// battle strip per session (in a tab, the ones that need a person first).
-// A thin line at the bottom says how storage is doing.
+// Home: one list, laid out as herdr is. Each space has a heading, its tabs a
+// smaller one, and every session one row: who it is, what it is doing, and one
+// status word in a column of its own. A session that asks for something opens
+// in place, under its row, with the request and its buttons. A request whose
+// session has no row on show (a folded space, another machine) stands above
+// the list, so none is ever out of reach.
 pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Shapes
+import QtQuick.Controls as Controls
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
 import Qt.labs.qmlmodels
@@ -22,21 +25,37 @@ Item {
 
     property var daemon: null
     property var units: null
+    property var look: null
     property string animationLevel: "full"
     property bool playing: true
-    property string companionDir: ""
-    property string companionState: "idle"
-    property real stripOpacity: 1
-    // What the page needs: its tabs, controls and storage line, and the whole list.
-    readonly property real wantedHeight: Kirigami.Units.gridUnit * 7 + Math.max(Kirigami.Units.gridUnit * 6, list.contentHeight)
-                                        + (usageRow.visible ? usageRow.implicitHeight + Kirigami.Units.smallSpacing : 0)
+    // The dashboard is open and this page is the one on show: a request card
+    // only counts as shown to the user then.
+    property bool open: true
+    // How spaces start: "open" | "folded" | "active".
+    property string spaceFold: "open"
 
     signal openSession(string sessionId)
     signal startService()
-    signal companionPoked()
+    // What the daemon answered to "Remember and allow".
+    signal ruleResult(var reply)
+
+    // The spacing scale: 4, 8, 12, 16.
+    readonly property real s1: Kirigami.Units.smallSpacing
+    readonly property real s2: Kirigami.Units.smallSpacing * 2
+    readonly property real s3: Kirigami.Units.smallSpacing * 3
+    readonly property real s4: Kirigami.Units.smallSpacing * 4
+    readonly property color line: Qt.alpha(Kirigami.Theme.textColor, 0.14)
+    readonly property real monoSize: Math.round(Kirigami.Units.gridUnit * 0.67)
+    readonly property real avatar: Math.round(Kirigami.Units.gridUnit * 2.2)
+    // Where a row's words start: past the avatar.
+    readonly property real indent: home.avatar + home.s3
+    readonly property real statusWidth: Math.round(Kirigami.Units.gridUnit * 5.25)
+
+    readonly property real wantedHeight: toolbar.height + footer.height + Kirigami.Units.gridUnit
+                                        + Math.max(Kirigami.Units.gridUnit * 8, list.contentHeight)
 
     readonly property var machines: Home.machines(home.daemon !== null ? home.daemon.rows : [])
-    // The machine whose battles show; "" means the first (this computer).
+    // The machine whose sessions show; "" means the first (this computer).
     property string chosen: ""
     readonly property var current: {
         for (let i = 0; i < home.machines.length; i++)
@@ -44,64 +63,71 @@ Item {
                 return home.machines[i];
         return home.machines.length > 0 ? home.machines[0] : null;
     }
-    // Spaces the reader folded away: { "space:<id>": true }.
+    readonly property bool unreachable: home.current !== null && home.current.machine.reachable === false
     // What the reader folded or opened by hand: { "space:<id>": true | false }.
     property var folded: ({})
-    // How spaces start ("open" | "folded" | "active") and how a session shows
-    // ("battles" | "compact" | "lines").
-    property string spaceFold: "open"
-    property string listStyle: "battles"
-    // A space's tabs side by side ("columns") or one under the other ("stacked").
-    property string tabLayout: "columns"
-    readonly property var spaceList: Home.spaces(home.current)
-    readonly property var battles: Home.outline(home.current, home.folded, home.spaceFold, "", home.tabLayout === "columns")
-    readonly property var styles: [
-        { value: "battles", icon: "view-list-icons", label: i18n("Battles") },
-        { value: "compact", icon: "view-list-details", label: i18n("Compact battles") },
-        { value: "lines", icon: "view-list-text", label: i18n("Plain lines") }
-    ]
-    readonly property int styleIndex: {
-        for (let i = 0; i < home.styles.length; i++)
-            if (home.styles[i].value === home.listStyle)
-                return i;
-        return 0;
-    }
+    readonly property var outline: Home.outline(home.current, home.folded, home.spaceFold, "", false)
 
-    signal optionChosen(string name, string value)
+    readonly property var requests: home.daemon !== null ? home.daemon.requests : []
+    readonly property var asked: Home.requestsBySession(home.requests)
+    readonly property var strays: Home.strayRequests(home.requests, home.outline)
+    readonly property string firstRequest: home.requests.length > 0 ? String(home.requests[0].id) : ""
+
+    // The clock behind "3 min ago"; it moves while the page is on show.
+    property real nowMs: Date.now()
+    Timer {
+        interval: 30000
+        repeat: true
+        running: home.open
+        onTriggered: home.nowMs = Date.now()
+    }
 
     function toggleSpace(key, now) {
         const next = Object.assign({}, home.folded);
         next[key] = !now;
         home.folded = next;
     }
-    function foldAll(closed) {
-        const next = {};
-        home.spaceList.forEach(s => { next[s.key] = closed; });
-        home.folded = next;
+
+    function unitDirOf(session) {
+        return home.daemon !== null ? home.daemon.unitFor(session, Anim.localUnit(session.id)) : "";
     }
-    readonly property bool allFolded: {
-        const rows = home.battles;
-        for (let i = 0; i < rows.length; i++)
-            if (rows[i].kind === "space" && !rows[i].folded)
-                return false;
-        return rows.length > 0;
+
+    function statusText(token) {
+        return token === "needs" ? i18n("Needs you")
+             : token === "error" ? i18n("Error")
+             : token === "working" ? i18n("Working")
+             : token === "done" ? i18n("Done")
+             : token === "gone" ? i18n("Gone")
+             : i18n("Idle");
     }
-    function moodColor(mood) {
-        return mood === "waiting" ? "#ff6b6b" : mood === "working" ? "#7dffb0"
-             : mood === "unseen" ? "#fff2b8" : mood === "focused" ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.3);
+
+    function statusColor(token) {
+        return token === "needs" ? Kirigami.Theme.neutralTextColor
+             : token === "error" ? Kirigami.Theme.negativeTextColor
+             : token === "idle" || token === "gone" ? Qt.alpha(Kirigami.Theme.textColor, 0.6)
+             : Kirigami.Theme.textColor;
+    }
+
+    function machineLine(group) {
+        const name = String(group.machine.label || group.machine.id);
+        if (group.machine.reachable === false)
+            return i18n("%1, offline", name);
+        const counts = Home.machineCounts(group);
+        const total = i18np("%1 session", "%1 sessions", counts.total);
+        return counts.waiting > 0
+            ? i18n("%1, %2, %3", name, total, i18np("%1 needs you", "%1 need you", counts.waiting))
+            : i18n("%1, %2", name, total);
     }
 
     // key -> the row (a space, a tab or a session), replaced on every update.
     property var byId: ({})
     property string shownMachine: ""
-    onBattlesChanged: home.sync()
+    onOutlineChanged: home.sync()
     Component.onCompleted: home.sync()
-    // Strips slide in for a moment after the tab changes, not while scrolling.
-    Timer { id: arriving; interval: 900 }
 
     function sync() {
         const map = {}, want = [];
-        home.battles.forEach(b => { map[b.key] = b; want.push(b.key); });
+        home.outline.forEach(b => { map[b.key] = b; want.push(b.key); });
         home.byId = map;
         const machine = home.current ? String(home.current.machine.id) : "";
         let same = machine === home.shownMachine && ids.count === want.length;
@@ -111,7 +137,6 @@ Item {
             return;
         if (machine !== home.shownMachine) {
             home.shownMachine = machine;
-            arriving.restart();
             ids.clear();
         }
         // Bring the list to the wanted order with the fewest changes.
@@ -128,50 +153,99 @@ Item {
             ids.remove(want.length, ids.count - want.length);
     }
 
-    function unitDirOf(session) {
-        return home.daemon !== null ? home.daemon.unitFor(session, Anim.localUnit(session.id)) : "";
+    // A new request: bring its row into view, so the card can be read.
+    property int requestCount: 0
+    onRequestsChanged: {
+        const count = home.requests.length;
+        if (count > home.requestCount && home.firstRequest !== "")
+            Qt.callLater(home.bringToView, String(home.requests[0].session || ""));
+        home.requestCount = count;
+    }
+    function bringToView(sessionId) {
+        if (home.strays.length > 0) {
+            list.positionViewAtBeginning();
+            return;
+        }
+        for (let i = 0; i < ids.count; i++)
+            if (ids.get(i).sid === sessionId) {
+                list.positionViewAtIndex(i, ListView.Contain);
+                return;
+            }
+    }
+
+    // One request, with everything a decision needs wired to the daemon.
+    component RequestCard: ApprovalCard {
+        id: ask
+        popupOpen: home.open
+        queueCount: home.requests.length
+        keyboardCard: ask.request !== null && String(ask.request.id) === home.firstRequest
+        shownAtMs: home.daemon !== null && ask.request !== null ? home.daemon.shownAtFor(ask.request.id) : 0
+        look: home.look
+        onShowed: function (requestId) { home.daemon.shown(requestId) }
+        onDecision: function (requestId, decision, evidence) {
+            home.daemon.decide(requestId, decision, evidence);
+        }
+        onAnswered: function (requestId, answers, evidence) {
+            home.daemon.answer(requestId, answers, evidence);
+        }
+        onHandBackRequested: function (requestId) { home.daemon.handBack(requestId) }
+        onAlwaysAllowRequested: function (requestId, evidence) {
+            home.daemon.decideAlways(requestId, evidence, function (reply) {
+                home.ruleResult(reply);
+            });
+        }
+        onAnsweredText: function (requestId, text, evidence) {
+            home.daemon.answerText(requestId, text, evidence);
+        }
+    }
+
+    component Chevron: Shape {
+        id: chevron
+        property bool down: false
+        property color ink: Kirigami.Theme.textColor
+        width: 10
+        height: 10
+        preferredRendererType: Shape.CurveRenderer
+        rotation: chevron.down ? 90 : 0
+        ShapePath {
+            strokeColor: chevron.ink
+            strokeWidth: 1.6
+            capStyle: ShapePath.RoundCap
+            joinStyle: ShapePath.RoundJoin
+            fillColor: "transparent"
+            PathMove { x: 3.5; y: 1.5 }
+            PathLine { x: 7; y: 5 }
+            PathLine { x: 3.5; y: 8.5 }
+        }
     }
 
     ColumnLayout {
         anchors.fill: parent
-        spacing: Kirigami.Units.smallSpacing
+        spacing: 0
 
         // "Coucou is not running": the one thing the widget can do about it.
-        Rectangle {
+        RowLayout {
             Layout.fillWidth: true
+            Layout.bottomMargin: home.s2
             visible: home.daemon !== null && !home.daemon.registered
-            implicitHeight: offlineRow.implicitHeight + Kirigami.Units.largeSpacing
-            radius: Kirigami.Units.smallSpacing * 2
-            color: Qt.alpha(Kirigami.Theme.negativeTextColor, 0.12)
-            border.color: Qt.alpha(Kirigami.Theme.negativeTextColor, 0.4)
+            spacing: home.s2
 
-            RowLayout {
-                id: offlineRow
-                anchors.fill: parent
-                anchors.margins: Kirigami.Units.smallSpacing
-                anchors.leftMargin: Kirigami.Units.largeSpacing
-                spacing: Kirigami.Units.smallSpacing
-
-                Kirigami.Icon {
-                    source: "dialog-warning"
-                    implicitWidth: Kirigami.Units.iconSizes.smallMedium
-                    implicitHeight: implicitWidth
-                }
-                PlasmaComponents.Label {
-                    Layout.fillWidth: true
-                    text: i18n("Coucou is not running")
-                    wrapMode: Text.Wrap
-                }
-                PlasmaComponents.Button {
-                    text: i18n("Start")
-                    onClicked: home.startService()
-                }
+            PlasmaComponents.Label {
+                Layout.fillWidth: true
+                text: i18n("Coucou is not running")
+                color: Kirigami.Theme.negativeTextColor
+                wrapMode: Text.Wrap
+            }
+            PlasmaComponents.Button {
+                text: i18n("Start")
+                onClicked: home.startService()
             }
         }
 
         // A daemon that speaks another contract, or another visible failure.
         PlasmaComponents.Label {
             Layout.fillWidth: true
+            Layout.bottomMargin: home.s2
             visible: home.daemon !== null && home.daemon.registered
                      && home.daemon.errorText !== ""
             text: home.daemon ? home.daemon.errorText : ""
@@ -179,333 +253,228 @@ Item {
             wrapMode: Text.Wrap
         }
 
-        // ── The machines, as the game's menu windows ───────────────────────
-        Row {
-            id: tabs
+        // ── Which machine, and how much of each plan is spent ────────────────
+        Item {
+            id: toolbar
             Layout.fillWidth: true
-            Layout.topMargin: 2
+            implicitHeight: Math.round(Kirigami.Units.gridUnit * 2.25)
             visible: home.machines.length > 0
-            spacing: Kirigami.Units.smallSpacing
 
-            Repeater {
-                model: home.machines
+            // With one machine there is nothing to choose: its name, as words.
+            Rectangle {
+                id: machineButton
+                readonly property bool choice: home.machines.length > 1
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: machineRow.implicitWidth + (machineButton.choice ? home.s2 * 2 : 0)
+                height: Math.round(Kirigami.Units.gridUnit * 1.6)
+                radius: 6
+                color: machineButton.choice && machineHover.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.08) : "transparent"
+                border.width: machineButton.choice ? 1 : 0
+                border.color: Qt.alpha(Kirigami.Theme.textColor, 0.25)
+                Behavior on color { ColorAnimation { duration: 120 } }
 
-                FFWindow {
-                    id: tab
-                    required property var modelData
-                    readonly property bool on: home.current !== null
-                                               && String(home.current.machine.id) === String(tab.modelData.machine.id)
-                    readonly property var counts: Home.machineCounts(tab.modelData)
-                    readonly property bool down: tab.modelData.machine.reachable === false
-                    lit: tab.on
-                    hot: tabHover.hovered
-                    width: label.implicitWidth + Kirigami.Units.gridUnit * 1.7
-                    height: Kirigami.Units.gridUnit * 2
-                    opacity: tab.down ? 0.55 : 1
-                    scale: tabTap.pressed ? 0.97 : 1
-                    Behavior on scale { ScaleAnimator { duration: 80 } }
+                Row {
+                    id: machineRow
+                    anchors.centerIn: parent
+                    spacing: home.s2
+                    Text {
+                        text: home.current ? String(home.current.machine.label || home.current.machine.id) : ""
+                        color: Kirigami.Theme.textColor
+                        font: Kirigami.Theme.defaultFont
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Chevron {
+                        visible: machineButton.choice
+                        down: true
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                }
+                HoverHandler {
+                    id: machineHover
+                    enabled: machineButton.choice
+                    cursorShape: Qt.PointingHandCursor
+                }
+                TapHandler {
+                    enabled: machineButton.choice
+                    onTapped: machineMenu.popup(machineButton, 0, machineButton.height + 2)
+                }
+                Accessible.role: machineButton.choice ? Accessible.ButtonMenu : Accessible.StaticText
+                Accessible.name: home.current ? i18n("Machine: %1", home.machineLine(home.current)) : ""
 
-                    RowLayout {
-                        id: label
-                        anchors.centerIn: parent
-                        spacing: Kirigami.Units.smallSpacing
-
-                        // The menu's pointer, on the chosen one; it nudges, as the cursor does.
-                        Item {
-                            id: cursor
-                            visible: tab.on
-                            implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.55)
-                            implicitHeight: Math.round(Kirigami.Units.gridUnit * 0.6)
-                            Layout.preferredWidth: implicitWidth
-                            Layout.preferredHeight: implicitHeight
-                            property real nudge: 0
-                            transform: Translate { x: cursor.nudge }
-
-                            Shape {
-                                id: pointer
-                                anchors.fill: parent
-                                preferredRendererType: Shape.CurveRenderer
-                                ShapePath {
-                                    fillColor: "#ffffff"
-                                    strokeColor: "#0a1030"
-                                    strokeWidth: 1
-                                    PathMove { x: 0; y: 0 }
-                                    PathLine { x: pointer.width; y: pointer.height / 2 }
-                                    PathLine { x: 0; y: pointer.height }
-                                    PathLine { x: 0; y: 0 }
-                                }
-                            }
-                            SequentialAnimation on nudge {
-                                running: tab.on && home.playing && home.animationLevel !== "off"
-                                loops: Animation.Infinite
-                                NumberAnimation { to: 2.5; duration: 420; easing.type: Easing.InOutSine }
-                                NumberAnimation { to: 0; duration: 420; easing.type: Easing.InOutSine }
-                            }
-                        }
-                        Text {
-                            text: String(tab.modelData.machine.label || tab.modelData.machine.id)
-                            color: tab.on ? "#ffffff" : "#b9c4dc"
-                            style: Text.Outline
-                            styleColor: "#0a1030"
-                            font.family: Kirigami.Theme.defaultFont.family
-                            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.74)
-                            font.weight: Font.DemiBold
-                        }
-                        Text {
-                            text: tab.down ? i18n("offline") : String(tab.counts.total)
-                            color: tab.on ? "#ffe9a3" : "#7584a6"
-                            style: Text.Outline
-                            styleColor: "#0a1030"
-                            font.family: "monospace"
-                            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.64)
-                        }
-                        // Someone on that machine is waiting: the game's red badge.
-                        Rectangle {
-                            visible: tab.counts.waiting > 0
-                            implicitWidth: Math.max(implicitHeight, badgeText.implicitWidth + 8)
-                            implicitHeight: Math.round(Kirigami.Units.gridUnit * 0.85)
-                            radius: implicitHeight / 2
-                            color: "#e0484c"
-                            border.color: "#ffffff"
-                            Text {
-                                id: badgeText
-                                anchors.centerIn: parent
-                                text: String(tab.counts.waiting)
-                                color: "white"
-                                font.family: "monospace"
-                                font.bold: true
-                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.58)
-                            }
+                Controls.Menu {
+                    id: machineMenu
+                    Repeater {
+                        model: home.machines
+                        Controls.MenuItem {
+                            required property var modelData
+                            text: home.machineLine(modelData)
+                            checkable: true
+                            checked: home.current !== null
+                                     && String(home.current.machine.id) === String(modelData.machine.id)
+                            onTriggered: home.chosen = String(modelData.machine.id)
                         }
                     }
-                    HoverHandler { id: tabHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { id: tabTap; onTapped: home.chosen = String(tab.modelData.machine.id) }
                 }
             }
-        }
 
-        // ── The list's own controls: how sessions show, and a fold for every space ──
-        RowLayout {
-            Layout.fillWidth: true
-            visible: home.machines.length > 0
-            spacing: 2
-
+            // Another machine has someone waiting: said beside the picker.
             Text {
-                Layout.fillWidth: true
-                text: home.current ? Home.machineNote(home.current) + "  ·  " + i18np("%1 space", "%1 spaces", home.spaceList.length) : ""
-                color: Kirigami.Theme.textColor
-                opacity: 0.55
-                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.64)
-                elide: Text.ElideRight
-            }
-            // One segment per way of showing a session.
-            Repeater {
-                model: home.styles
-                PlasmaComponents.ToolButton {
-                    required property var modelData
-                    required property int index
-                    icon.name: modelData.icon
-                    text: modelData.label
-                    display: PlasmaComponents.AbstractButton.IconOnly
-                    checkable: true
-                    checked: home.styleIndex === index
-                    implicitHeight: Math.round(Kirigami.Units.gridUnit * 1.5)
-                    implicitWidth: implicitHeight
-                    onClicked: home.optionChosen("listStyle", String(modelData.value))
-                    PlasmaComponents.ToolTip.text: text
-                    PlasmaComponents.ToolTip.visible: hovered
-                    PlasmaComponents.ToolTip.delay: 500
+                id: elsewhere
+                readonly property int waiting: {
+                    let n = 0;
+                    for (let i = 0; i < home.machines.length; i++)
+                        if (home.machines[i] !== home.current)
+                            n += Home.machineCounts(home.machines[i]).waiting;
+                    return n;
                 }
+                visible: elsewhere.waiting > 0
+                anchors.left: machineButton.right
+                anchors.leftMargin: home.s2
+                anchors.verticalCenter: parent.verticalCenter
+                text: i18np("%1 needs you elsewhere", "%1 need you elsewhere", elsewhere.waiting)
+                color: Kirigami.Theme.neutralTextColor
+                font: Kirigami.Theme.smallFont
             }
-            Item { implicitWidth: Kirigami.Units.smallSpacing }
-            PlasmaComponents.ToolButton {
-                icon.name: "view-split-left-right"
-                text: home.tabLayout === "columns" ? i18n("Tabs side by side (click to stack them)") : i18n("Tabs stacked (click to set them side by side)")
-                display: PlasmaComponents.AbstractButton.IconOnly
-                checkable: true
-                checked: home.tabLayout === "columns"
-                implicitHeight: Math.round(Kirigami.Units.gridUnit * 1.5)
-                implicitWidth: implicitHeight
-                onClicked: home.optionChosen("tabLayout", home.tabLayout === "columns" ? "stacked" : "columns")
-                PlasmaComponents.ToolTip.text: text
-                PlasmaComponents.ToolTip.visible: hovered
-                PlasmaComponents.ToolTip.delay: 500
-            }
-            PlasmaComponents.ToolButton {
-                icon.name: home.allFolded ? "expand-all" : "collapse-all"
-                text: home.allFolded ? i18n("Open every space") : i18n("Fold every space")
-                display: PlasmaComponents.AbstractButton.IconOnly
-                implicitHeight: Math.round(Kirigami.Units.gridUnit * 1.5)
-                implicitWidth: implicitHeight
-                onClicked: home.foldAll(!home.allFolded)
-                PlasmaComponents.ToolTip.text: text
-                PlasmaComponents.ToolTip.visible: hovered
-                PlasmaComponents.ToolTip.delay: 500
+
+            UsageGauge {
+                id: usageInline
+                readonly property bool fits: usageInline.naturalWidth > 0
+                    && usageInline.naturalWidth <= toolbar.width - machineButton.width - home.s4
+                       - (elsewhere.visible ? elsewhere.width + home.s2 : 0)
+                visible: usageInline.rows.length > 0 && usageInline.fits
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                width: usageInline.naturalWidth
+                rightAligned: true
+                plans: home.daemon !== null ? home.daemon.usagePlans : []
             }
         }
 
-        // ── The battles ─────────────────────────────────────────────────────
-        PlasmaComponents.ScrollView {
-            id: scroller
+        Rectangle {
             Layout.fillWidth: true
-            Layout.fillHeight: true
-            PlasmaComponents.ScrollBar.horizontal.policy: PlasmaComponents.ScrollBar.AlwaysOff
+            implicitHeight: 1
+            color: home.line
+            visible: toolbar.visible
+        }
 
-            // Only the strips in view exist, and a session update changes a
-            // strip in place: the list holds ids, the strips look their session up.
-            ListView {
+        // ── The list ─────────────────────────────────────────────────────────
+        // Only the rows in view exist, and a session update changes a row in
+        // place: the list holds ids, the rows look their session up.
+        //
+        // The scroll bar has a gutter of its own, always: rows are as wide
+        // whether it shows or not, so nothing reflows when the list grows.
+        ListView {
                 id: list
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                readonly property real room: Math.max(0, list.width - bar.width - home.s1)
+                Controls.ScrollBar.vertical: PlasmaComponents.ScrollBar { id: bar }
                 clip: true
-                spacing: home.listStyle === "lines" ? 2 : Kirigami.Units.smallSpacing
-                topMargin: Kirigami.Units.smallSpacing
+                spacing: 0
                 cacheBuffer: Kirigami.Units.gridUnit * 12
                 model: ListModel { id: ids }
+                boundsBehavior: Flickable.StopAtBounds
+
+                // Requests no row can carry.
+                header: Column {
+                    width: list.room
+                    spacing: home.s2
+                    topPadding: home.strays.length > 0 ? home.s3 : 0
+                    bottomPadding: home.strays.length > 0 ? home.s2 : 0
+
+                    Repeater {
+                        model: home.strays
+                        RequestCard {
+                            required property var modelData
+                            required property int index
+                            width: list.room
+                            request: modelData
+                            session: home.daemon !== null && home.daemon.byId[modelData.session] !== undefined
+                                     ? home.daemon.byId[modelData.session] : null
+                            queueIndex: index
+                        }
+                    }
+                }
 
                 delegate: DelegateChooser {
                     role: "kind"
 
-                    // A herdr space: its name on a gold rule, how many are in it, and a fold.
+                    // A herdr space: its name, and what is in it, in words.
                     DelegateChoice {
                         roleValue: "space"
                         Item {
                             id: space
                             required property string sid
-                            readonly property var row: home.byId[space.sid] || ({})
                             required property int index
-                            readonly property string mood: Home.mood(space.row)
+                            readonly property var row: home.byId[space.sid] || ({})
                             // Room above every space but the first, to tell them apart.
-                            readonly property real lead: space.index > 0 ? Math.round(Kirigami.Units.gridUnit * 0.75) : 3
-                            width: list.width
-                            height: Math.round(Kirigami.Units.gridUnit * 1.75) + space.lead
+                            readonly property real lead: space.index > 0 ? home.s3 : 0
+                            width: list.room
+                            height: Math.round(Kirigami.Units.gridUnit * 2) + space.lead
 
-                            // The space's plate: lit where something happens, gold where herdr is looking.
                             Rectangle {
                                 anchors.fill: parent
                                 anchors.topMargin: space.lead
-                                radius: 5
-                                color: space.mood === "quiet" ? Qt.alpha(Kirigami.Theme.textColor, spaceHover.hovered ? 0.09 : 0.045)
-                                                              : Qt.alpha(home.moodColor(space.mood), spaceHover.hovered ? 0.2 : 0.12)
-                                border.width: space.row.focused === true ? 1 : 0
-                                border.color: Qt.alpha("#f5c542", 0.7)
-                                Behavior on color { ColorAnimation { duration: 160 } }
-                                // The marker on its edge.
-                                Rectangle {
-                                    x: 0; y: 3
-                                    width: 3; height: parent.height - 6
-                                    radius: 1.5
-                                    color: home.moodColor(space.mood)
-                                    SequentialAnimation on opacity {
-                                        running: (space.mood === "working" || space.mood === "waiting") && home.playing && home.animationLevel !== "off"
-                                        loops: Animation.Infinite
-                                        OpacityAnimator { to: 0.35; duration: 700 }
-                                        OpacityAnimator { to: 1; duration: 700 }
-                                    }
-                                }
+                                radius: 6
+                                color: spaceHover.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.06) : "transparent"
+                                Behavior on color { ColorAnimation { duration: 120 } }
                             }
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.topMargin: space.lead
+                                anchors.leftMargin: home.s1
+                                anchors.rightMargin: home.s1
+                                spacing: home.s2
 
-                            Row {
-                                id: spaceHead
-                                anchors.left: parent.left
-                                anchors.leftMargin: Kirigami.Units.smallSpacing * 2.5
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.verticalCenterOffset: space.lead / 2
-                                spacing: Kirigami.Units.smallSpacing
-                                Shape {
-                                    id: marker
-                                    width: Math.round(Kirigami.Units.gridUnit * 0.5)
-                                    height: Math.round(Kirigami.Units.gridUnit * 0.55)
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    rotation: space.row.folded ? 0 : 90
-                                    Behavior on rotation { RotationAnimator { duration: 140; easing.type: Easing.OutCubic } }
-                                    preferredRendererType: Shape.CurveRenderer
-                                    ShapePath {
-                                        fillColor: "#f5c542"
-                                        strokeWidth: -1
-                                        PathMove { x: 0; y: 0 }
-                                        PathLine { x: marker.width; y: marker.height / 2 }
-                                        PathLine { x: 0; y: marker.height }
-                                        PathLine { x: 0; y: 0 }
-                                    }
+                                Chevron {
+                                    down: space.row.folded !== true
+                                    opacity: 0.7
                                 }
                                 Text {
+                                    Layout.maximumWidth: implicitWidth + 1
+                                    Layout.fillWidth: true
                                     text: String(space.row.label || "")
+                                    textFormat: Text.PlainText
                                     color: Kirigami.Theme.textColor
                                     font.family: Kirigami.Theme.defaultFont.family
-                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.78)
-                                    font.weight: Font.Bold
-                                    font.letterSpacing: 0.6
-                                    anchors.verticalCenter: parent.verticalCenter
-                                }
-                                // The space herdr is showing now.
-                                Text {
-                                    visible: space.row.focused === true
-                                    text: i18n("in focus")
-                                    color: "#f5c542"
-                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.56)
-                                    font.capitalization: Font.AllUppercase
+                                    font.pointSize: Kirigami.Theme.defaultFont.pointSize
                                     font.weight: Font.DemiBold
-                                    font.letterSpacing: 0.5
-                                    anchors.verticalCenter: parent.verticalCenter
+                                    elide: Text.ElideRight
                                 }
+                                // The one tab of a space that has a single tab, and
+                                // whether herdr is showing this space now.
                                 Text {
-                                    visible: String(space.row.tab || "") !== ""
-                                    text: "›  " + String(space.row.tab || "")
+                                    Layout.fillWidth: true
+                                    text: {
+                                        const tab = String(space.row.tab || "");
+                                        if (space.row.focused === true)
+                                            return tab !== "" ? i18n("%1, in focus", tab) : i18n("in focus");
+                                        return tab;
+                                    }
+                                    textFormat: Text.PlainText
                                     color: Kirigami.Theme.textColor
                                     opacity: 0.6
-                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.68)
-                                    anchors.verticalCenter: parent.verticalCenter
+                                    font: Kirigami.Theme.smallFont
+                                    elide: Text.ElideRight
                                 }
-                            }
-                            Rectangle {
-                                anchors.left: spaceHead.right
-                                anchors.right: spaceCounts.left
-                                anchors.margins: Kirigami.Units.smallSpacing * 1.5
-                                anchors.verticalCenter: spaceHead.verticalCenter
-                                height: 1
-                                gradient: Gradient {
-                                    orientation: Gradient.Horizontal
-                                    GradientStop { position: 0; color: Qt.alpha("#f5c542", 0.7) }
-                                    GradientStop { position: 1; color: Qt.alpha("#f5c542", 0.08) }
-                                }
-                            }
-                            Row {
-                                id: spaceCounts
-                                anchors.right: parent.right
-                                anchors.rightMargin: Kirigami.Units.smallSpacing * 2
-                                anchors.verticalCenter: spaceHead.verticalCenter
-                                spacing: Kirigami.Units.smallSpacing
                                 Text {
-                                    visible: Number(space.row.working || 0) > 0
-                                    text: i18n("%1 in battle", Number(space.row.working || 0))
-                                    color: "#7dffb0"
-                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.62)
-                                    anchors.verticalCenter: parent.verticalCenter
-                                }
-                                Rectangle {
-                                    visible: Number(space.row.waiting || 0) > 0
-                                    width: Math.max(height, waitText.implicitWidth + 8)
-                                    height: Math.round(Kirigami.Units.gridUnit * 0.85)
-                                    radius: height / 2
-                                    color: "#e0484c"
-                                    border.color: "#ffffff"
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    Text {
-                                        id: waitText
-                                        anchors.centerIn: parent
-                                        text: String(space.row.waiting || 0)
-                                        color: "white"
-                                        font.family: "monospace"
-                                        font.bold: true
-                                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.58)
+                                    text: {
+                                        const total = i18np("%1 session", "%1 sessions", Number(space.row.total || 0));
+                                        const working = Number(space.row.working || 0);
+                                        return working > 0 ? i18n("%1, %2 working", total, working) : total;
                                     }
+                                    color: Kirigami.Theme.textColor
+                                    opacity: 0.6
+                                    font: Kirigami.Theme.smallFont
                                 }
                                 Text {
-                                    text: String(space.row.total || 0)
-                                    color: Kirigami.Theme.textColor
-                                    opacity: 0.55
-                                    font.family: "monospace"
-                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.66)
-                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: Number(space.row.waiting || 0) > 0
+                                    text: i18np("%1 needs you", "%1 need you", Number(space.row.waiting || 0))
+                                    color: Kirigami.Theme.neutralTextColor
+                                    font.family: Kirigami.Theme.smallFont.family
+                                    font.pointSize: Kirigami.Theme.smallFont.pointSize
+                                    font.weight: Font.DemiBold
                                 }
                             }
                             HoverHandler { id: spaceHover; cursorShape: Qt.PointingHandCursor }
@@ -515,122 +484,224 @@ Item {
                         }
                     }
 
-                    // A tab inside a space that has several: a small plate, set in.
+                    // A tab inside a space that has several: its name, smaller.
                     DelegateChoice {
                         roleValue: "tab"
                         Item {
                             id: tabRow
                             required property string sid
                             readonly property var row: home.byId[tabRow.sid] || ({})
-                            width: list.width
-                            height: Math.round(Kirigami.Units.gridUnit * 1.25)
+                            width: list.room
+                            height: Math.round(Kirigami.Units.gridUnit * 1.6)
 
-                            TabPlate {
-                                id: tabPlate
-                                x: Math.round(Kirigami.Units.gridUnit * 0.9)
-                                anchors.verticalCenter: parent.verticalCenter
-                                tab: tabRow.row
-                            }
-                            Rectangle {
-                                anchors.left: tabPlate.right
-                                anchors.right: parent.right
-                                anchors.leftMargin: Kirigami.Units.smallSpacing
-                                anchors.verticalCenter: parent.verticalCenter
-                                height: 1
-                                color: Qt.alpha(Kirigami.Theme.textColor, 0.1)
+                            Text {
+                                anchors.left: parent.left
+                                anchors.leftMargin: home.s1
+                                anchors.bottom: parent.bottom
+                                anchors.bottomMargin: home.s1
+                                text: i18np("%1, %2 session", "%1, %2 sessions",
+                                            String(tabRow.row.label || ""), Number(tabRow.row.total || 0))
+                                textFormat: Text.PlainText
+                                color: Kirigami.Theme.textColor
+                                opacity: 0.6
+                                font: Kirigami.Theme.smallFont
                             }
                         }
                     }
 
                     DelegateChoice {
                         roleValue: "session"
-                        SessionRow {
+                        Item {
                             id: one
                             required property string sid
                             required property int index
                             readonly property var entry: home.byId[one.sid] || null
-                            width: list.width
-                            style: home.listStyle
-                            session: one.entry ? one.entry.session : null
-                            units: home.units
-                            unitDir: one.entry ? home.unitDirOf(one.entry.session) : ""
-                            level: home.animationLevel
-                            playing: home.playing
-                            dimmed: home.current !== null && home.current.machine.reachable === false
-                            order: one.index
-                            instant: !arriving.running
-                            backdrop: home.stripOpacity
-                            onOpened: home.openSession(one.sid)
-                        }
-                    }
+                            readonly property var session: one.entry ? one.entry.session : null
+                            readonly property string token: Home.statusToken(one.session)
+                            readonly property var asks: home.asked[one.sid] || []
+                            readonly property string title: one.session ? String(one.session.title || "") : ""
+                            readonly property string harness: one.session
+                                ? String(one.session.harnessLabel || one.session.harness || "") : ""
+                            readonly property string task: one.session
+                                ? Home.taskLine(one.session, Logic.lastStep(one.session)) : ""
+                            readonly property bool hasTasks: one.session !== null && one.session.tasks !== undefined
+                                && one.session.tasks !== null && Number(one.session.tasks.total || 0) > 0
+                            width: list.room
+                            height: column.implicitHeight
+                            opacity: home.unreachable ? 0.55 : 1
 
-                    // A space's tabs side by side: a column each, its sessions under its name.
-                    DelegateChoice {
-                        roleValue: "tabs"
-                        Item {
-                            id: tabsRow
-                            required property string sid
-                            readonly property var row: home.byId[tabsRow.sid] || ({})
-                            readonly property var tabs: tabsRow.row.tabs || []
-                            readonly property int columns: Home.columnCount(tabsRow.width, Kirigami.Units.gridUnit * 17, tabsRow.tabs.length, 3)
-                            readonly property real gap: Kirigami.Units.smallSpacing * 1.5
-                            readonly property real columnWidth: (width - gap * (columns - 1)) / columns
-                            width: list.width
-                            height: grid.implicitHeight
-
-                            Grid {
-                                id: grid
+                            Column {
+                                id: column
                                 width: parent.width
-                                columns: tabsRow.columns
-                                columnSpacing: tabsRow.gap
-                                rowSpacing: Kirigami.Units.largeSpacing
-                                verticalItemAlignment: Grid.AlignTop
 
-                                Repeater {
-                                    model: tabsRow.tabs
+                                Item {
+                                    id: face
+                                    width: parent.width
+                                    height: Math.max(Math.round(Kirigami.Units.gridUnit * 3.1), home.avatar + home.s2 * 2)
 
-                                    Column {
-                                        id: tabColumn
-                                        required property var modelData
-                                        width: tabsRow.columnWidth
-                                        spacing: home.listStyle === "lines" ? 2 : Kirigami.Units.smallSpacing
+                                    Rectangle {
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        height: 1
+                                        color: home.line
+                                    }
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        anchors.topMargin: 1
+                                        color: faceHover.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.06) : "transparent"
+                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                    }
 
-                                        Item {
-                                            width: parent.width
-                                            height: Math.round(Kirigami.Units.gridUnit * 1.3)
-                                            TabPlate {
-                                                id: columnPlate
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                tab: tabColumn.modelData
+                                    // The session's character, the one cue that is Coucou's own.
+                                    Rectangle {
+                                        id: portrait
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: home.s1
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: home.avatar
+                                        height: home.avatar
+                                        radius: 6
+                                        color: Kirigami.Theme.alternateBackgroundColor
+                                        border.width: 1
+                                        border.color: home.line
+                                        clip: true
+
+                                        SessionSprite {
+                                            id: sprite
+                                            anchors.fill: parent
+                                            anchors.margins: 3
+                                            session: one.session
+                                            units: home.units
+                                            unitDir: one.session ? home.unitDirOf(one.session) : ""
+                                            level: home.animationLevel
+                                            playing: home.playing
+                                        }
+                                        // No art to show (Mission Control is away): the harness's initial.
+                                        Text {
+                                            visible: !sprite.ready
+                                            anchors.centerIn: parent
+                                            text: one.harness.charAt(0).toUpperCase()
+                                            color: Kirigami.Theme.textColor
+                                            opacity: 0.6
+                                            font.family: Kirigami.Theme.defaultFont.family
+                                            font.pointSize: Kirigami.Theme.defaultFont.pointSize
+                                            font.weight: Font.DemiBold
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        anchors.left: portrait.right
+                                        anchors.leftMargin: home.s3
+                                        anchors.right: status.left
+                                        anchors.rightMargin: home.s2
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 2
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: home.s2
+                                            Text {
+                                                Layout.fillWidth: true
+                                                Layout.maximumWidth: implicitWidth + 1
+                                                text: one.title !== "" ? one.title : one.harness
+                                                textFormat: Text.PlainText
+                                                color: Kirigami.Theme.textColor
+                                                font.family: Kirigami.Theme.defaultFont.family
+                                                font.pointSize: Kirigami.Theme.defaultFont.pointSize
+                                                font.weight: Font.DemiBold
+                                                elide: Text.ElideRight
                                             }
-                                            Rectangle {
-                                                anchors.left: columnPlate.right
-                                                anchors.right: parent.right
-                                                anchors.leftMargin: Kirigami.Units.smallSpacing
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                height: 1
-                                                color: Qt.alpha(Kirigami.Theme.textColor, 0.1)
+                                            Text {
+                                                visible: one.title !== "" && one.harness !== ""
+                                                text: one.harness
+                                                textFormat: Text.PlainText
+                                                color: Kirigami.Theme.textColor
+                                                opacity: 0.6
+                                                font: Kirigami.Theme.smallFont
+                                            }
+                                            Item { Layout.fillWidth: true }
+                                        }
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: home.s2
+                                            visible: one.task !== "" || one.hasTasks
+                                            Text {
+                                                visible: one.hasTasks
+                                                text: one.hasTasks ? i18n("%1 of %2 tasks",
+                                                    Number(one.session.tasks.done || 0), Number(one.session.tasks.total || 0)) : ""
+                                                color: Kirigami.Theme.textColor
+                                                opacity: 0.6
+                                                font: Kirigami.Theme.smallFont
+                                            }
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: one.task
+                                                textFormat: Text.PlainText
+                                                color: Kirigami.Theme.textColor
+                                                opacity: 0.6
+                                                font.family: one.token === "working" ? "monospace" : Kirigami.Theme.smallFont.family
+                                                font.pixelSize: home.monoSize
+                                                elide: Text.ElideRight
+                                                maximumLineCount: 1
                                             }
                                         }
-                                        Repeater {
-                                            model: tabColumn.modelData.sessions || []
-                                            SessionRow {
-                                                required property var modelData
-                                                required property int index
-                                                width: tabColumn.width
-                                                // A column is narrow: the full strip gives way to the compact one.
-                                                style: home.listStyle === "battles" && tabsRow.columns > 1 ? "compact" : home.listStyle
-                                                session: modelData
-                                                units: home.units
-                                                unitDir: home.unitDirOf(modelData)
-                                                level: home.animationLevel
-                                                playing: home.playing
-                                                dimmed: home.current !== null && home.current.machine.reachable === false
-                                                order: index
-                                                instant: true
-                                                backdrop: home.stripOpacity
-                                                onOpened: home.openSession(String(modelData.id))
-                                            }
+                                    }
+
+                                    // One word, in a column of its own, and when it last moved.
+                                    Column {
+                                        id: status
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: home.s1
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: home.statusWidth
+                                        spacing: 2
+                                        Text {
+                                            width: parent.width
+                                            text: home.statusText(one.token)
+                                            color: home.statusColor(one.token)
+                                            font.family: Kirigami.Theme.defaultFont.family
+                                            font.pointSize: Kirigami.Theme.defaultFont.pointSize
+                                            font.weight: one.token === "needs" || one.token === "error" ? Font.DemiBold : Font.Normal
+                                            elide: Text.ElideRight
+                                        }
+                                        Text {
+                                            width: parent.width
+                                            text: one.session && one.session.lastActivity
+                                                  ? Logic.agoText(one.session.lastActivity, home.nowMs) : ""
+                                            color: Kirigami.Theme.textColor
+                                            opacity: 0.6
+                                            font.family: "monospace"
+                                            font.pixelSize: home.monoSize
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+
+                                    HoverHandler { id: faceHover; cursorShape: Qt.PointingHandCursor }
+                                    TapHandler { onTapped: home.openSession(one.sid) }
+                                    Accessible.role: Accessible.Button
+                                    Accessible.name: i18n("%1, %2", one.title !== "" ? one.title : one.harness,
+                                                          home.statusText(one.token))
+                                }
+
+                                // What it asks, in place, under its own row.
+                                Repeater {
+                                    model: one.asks
+                                    Item {
+                                        id: slot
+                                        required property var modelData
+                                        required property int index
+                                        width: column.width
+                                        height: card.implicitHeight + home.s3
+
+                                        RequestCard {
+                                            id: card
+                                            x: home.indent + home.s1
+                                            width: slot.width - x - home.s1
+                                            embedded: true
+                                            request: slot.modelData
+                                            session: one.session
+                                            queueIndex: slot.index
                                         }
                                     }
                                 }
@@ -640,65 +711,91 @@ Item {
                 }
 
                 PlasmaComponents.Label {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    y: Kirigami.Units.gridUnit * 2
+                    x: home.s1
+                    y: home.s4
+                    width: list.room - home.s2
                     visible: home.daemon !== null && home.daemon.registered && ids.count === 0
-                    text: home.current !== null && home.current.machine.reachable === false
-                          ? i18n("This machine cannot be reached · last seen %1", Logic.agoText(home.current.machine.lastSeen, Date.now()))
-                          : i18n("No sessions here")
+                             && home.strays.length === 0
+                    text: home.unreachable
+                          ? i18n("This machine cannot be reached. Last seen %1.",
+                                 Logic.agoText(home.current.machine.lastSeen, home.nowMs))
+                          : i18n("No sessions here.")
+                    wrapMode: Text.Wrap
                     opacity: 0.6
                 }
-            }
         }
 
-        // ── How much of each AI plan is spent ───────────────────────────────
-        RowLayout {
-            id: usageRow
+        // ── Under the list: plan usage when it did not fit above, and storage ──
+        ColumnLayout {
+            id: footer
             Layout.fillWidth: true
-            visible: usage.visible
-            spacing: Kirigami.Units.largeSpacing
+            spacing: 0
+            visible: usageBelow.visible || storageRow.visible
 
-            UsageGauge {
-                id: usage
+            Rectangle {
                 Layout.fillWidth: true
+                implicitHeight: 1
+                color: home.line
+            }
+            UsageGauge {
+                id: usageBelow
+                Layout.fillWidth: true
+                Layout.topMargin: home.s2
+                Layout.bottomMargin: storageRow.visible ? 0 : home.s1
+                visible: usageBelow.rows.length > 0 && !usageInline.fits
                 plans: home.daemon !== null ? home.daemon.usagePlans : []
             }
-        }
+            // Storage: each provider and how it is doing. It wraps, so a narrow
+            // dashboard is never pushed wider by it.
+            Item {
+                id: storageRow
+                Layout.fillWidth: true
+                Layout.topMargin: home.s1
+                implicitHeight: Math.max(providers.implicitHeight, refresh.implicitHeight)
+                visible: home.daemon !== null && home.daemon.storageAvailable
 
-        // ── Storage, in one line ────────────────────────────────────────────
-        RowLayout {
-            Layout.fillWidth: true
-            visible: home.daemon !== null && home.daemon.storageAvailable
-            spacing: Kirigami.Units.largeSpacing
+                Flow {
+                    id: providers
+                    anchors.left: parent.left
+                    anchors.right: refresh.left
+                    anchors.rightMargin: home.s2
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: home.s4
 
-            Repeater {
-                model: home.daemon !== null ? home.daemon.storageProviders : []
-                RowLayout {
-                    required property var modelData
-                    spacing: Kirigami.Units.smallSpacing
-                    StateDot { token: Drop.providerToken(String(modelData.state || "")) }
-                    PlasmaComponents.Label {
-                        text: String(modelData.label || modelData.id || "") + " · " + Drop.providerNote(modelData)
-                        font: Kirigami.Theme.smallFont
-                        opacity: 0.7
+                    Repeater {
+                        model: home.daemon !== null ? home.daemon.storageProviders : []
+                        Row {
+                            id: provider
+                            required property var modelData
+                            spacing: home.s1
+                            StateDot {
+                                token: Drop.providerToken(String(provider.modelData.state || ""))
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                            PlasmaComponents.Label {
+                                text: String(provider.modelData.label || provider.modelData.id || "")
+                                font: Kirigami.Theme.smallFont
+                            }
+                            PlasmaComponents.Label {
+                                text: Drop.providerNote(provider.modelData)
+                                font: Kirigami.Theme.smallFont
+                                opacity: 0.6
+                            }
+                        }
                     }
                 }
-            }
-            Item { Layout.fillWidth: true }
-            PlasmaComponents.Label {
-                visible: home.daemon !== null && home.daemon.recentFiles.length > 0
-                text: home.daemon !== null && home.daemon.recentFiles.length > 0
-                      ? i18n("Latest: %1", Drop.basename(String(home.daemon.recentFiles[0].path || ""))) : ""
-                font: Kirigami.Theme.smallFont
-                opacity: 0.6
-                elide: Text.ElideMiddle
-                Layout.maximumWidth: Kirigami.Units.gridUnit * 16
-            }
-            PlasmaComponents.ToolButton {
-                icon.name: "view-refresh"
-                text: i18n("Refresh")
-                display: PlasmaComponents.AbstractButton.IconOnly
-                onClicked: home.daemon.loadStorage()
+                PlasmaComponents.ToolButton {
+                    id: refresh
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    icon.name: "view-refresh"
+                    text: i18n("Refresh storage")
+                    display: PlasmaComponents.AbstractButton.IconOnly
+                    onClicked: home.daemon.loadStorage()
+                    PlasmaComponents.ToolTip.text: text
+                    PlasmaComponents.ToolTip.visible: hovered
+                    PlasmaComponents.ToolTip.delay: 500
+                }
             }
         }
     }

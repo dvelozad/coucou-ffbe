@@ -27,7 +27,6 @@ import org.kde.notification
 import "../code/logic.js" as Logic
 import "../code/approvals.js" as Approvals
 import "../code/anim.js" as Anim
-import "../code/actor.js" as Actor
 import "../code/drop.js" as Drop
 import "../code/voice.js" as Voice
 
@@ -41,6 +40,99 @@ PlasmoidItem {
 
     property bool pinned: Plasmoid.configuration.pinned
     hideOnWindowDeactivate: !root.pinned
+
+    // ── Open and closed ──────────────────────────────────────────────────────
+    // In a panel the dashboard is a drawer on a screen edge (unless the user
+    // chose the popup); on the desktop or in a window of its own it is the
+    // popup, which is all Plasma offers there.
+    readonly property bool inPanel: Plasmoid.formFactor === PlasmaCore.Types.Horizontal
+                                    || Plasmoid.formFactor === PlasmaCore.Types.Vertical
+    readonly property bool drawerMode: root.inPanel && Plasmoid.configuration.openAs !== "popup"
+    property bool drawerOpen: false
+    property bool drawerMade: false
+    // False when the dashboard opened on its own for a request: it then takes
+    // no keyboard focus, so nothing typed elsewhere can land on a card.
+    property bool openedByHand: true
+    readonly property string drawerSide: Plasmoid.configuration.drawerSide === "right" ? "right" : "left"
+    readonly property int drawerWidth: {
+        const least = Kirigami.Units.gridUnit * 22, most = Kirigami.Units.gridUnit * 60;
+        const set = Number(Plasmoid.configuration.drawerWidth) || 0;
+        return Math.round(set > 0 ? Math.max(least, Math.min(most, set)) : Kirigami.Units.gridUnit * 24);
+    }
+    readonly property bool open: root.drawerMode ? root.drawerOpen : root.expanded
+
+    /**
+     * Opens the dashboard. `edge` is the screen edge that asked ("" when it was
+     * not an edge): a left or right one moves the drawer to that side, and the
+     * side is remembered.
+     */
+    function show(edge) {
+        if (!root.drawerMode) {
+            root.expanded = true;
+            return;
+        }
+        const side = Logic.drawerSide(edge);
+        if (side !== "" && side !== root.drawerSide && !root.drawerOpen)
+            Plasmoid.configuration.drawerSide = side;
+        root.openedByHand = true;
+        root.drawerMade = true;
+        root.drawerOpen = true;
+    }
+
+    /** Opens it for a request that arrived, without taking the keyboard. */
+    function showForRequest() {
+        if (!root.drawerMode) {
+            root.expanded = true;
+            return;
+        }
+        if (root.drawerOpen)
+            return;
+        root.openedByHand = false;
+        root.drawerMade = true;
+        root.drawerOpen = true;
+    }
+
+    // When the drawer last closed, to tell one click from two (see toggle).
+    property real closedAtMs: 0
+
+    function hide() {
+        if (root.drawerMode) {
+            if (root.drawerOpen)
+                root.closedAtMs = Date.now();
+            root.drawerOpen = false;
+        } else {
+            root.expanded = false;
+        }
+    }
+
+    /**
+     * Open if closed, closed if open. A click on the panel's icon while the
+     * drawer is open first takes the focus from it, which closes it; the same
+     * click must not open it again a moment later.
+     */
+    function toggle(edge) {
+        if (root.open)
+            root.hide();
+        else if (!root.drawerMode || Date.now() - root.closedAtMs > 350)
+            root.show(edge);
+    }
+
+    // The panel's shortcut and Plasma's own "activate" open the drawer, not the popup.
+    activationTogglesExpanded: !root.drawerMode
+    Plasmoid.onActivated: {
+        if (root.drawerMode)
+            root.toggle("");
+    }
+    onExpandedChanged: {
+        if (root.drawerMode && root.expanded) {
+            root.expanded = false;
+            root.show("");
+        }
+    }
+    onDrawerModeChanged: {
+        if (!root.drawerMode)
+            root.drawerOpen = false;
+    }
 
     property string page: "home"
     property string detailId: ""
@@ -145,7 +237,7 @@ PlasmoidItem {
     readonly property bool desktopWanted: Plasmoid.configuration.desktopCompanion
     // The desktop companion never covers the popup, so it can never cover a
     // request card either.
-    readonly property bool desktopShown: root.desktopWanted && !root.expanded
+    readonly property bool desktopShown: root.desktopWanted && !root.open
 
     /**
      * The QScreen the panel is on, for the layer-shell window. Only the panel
@@ -166,7 +258,7 @@ PlasmoidItem {
         if (!daemon.registered)
             return i18n("Coucou is not running");
         if (daemon.summary.waiting > 0)
-            return i18n("%1 waiting on you · %2 sessions", daemon.summary.waiting,
+            return i18n("%1 waiting on you, %2 sessions", daemon.summary.waiting,
                         daemon.summary.total);
         return i18n("%1 sessions", daemon.summary.total);
     }
@@ -254,7 +346,7 @@ PlasmoidItem {
             return;
         root.addDroppedFiles(paths);
         root.page = "drop";
-        root.expanded = true;
+        root.show("");
         daemon.note({ ev: "drop", files: paths.length });
     }
 
@@ -319,11 +411,11 @@ PlasmoidItem {
         function onFilesOffered(paths) {
             root.addDroppedFiles(paths);
             root.page = "drop";
-            root.expanded = true;
+            root.show("");
         }
         // The screen edge is a toggle, like Overview's: reach it again to close.
         function onRevealAsked(edge) {
-            root.expanded = !root.expanded;
+            root.toggle(String(edge));
         }
         function onRequestArrived(request) {
             root.handleRequest(request);
@@ -348,6 +440,11 @@ PlasmoidItem {
         // The cards that are on screen, as ids: the scenario tests use this to
         // see a card leave on Resolved without depending on delegate reuse.
         function onRequestsChanged() {
+            // A drawer that opened by itself for a request, and that the user
+            // never touched, goes away with the last request.
+            if (root.drawerMode && root.drawerOpen && !root.openedByHand
+                    && daemon.requests.length === 0 && !root.pinned)
+                root.drawerOpen = false;
             const ids = [];
             for (let i = 0; i < daemon.requests.length; ++i)
                 ids.push(String(daemon.requests[i].id));
@@ -372,7 +469,7 @@ PlasmoidItem {
     function handleRequest(request) {
         root.asleep = false;
         root.page = "home";
-        root.expanded = true;
+        root.showForRequest();
         sounds.play("request");
         const id = request && request.id ? String(request.id) : "";
         notifyTimer.restart();
@@ -385,7 +482,7 @@ PlasmoidItem {
         id: notifyTimer
         interval: 700
         onTriggered: {
-            if (root.expanded && root.page === "home")
+            if (root.open && root.page === "home")
                 return;
             if (root.pendingNotify !== "" && root.alertedFor[root.pendingNotify] === true)
                 return;
@@ -409,7 +506,7 @@ PlasmoidItem {
                 label: i18n("Open")
                 onActivated: {
                     root.page = "home";
-                    root.expanded = true;
+                    root.show("");
                 }
             }
         ]
@@ -446,7 +543,7 @@ PlasmoidItem {
             width: compactRow.implicitWidth + Kirigami.Units.smallSpacing * 2
             height: parent.height
             hoverEnabled: true
-            onClicked: root.expanded = !root.expanded
+            onClicked: root.toggle("")
         }
 
         // A file dragged up to the strip: it lights, and after a short hover
@@ -473,45 +570,28 @@ PlasmoidItem {
             interval: 350
             onTriggered: {
                 root.page = "drop";
-                root.expanded = true;
+                root.show("");
             }
         }
 
-        // The light: a gold line along the panel's lower edge, brightest under
-        // the pointer's way in, and a soft wash above it.
+        // While a file is held over the strip: a line along the panel's lower
+        // edge in the highlight colour, and what to do, in words.
         Rectangle {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            height: 2.5
-            radius: 1.25
-            opacity: root.dragOver ? 1 : 0
-            Behavior on opacity { OpacityAnimator { duration: 140 } }
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0; color: Qt.alpha("#f5c542", 0) }
-                GradientStop { position: 0.5; color: "#f5c542" }
-                GradientStop { position: 1; color: Qt.alpha("#f5c542", 0) }
-            }
-        }
-        Rectangle {
-            anchors.fill: parent
-            opacity: root.dragOver ? 1 : 0
-            Behavior on opacity { OpacityAnimator { duration: 140 } }
-            gradient: Gradient {
-                GradientStop { position: 0; color: Qt.alpha("#f5c542", 0) }
-                GradientStop { position: 1; color: Qt.alpha("#f5c542", 0.18) }
-            }
+            height: 2
+            visible: root.dragOver
+            color: Kirigami.Theme.highlightColor
         }
         Text {
             visible: strip.wide && root.dragOver
             anchors.left: compactRow.right
             anchors.leftMargin: Kirigami.Units.largeSpacing
             anchors.verticalCenter: parent.verticalCenter
-            text: i18n("Drop it here, kupo!")
-            color: "#f5c542"
-            font.pixelSize: Math.round(parent.height * 0.42)
-            font.weight: Font.DemiBold
+            text: i18n("Drop files here")
+            color: Kirigami.Theme.textColor
+            font: Kirigami.Theme.defaultFont
         }
 
         RowLayout {
@@ -612,9 +692,367 @@ PlasmoidItem {
         }
     }
 
-    // ── The popup ────────────────────────────────────────────────────────────
+    // ── The dashboard's body ─────────────────────────────────────────────────
+    // The same body is shown in the drawer or in the panel's popup: a row of
+    // tabs, the notices, and the page on show.
+    Component {
+        id: dashboard
+
+        Item {
+            id: body
+
+            // Room around the content (the popup has its own; the drawer has none).
+            property real padding: 0
+            // The page's height when the host decides it (the popup, which
+            // glides to it); -1 lets the page fill the room there is.
+            property real pageHeight: -1
+            // True when the host shows a new page itself, once it has made room.
+            property bool hostReveals: false
+            // How tall the page on show wants to be; 0 when it does not say.
+            readonly property real wants: pageHost.wants
+            // How tall the page's room is now.
+            readonly property real pageRoom: pageHost.height
+
+            signal pageSwitched()
+
+            /** Lets a page that was just switched to be seen. */
+            function reveal() {
+                if (pageBody.opacity < 1)
+                    arrive.start();
+            }
+
+            // A file dragged anywhere on the body opens the sheet.
+            DropArea {
+                anchors.fill: parent
+                onDropped: function (drop) {
+                    root.takeDrop(drop.urls);
+                }
+            }
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.leftMargin: body.padding
+                anchors.rightMargin: body.padding
+                anchors.bottomMargin: body.padding
+                spacing: 0
+
+                // ── The pages, as marks; the page on show is underlined ──────
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 0
+
+                    NavButton {
+                        mark: "home"
+                        name: i18n("Home")
+                        current: root.page === "home" || root.page === "detail"
+                        badge: daemon.summary ? Number(daemon.summary.waiting || 0) : 0
+                        onChosen: root.page = "home"
+                    }
+                    // Hidden when the daemon says it does not serve Chat1: no
+                    // button that opens a page the daemon cannot fill.
+                    NavButton {
+                        mark: "chat"
+                        name: i18n("Chat")
+                        visible: daemon.chatState === "ok"
+                        current: root.page === "chat"
+                        onChosen: root.page = "chat"
+                    }
+                    NavButton {
+                        mark: "drop"
+                        name: i18n("Drop files")
+                        current: root.page === "drop"
+                        badge: root.droppedFiles.length
+                        onChosen: root.page = "drop"
+                    }
+                    NavButton {
+                        mark: "new"
+                        name: i18n("New session")
+                        current: root.page === "new"
+                        onChosen: root.page = "new"
+                    }
+                    // Hidden once the daemon says it does not serve Lab1;
+                    // shown before the first read, which is what finds out.
+                    NavButton {
+                        mark: "lab"
+                        name: i18n("Mission Control")
+                        visible: daemon.labState !== "absent"
+                        current: root.page === "lab"
+                        onChosen: root.page = "lab"
+                    }
+                    NavButton {
+                        mark: "recap"
+                        name: i18n("Recap")
+                        current: root.page === "recap"
+                        onChosen: root.page = "recap"
+                    }
+                    NavButton {
+                        mark: "links"
+                        name: i18n("Integrations")
+                        current: root.page === "links"
+                        onChosen: root.page = "links"
+                    }
+                    NavButton {
+                        mark: "voice"
+                        name: i18n("Voice")
+                        visible: daemon.voiceAvailable
+                        current: root.page === "voice"
+                        onChosen: root.page = "voice"
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    PlasmaComponents.Label {
+                        visible: daemon.voiceAvailable && root.voicePhase !== "idle"
+                        text: root.voicePhase === "recording" ? i18n("Recording")
+                                                              : i18n("Transcribing")
+                        color: Kirigami.Theme.negativeTextColor
+                        font: Kirigami.Theme.smallFont
+                    }
+                    // Dictation into the chat or the session that is open: the
+                    // button is there only where the text has somewhere to land.
+                    PlasmaComponents.ToolButton {
+                        visible: daemon.voiceAvailable
+                                 && (root.voicePhase !== "idle" || root.dictationTarget !== "")
+                        icon.name: root.voicePhase === "idle" ? "audio-input-microphone"
+                                                             : "media-playback-stop"
+                        text: root.voicePhase !== "idle" ? i18n("Stop dictation") : i18n("Dictate")
+                        display: PlasmaComponents.AbstractButton.IconOnly
+                        // While transcribing there is nothing to stop; the result
+                        // arrives on its own.
+                        enabled: root.voicePhase !== "transcribing"
+                        onClicked: daemon.toggleDictation(root.dictationTarget)
+                        PlasmaComponents.ToolTip.text: text
+                        PlasmaComponents.ToolTip.visible: hovered
+                        PlasmaComponents.ToolTip.delay: 400
+                    }
+                    NavButton {
+                        id: moreButton
+                        mark: "more"
+                        name: i18n("More")
+                        onChosen: moreMenu.popup(moreButton, 0, moreButton.height)
+
+                        Controls.Menu {
+                            id: moreMenu
+
+                            Controls.MenuItem {
+                                text: i18n("Keep open")
+                                checkable: true
+                                checked: root.pinned
+                                onTriggered: Plasmoid.configuration.pinned = !Plasmoid.configuration.pinned
+                            }
+                            Controls.MenuItem {
+                                text: i18n("Sound")
+                                checkable: true
+                                checked: !Plasmoid.configuration.muted
+                                onTriggered: Plasmoid.configuration.muted = !Plasmoid.configuration.muted
+                            }
+                            // The desktop companion, off by default (a switch, remembered).
+                            Controls.MenuItem {
+                                text: i18n("Walk on the desktop")
+                                checkable: true
+                                checked: Plasmoid.configuration.desktopCompanion
+                                onTriggered: {
+                                    Plasmoid.configuration.desktopCompanion = !Plasmoid.configuration.desktopCompanion;
+                                    daemon.note({ ev: "desktop_window", on: Plasmoid.configuration.desktopCompanion });
+                                }
+                            }
+                            Controls.MenuSeparator {}
+                            Controls.MenuItem {
+                                text: i18n("Settings…")
+                                onTriggered: Plasmoid.internalAction("configure").trigger()
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.bottomMargin: Kirigami.Units.smallSpacing * 2
+                    implicitHeight: 1
+                    color: Qt.alpha(Kirigami.Theme.textColor, 0.14)
+                }
+
+                // A share link exists only after the user clicked; say plainly that
+                // it can be opened by others, and show it so it can be copied again.
+                Notice {
+                    Layout.fillWidth: true
+                    Layout.bottomMargin: Kirigami.Units.smallSpacing * 2
+                    visible: root.shareNotice
+                    kind: "info"
+                    text: i18n("Link copied. Anyone with the link may be able to open this file.")
+                    actionText: i18n("Copy again")
+                    onActionTriggered: root.copyText(root.shareUrl)
+                }
+
+                // The outcome of "Always allow…", kept outside the card: the card
+                // closes as soon as the daemon resolves the request.
+                Notice {
+                    Layout.fillWidth: true
+                    Layout.bottomMargin: Kirigami.Units.smallSpacing * 2
+                    visible: root.ruleNotice !== ""
+                    kind: root.ruleNoticeKind
+                    text: root.ruleNotice
+                }
+
+                Notice {
+                    Layout.fillWidth: true
+                    Layout.bottomMargin: Kirigami.Units.smallSpacing * 2
+                    visible: daemon.voiceNotice === "hex-missing"
+                    kind: "warning"
+                    text: i18n("Hex is not running, so dictation is unavailable.")
+                    actionText: i18n("Open Hex")
+                    onActionTriggered: daemon.openHex()
+                }
+
+                Notice {
+                    Layout.fillWidth: true
+                    Layout.bottomMargin: Kirigami.Units.smallSpacing * 2
+                    visible: daemon.voiceNotice === "no-target"
+                    kind: "info"
+                    text: i18n("Open a chat or a session first; the dictation goes there.")
+                }
+
+                Notice {
+                    Layout.fillWidth: true
+                    Layout.bottomMargin: Kirigami.Units.smallSpacing * 2
+                    visible: daemon.voiceError !== ""
+                    kind: "error"
+                    text: daemon.voiceError
+                }
+
+                Item {
+                    id: pageHost
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+
+                    readonly property var shown: root.page === "home" ? homeLoader.item
+                                               : root.page === "detail" ? detailLoader.item
+                                               : root.page === "new" ? newLoader.item
+                                               : root.page === "chat" ? chatLoader.item
+                                               : root.page === "drop" ? dropLoader.item
+                                               : root.page === "lab" ? labLoader.item
+                                               : root.page === "recap" ? recapLoader.item
+                                               : root.page === "links" ? linksLoader.item
+                                               : voiceLoader.item
+                    readonly property real wants: pageHost.shown && pageHost.shown.wantedHeight !== undefined
+                                                  ? Number(pageHost.shown.wantedHeight) : 0
+                    // A new page is unseen for a moment, then fades in (opacity
+                    // only): in the popup once the frame has made room for it.
+                    onShownChanged: {
+                        if (root.animationLevel !== "off") {
+                            arrive.stop();
+                            pageBody.opacity = 0;
+                        }
+                        body.pageSwitched();
+                        if (!body.hostReveals)
+                            Qt.callLater(body.reveal);
+                    }
+                    clip: true
+
+                    // The page is laid out at the height it will end at, from
+                    // the first frame: it never reflows while the popup moves.
+                    Item {
+                        id: pageBody
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        height: body.pageHeight >= 0 ? body.pageHeight : parent.height
+
+                        OpacityAnimator { id: arrive; target: pageBody; to: 1; duration: 160; easing.type: Easing.OutCubic }
+
+                        Loader {
+                            id: homeLoader
+                            anchors.fill: parent
+                            active: root.page === "home"
+                            sourceComponent: homePage
+                        }
+                        Loader {
+                            id: detailLoader
+                            anchors.fill: parent
+                            active: root.page === "detail"
+                            sourceComponent: detailPage
+                        }
+                        Loader {
+                            id: newLoader
+                            anchors.fill: parent
+                            active: root.page === "new"
+                            sourceComponent: newSessionPage
+                        }
+                        Loader {
+                            id: chatLoader
+                            anchors.fill: parent
+                            active: root.page === "chat"
+                            sourceComponent: chatPage
+                        }
+                        Loader {
+                            id: dropLoader
+                            anchors.fill: parent
+                            active: root.page === "drop"
+                            sourceComponent: dropPage
+                        }
+                        Loader {
+                            id: voiceLoader
+                            anchors.fill: parent
+                            active: root.page === "voice"
+                            sourceComponent: voicePage
+                        }
+                        Loader {
+                            id: labLoader
+                            anchors.fill: parent
+                            active: root.page === "lab"
+                            sourceComponent: labPage
+                        }
+                        Loader {
+                            id: recapLoader
+                            anchors.fill: parent
+                            active: root.page === "recap"
+                            sourceComponent: recapPage
+                        }
+                        Loader {
+                            id: linksLoader
+                            anchors.fill: parent
+                            active: root.page === "links"
+                            sourceComponent: linksPage
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── The drawer on a screen edge ──────────────────────────────────────────
+    // Made the first time it is opened, then kept: opening it again costs nothing.
+    Loader {
+        active: root.drawerMode && root.drawerMade
+        sourceComponent: Component {
+            Drawer {
+                visible: root.drawerOpen
+                side: root.drawerSide
+                pinned: root.pinned
+                takesFocus: root.openedByHand
+                width: root.drawerWidth
+                onCloseAsked: root.hide()
+                // Clicked or typed into: from here on it is the user's, and it
+                // closes when they go elsewhere rather than with the last request.
+                onTaken: root.openedByHand = true
+                onWidthPicked: function (picked) { Plasmoid.configuration.drawerWidth = picked }
+
+                Loader {
+                    anchors.fill: parent
+                    sourceComponent: dashboard
+                    onLoaded: item.padding = Kirigami.Units.smallSpacing * 3
+                }
+            }
+        }
+    }
+
+    // ── The popup under the panel ────────────────────────────────────────────
+    // What Plasma shows when the widget is not a drawer: a widget on the
+    // desktop, a window of its own, or a panel widget set to open as a popup.
     fullRepresentation: PlasmaExtras.Representation {
         id: popup
+
+        readonly property var body: bodyLoader.item
 
         // The popup's own background is Plasma's (the theme's dialog frame, with
         // the compositor's blur behind it). It is the window's first item: fading
@@ -646,7 +1084,7 @@ PlasmoidItem {
 
         // ── As tall as the page needs ────────────────────────────────────────
         // Each page says how tall its content is (`wantedHeight`); the popup
-        // takes that plus its own header and banners, between a floor and what
+        // takes that plus its own tabs and notices, between a floor and what
         // the screen allows.
         //
         // Resizing a popup window frame by frame stutters (the shell lays it out
@@ -668,8 +1106,8 @@ PlasmoidItem {
         property real shown: tall
         // How much of the window is not drawn right now.
         readonly property real spare: popup.glides ? Math.max(0, popup.tall - popup.shown) : 0
-        // What is around the page inside the popup (header, cards, notices).
-        readonly property real chrome: Math.max(0, popup.height - popup.spare - pageHost.height)
+        // What is around the page inside the popup (tabs, notices, padding).
+        readonly property real chrome: Math.max(0, popup.height - popup.spare - (popup.body ? popup.body.pageRoom : 0))
         bottomPadding: popup.spare
 
         property var frameItem: null
@@ -730,13 +1168,14 @@ PlasmoidItem {
             anchors.bottom: parent.bottom
             height: popup.spare
             visible: popup.spare > 1
-            onClicked: root.expanded = false
+            onClicked: root.hide()
         }
         property real goal: tall
         function fit() {
             if (!popup.autoHeight)
                 return;
-            const wants = pageHost.wants > 0 ? pageHost.wants : Kirigami.Units.gridUnit * 38;
+            const asked = popup.body ? popup.body.wants : 0;
+            const wants = asked > 0 ? asked : Kirigami.Units.gridUnit * 38;
             const next = Math.round(Math.max(popup.floorHeight, Math.min(popup.ceilingHeight, popup.chrome + wants)));
             // Small changes (a line more or less) are not worth moving for.
             if (Math.abs(next - popup.goal) < Kirigami.Units.gridUnit * 1.2 && next !== popup.floorHeight && next !== popup.ceilingHeight)
@@ -766,11 +1205,28 @@ PlasmoidItem {
         // A new page: fit to it, and let it be seen as the frame starts to move.
         function fitPage() {
             popup.fit();
-            if (pageBody.opacity < 1)
-                arrive.start();
+            if (popup.body)
+                popup.body.reveal();
         }
         // A pause, so a page that is still filling in settles before anything moves.
         Timer { id: fitSoon; interval: 140; onTriggered: popup.fit() }
+
+        // A page that only changed its mind about its height waits a moment (it
+        // may still be filling in); a new page is fitted at once.
+        Connections {
+            target: popup.body
+            function onWantsChanged() { fitSoon.restart() }
+            function onPageSwitched() {
+                fitSoon.stop();
+                Qt.callLater(popup.fitPage);
+            }
+        }
+        Binding {
+            target: popup.body
+            property: "pageHeight"
+            value: popup.autoHeight ? Math.max(1, popup.goal - popup.chrome) : -1
+            when: popup.body !== null
+        }
 
         Layout.minimumWidth: Kirigami.Units.gridUnit * 24
         Layout.minimumHeight: popup.autoHeight ? popup.tall : Kirigami.Units.gridUnit * 26
@@ -779,346 +1235,13 @@ PlasmoidItem {
         Layout.maximumWidth: Kirigami.Units.gridUnit * 60
         Layout.maximumHeight: popup.autoHeight ? popup.tall : Kirigami.Units.gridUnit * 60
 
-        header: PlasmaExtras.PlasmoidHeading {
-            contentItem: RowLayout {
-                spacing: Kirigami.Units.smallSpacing
-
-                NavButton {
-                    mark: "home"
-                    name: i18n("Home")
-                    current: root.page === "home" || root.page === "detail"
-                    badge: daemon.summary ? Number(daemon.summary.waiting || 0) : 0
-                    onChosen: root.page = "home"
-                }
-                NavButton {
-                    mark: "lab"
-                    name: i18n("Mission Control")
-                    // Hidden once the daemon says it does not serve Lab1;
-                    // shown before the first read, which is what finds out.
-                    visible: daemon.labState !== "absent"
-                    current: root.page === "lab"
-                    onChosen: root.page = "lab"
-                }
-                // Hidden when the daemon says it does not serve Chat1: no
-                // button that opens a page the daemon cannot fill.
-                NavButton {
-                    mark: "chat"
-                    name: i18n("Chat")
-                    visible: daemon.chatState === "ok"
-                    current: root.page === "chat"
-                    onChosen: root.page = "chat"
-                }
-                NavButton {
-                    mark: "drop"
-                    name: i18n("Drop files")
-                    current: root.page === "drop"
-                    badge: root.droppedFiles.length
-                    onChosen: root.page = "drop"
-                }
-                NavButton {
-                    mark: "new"
-                    name: i18n("New session")
-                    current: root.page === "new"
-                    onChosen: root.page = "new"
-                }
-                NavButton {
-                    mark: "recap"
-                    name: i18n("Recap")
-                    current: root.page === "recap"
-                    onChosen: root.page = "recap"
-                }
-                NavButton {
-                    mark: "links"
-                    name: i18n("Integrations")
-                    current: root.page === "links"
-                    onChosen: root.page = "links"
-                }
-
-                // Dictation into the chat or the session that is open; the
-                // button is only live where the text has somewhere to land.
-                PlasmaComponents.ToolButton {
-                    id: micButton
-                    visible: daemon.voiceAvailable
-                    icon.name: root.voicePhase === "idle" ? "audio-input-microphone"
-                                                         : "media-playback-stop"
-                    text: root.voicePhase !== "idle" ? i18n("Stop dictation")
-                          : (root.dictationTarget === ""
-                             ? i18n("Open a chat or a session to dictate into it")
-                             : i18n("Dictate"))
-                    display: PlasmaComponents.AbstractButton.IconOnly
-                    // While transcribing there is nothing to stop; the result
-                    // arrives on its own.
-                    enabled: root.voicePhase === "recording"
-                             || (root.voicePhase !== "transcribing"
-                                 && root.dictationTarget !== "")
-                    onClicked: daemon.toggleDictation(root.dictationTarget)
-                }
-                PlasmaComponents.Label {
-                    visible: daemon.voiceAvailable && root.voicePhase !== "idle"
-                    text: root.voicePhase === "recording" ? i18n("Recording…")
-                                                          : i18n("Transcribing…")
-                    color: Kirigami.Theme.negativeTextColor
-                }
-
-                Item { Layout.fillWidth: true }
-
-                // The desktop companion, off by default (a switch, remembered).
-                PlasmaComponents.ToolButton {
-                    icon.name: "go-jump"
-                    text: i18n("Walk on the desktop")
-                    checkable: true
-                    checked: Plasmoid.configuration.desktopCompanion
-                    display: PlasmaComponents.AbstractButton.IconOnly
-                    onClicked: {
-                        Plasmoid.configuration.desktopCompanion = checked;
-                        daemon.note({ ev: "desktop_window", on: checked });
-                    }
-                }
-                PlasmaComponents.ToolButton {
-                    icon.name: Plasmoid.configuration.muted ? "audio-volume-muted" : "audio-volume-high"
-                    text: Plasmoid.configuration.muted ? i18n("Sound off") : i18n("Sound on")
-                    display: PlasmaComponents.AbstractButton.IconOnly
-                    onClicked: Plasmoid.configuration.muted = !Plasmoid.configuration.muted
-                }
-                PlasmaComponents.ToolButton {
-                    icon.name: "window-pin"
-                    text: root.pinned ? i18n("Unpin") : i18n("Keep open")
-                    checkable: true
-                    checked: root.pinned
-                    display: PlasmaComponents.AbstractButton.IconOnly
-                    onClicked: Plasmoid.configuration.pinned = !Plasmoid.configuration.pinned
-                }
-                PlasmaComponents.ToolButton {
-                    icon.name: "configure"
-                    text: i18n("Settings")
-                    display: PlasmaComponents.AbstractButton.IconOnly
-                    onClicked: Plasmoid.internalAction("configure").trigger()
-                }
-                PlasmaComponents.ToolButton {
-                    icon.name: "application-menu"
-                    text: i18n("More")
-                    visible: daemon.voiceAvailable
-                    display: PlasmaComponents.AbstractButton.IconOnly
-                    onClicked: moreMenu.open()
-                }
-            }
-        }
-
-        contentItem: Item {
-            // A file dragged anywhere on the popup body opens the sheet.
-            DropArea {
-                anchors.fill: parent
-                onDropped: function (drop) {
-                    root.takeDrop(drop.urls);
-                }
-            }
-
-            ColumnLayout {
-            anchors.fill: parent
-            spacing: 0
-
-            // A share link exists only after the user clicked; say plainly that
-            // it can be opened by others, and show it so it can be copied again.
-            Notice {
-                Layout.fillWidth: true
-                visible: root.shareNotice
-                kind: "info"
-                text: i18n("Link copied. Anyone with the link may be able to open this file.")
-                actionText: i18n("Copy again")
-                onActionTriggered: root.copyText(root.shareUrl)
-            }
-
-            // The outcome of "Always allow…", kept outside the card: the card
-            // closes as soon as the daemon resolves the request.
-            Notice {
-                Layout.fillWidth: true
-                visible: root.ruleNotice !== ""
-                kind: root.ruleNoticeKind
-                text: root.ruleNotice
-            }
-
-            Notice {
-                Layout.fillWidth: true
-                visible: daemon.voiceNotice === "hex-missing"
-                kind: "warning"
-                text: i18n("Hex is not running, so dictation is unavailable.")
-                actionText: i18n("Open Hex")
-                onActionTriggered: daemon.openHex()
-            }
-
-            Notice {
-                Layout.fillWidth: true
-                visible: daemon.voiceNotice === "no-target"
-                kind: "info"
-                text: i18n("Open a chat or a session first; the dictation goes there.")
-            }
-
-            Notice {
-                Layout.fillWidth: true
-                visible: daemon.voiceError !== ""
-                kind: "error"
-                text: daemon.voiceError
-            }
-
-            // Every waiting request has its own card, oldest first. All of them
-            // are on screen, so each can say Shown and each is answered on its
-            // own; the card that has waited longest owns the keyboard.
-            PlasmaComponents.ScrollView {
-                id: cardScroll
-                Layout.fillWidth: true
-                // The viewport is sized by how many cards there are, never by
-                // the cards' own height: a ScrollView whose height follows its
-                // content fights its scroll bar over the width.
-                Layout.preferredHeight: visible
-                    ? Math.min(Kirigami.Units.gridUnit * 14 * daemon.requests.length,
-                               Kirigami.Units.gridUnit * 26)
-                    : 0
-                visible: daemon.requests.length > 0
-                clip: true
-                // Cards wrap; a horizontal scroll bar here only fights the vertical one.
-                Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
-
-                Column {
-                    id: cardColumn
-                    width: cardScroll.availableWidth
-                    spacing: Kirigami.Units.smallSpacing
-
-                    Repeater {
-                        model: daemon.requests
-
-                        ApprovalCard {
-                            required property var modelData
-                            required property int index
-                            width: cardColumn.width
-                            request: modelData
-                            session: daemon.byId[modelData.session] !== undefined
-                                     ? daemon.byId[modelData.session] : null
-                            popupOpen: root.expanded && root.page === "home"
-                            queueIndex: index
-                            queueCount: daemon.requests.length
-                            keyboardCard: index === 0
-                            shownAtMs: daemon.shownAtFor(modelData.id)
-                            look: looks.look
-                            onShowed: function (requestId) { daemon.shown(requestId) }
-                            onDecision: function (requestId, decision, evidence) {
-                                daemon.decide(requestId, decision, evidence);
-                            }
-                            onAnswered: function (requestId, answers, evidence) {
-                                daemon.answer(requestId, answers, evidence);
-                            }
-                            onHandBackRequested: function (requestId) { daemon.handBack(requestId) }
-                            onAlwaysAllowRequested: function (requestId, evidence) {
-                                daemon.decideAlways(requestId, evidence, function (reply) {
-                                    root.showRuleResult(reply);
-                                });
-                            }
-                            onAnsweredText: function (requestId, text, evidence) {
-                                daemon.answerText(requestId, text, evidence);
-                            }
-                        }
-                    }
-                }
-            }
-
-            Item {
-                id: pageHost
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-
-                // How tall the page on show wants to be; 0 when it does not say.
-                readonly property var shown: root.page === "home" ? homeLoader.item
-                                           : root.page === "detail" ? detailLoader.item
-                                           : root.page === "new" ? newLoader.item
-                                           : root.page === "chat" ? chatLoader.item
-                                           : root.page === "drop" ? dropLoader.item
-                                           : root.page === "lab" ? labLoader.item
-                                           : root.page === "recap" ? recapLoader.item
-                                           : root.page === "links" ? linksLoader.item
-                                           : voiceLoader.item
-                readonly property real wants: pageHost.shown && pageHost.shown.wantedHeight !== undefined
-                                              ? Number(pageHost.shown.wantedHeight) : 0
-                // A page that only changed its mind about its height waits a moment
-                // (it may still be filling in); a new page is fitted at once, and
-                // stays unseen until the frame starts to move for it.
-                onWantsChanged: fitSoon.restart()
-                onShownChanged: {
-                    fitSoon.stop();
-                    if (root.animationLevel !== "off") {
-                        arrive.stop();
-                        pageBody.opacity = 0;
-                    }
-                    Qt.callLater(popup.fitPage);
-                }
-                clip: true
-
-                // The page itself is laid out at the height it will end at, from
-                // the first frame: the moving frame uncovers it, it never reflows
-                // on the way.
-                Item {
-                    id: pageBody
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    height: popup.autoHeight ? Math.max(1, popup.goal - popup.chrome) : parent.height
-
-                    OpacityAnimator { id: arrive; target: pageBody; to: 1; duration: 240; easing.type: Easing.OutCubic }
-
-                Loader {
-                    id: homeLoader
-                    anchors.fill: parent
-                    active: root.page === "home"
-                    sourceComponent: homePage
-                }
-                Loader {
-                    id: detailLoader
-                    anchors.fill: parent
-                    active: root.page === "detail"
-                    sourceComponent: detailPage
-                }
-                Loader {
-                    id: newLoader
-                    anchors.fill: parent
-                    active: root.page === "new"
-                    sourceComponent: newSessionPage
-                }
-                Loader {
-                    id: chatLoader
-                    anchors.fill: parent
-                    active: root.page === "chat"
-                    sourceComponent: chatPage
-                }
-                Loader {
-                    id: dropLoader
-                    anchors.fill: parent
-                    active: root.page === "drop"
-                    sourceComponent: dropPage
-                }
-                Loader {
-                    id: voiceLoader
-                    anchors.fill: parent
-                    active: root.page === "voice"
-                    sourceComponent: voicePage
-                }
-                Loader {
-                    id: labLoader
-                    anchors.fill: parent
-                    active: root.page === "lab"
-                    sourceComponent: labPage
-                }
-                Loader {
-                    id: recapLoader
-                    anchors.fill: parent
-                    active: root.page === "recap"
-                    sourceComponent: recapPage
-                }
-                Loader {
-                    id: linksLoader
-                    anchors.fill: parent
-                    active: root.page === "links"
-                    sourceComponent: linksPage
-                }
-                }
-            }
+        contentItem: Loader {
+            id: bodyLoader
+            active: !root.drawerMode
+            sourceComponent: dashboard
+            onLoaded: {
+                item.hostReveals = true;
+                Qt.callLater(popup.fitPage);
             }
         }
     }
@@ -1127,23 +1250,15 @@ PlasmoidItem {
         id: homePage
         HomePage {
             daemon: daemon
-            listStyle: Plasmoid.configuration.listStyle
             spaceFold: Plasmoid.configuration.spaceFold
-            tabLayout: Plasmoid.configuration.tabLayout
-            onOptionChosen: function (name, value) {
-                if (name === "listStyle") Plasmoid.configuration.listStyle = value;
-                if (name === "tabLayout") Plasmoid.configuration.tabLayout = value;
-            }
-            stripOpacity: Plasmoid.configuration.stripOpacity / 100
+            look: looks.look
             units: units
             animationLevel: root.animationLevel
-            playing: root.animationsAllowed && root.expanded
-            companionDir: root.companionDir
-            companionState: root.asleep ? "asleep" : Actor.stateFor(
-                root.state_ === "done" ? "done" : root.state_, null, root.state_ !== "done")
-            onCompanionPoked: { sounds.play("slap"); root.playMoodSound("poke"); }
+            playing: root.animationsAllowed && root.open
+            open: root.open && root.page === "home"
             onOpenSession: function (sessionId) { root.openSession(sessionId) }
             onStartService: daemon.startService()
+            onRuleResult: function (reply) { root.showRuleResult(reply) }
         }
     }
 
@@ -1151,13 +1266,12 @@ PlasmoidItem {
         id: detailPage
         SessionDetail {
             daemon: daemon
-            stripOpacity: Plasmoid.configuration.stripOpacity / 100
             look: looks.look
             toolLines: Plasmoid.configuration.toolLines
             sessionId: root.detailId
             units: units
             animationLevel: root.animationLevel
-            playing: root.animationsAllowed && root.expanded
+            playing: root.animationsAllowed && root.open
             onBack: root.page = "home"
             onSounded: function (kind) { sounds.play(String(kind)) }
         }
@@ -1170,7 +1284,7 @@ PlasmoidItem {
             units: units
             companionDir: root.companionDir
             animationLevel: root.animationLevel
-            playing: root.animationsAllowed && root.expanded
+            playing: root.animationsAllowed && root.open
             onBack: root.page = "home"
             onLaunched: {
                 root.page = "home";
@@ -1187,7 +1301,7 @@ PlasmoidItem {
             units: units
             companionDir: root.companionDir
             animationLevel: root.animationLevel
-            playing: root.animationsAllowed && root.expanded
+            playing: root.animationsAllowed && root.open
             onSounded: function (kind) { sounds.play(String(kind)) }
         }
     }
@@ -1199,7 +1313,7 @@ PlasmoidItem {
             units: units
             companionDir: root.companionDir
             animationLevel: root.animationLevel
-            playing: root.animationsAllowed && root.expanded
+            playing: root.animationsAllowed && root.open
             files: root.droppedFiles
             onPicked: function (paths) { root.addDroppedFiles(paths) }
             onFilesEdited: function (paths) { root.droppedFiles = paths }
@@ -1213,7 +1327,7 @@ PlasmoidItem {
         VoicePage {
             daemon: daemon
             animationLevel: root.animationLevel
-            playing: root.animationsAllowed && root.expanded
+            playing: root.animationsAllowed && root.open
             onBack: root.page = "home"
         }
     }
@@ -1239,29 +1353,15 @@ PlasmoidItem {
         }
     }
 
-    // The header's overflow menu: the Voice section lives here, out of the
-    // row of primary pages.
-    Controls.Menu {
-        id: moreMenu
-        width: Kirigami.Units.gridUnit * 14
-        x: Math.max(0, Math.round(root.width - width - Kirigami.Units.gridUnit))
-        y: Kirigami.Units.gridUnit * 2.6
-
-        Controls.MenuItem {
-            text: i18n("Voice")
-            icon.name: "audio-input-microphone"
-            enabled: daemon.voiceAvailable
-            onTriggered: root.page = "voice"
-        }
-    }
-
     function openSession(sessionId) {
         root.detailId = String(sessionId);
         root.page = "detail";
     }
 
-    onExpandedChanged: {
-        if (root.expanded) {
+    onOpenChanged: {
+        daemon.note({ ev: "dashboard", open: root.open, as: root.drawerMode ? "drawer" : "popup",
+                      side: root.drawerMode ? root.drawerSide : "", byHand: root.openedByHand });
+        if (root.open) {
             daemon.wantsTree = true;
             if (daemon.registered)
                 daemon.loadHarnesses();

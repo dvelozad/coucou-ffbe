@@ -436,3 +436,17 @@ function slap(times, nowMs) {
 
 /** The original Coucou sound for each event. */
 var SOUNDS = { request: "approval", done: "finish", error: "error", send: "send" };
+
+// ── The drawer ───────────────────────────────────────────────────────────────
+
+/**
+ * Which side of the screen a drawer opened from `edge` belongs on: "left" or
+ * "right" for an edge or corner on that side, "" for the top, the bottom or no
+ * edge at all (the drawer then stays where it was).
+ */
+function drawerSide(edge) {
+    var text = String(edge === undefined || edge === null ? "" : edge);
+    if (text === "left" || text === "top-left" || text === "bottom-left") return "left";
+    if (text === "right" || text === "top-right" || text === "bottom-right") return "right";
+    return "";
+}

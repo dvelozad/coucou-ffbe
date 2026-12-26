@@ -89,10 +89,16 @@ FocusScope {
     property string lastRequestId: ""
     property var picks: ({})
 
+    // Inside a session's row on Home: the row already names the session, so
+    // the card has no frame and no heading of its own.
+    property bool embedded: false
+    readonly property real pad: card.embedded ? 0 : Kirigami.Units.largeSpacing
+    readonly property color line: Qt.alpha(Kirigami.Theme.textColor, 0.2)
+
     visible: request !== null && popupOpen
     focus: visible
-    implicitHeight: visible ? content.implicitHeight + Kirigami.Units.smallSpacing * 3 : 0
-    implicitWidth: content.implicitWidth + Kirigami.Units.smallSpacing * 3
+    implicitHeight: visible ? content.implicitHeight + card.pad * 2 : 0
+    implicitWidth: content.implicitWidth + card.pad * 2
 
     function note(fields) {
         console.warn("COUCOU " + JSON.stringify(fields));
@@ -292,88 +298,71 @@ FocusScope {
     Rectangle {
         id: frame
         anchors.fill: parent
-        radius: Kirigami.Units.smallSpacing * 2
-        color: Kirigami.Theme.backgroundColor
-        border.width: 1
-        border.color: Kirigami.Theme.negativeTextColor
+        radius: 6
+        color: card.embedded ? "transparent" : Kirigami.Theme.backgroundColor
+        border.width: card.embedded ? 0 : 1
+        border.color: card.line
 
         ColumnLayout {
             id: content
             anchors.fill: parent
-            anchors.margins: Kirigami.Units.smallSpacing * 1.5
-            spacing: Kirigami.Units.smallSpacing
+            anchors.margins: card.pad
+            spacing: Kirigami.Units.smallSpacing * 2
 
+            // Which session asks, for a card that stands on its own.
             RowLayout {
                 Layout.fillWidth: true
-                spacing: Kirigami.Units.smallSpacing
+                visible: !card.embedded
+                spacing: Kirigami.Units.smallSpacing * 2
 
-                Kirigami.Icon {
-                    source: "dialog-warning"
-                    color: Kirigami.Theme.negativeTextColor
-                    implicitWidth: Kirigami.Units.iconSizes.smallMedium
-                    implicitHeight: implicitWidth
-                }
-
-                ColumnLayout {
+                PlasmaComponents.Label {
                     Layout.fillWidth: true
-                    spacing: 0
-
-                    PlasmaComponents.Label {
-                        Layout.fillWidth: true
-                        text: card.session && card.session.harnessLabel
-                              ? String(card.session.harnessLabel)
-                              : (card.session ? String(card.session.harness || "") : "")
-                        font.bold: true
-                        elide: Text.ElideRight
+                    text: {
+                        if (!card.session)
+                            return "";
+                        const who = String(card.session.harnessLabel || card.session.harness || "");
+                        const title = String(card.session.title || "");
+                        return who !== "" && title !== "" ? who + ", " + title : who + title;
                     }
-                    PlasmaComponents.Label {
-                        Layout.fillWidth: true
-                        text: card.session ? String(card.session.title || "") : ""
-                        opacity: 0.8
-                        elide: Text.ElideRight
-                    }
+                    textFormat: Text.PlainText
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
                 }
-
                 PlasmaComponents.Label {
                     visible: card.queueCount > 1
                     text: i18n("%1 of %2", card.queueIndex + 1, card.queueCount)
-                    opacity: 0.8
+                    opacity: 0.65
                 }
             }
 
             PlasmaComponents.Label {
                 Layout.fillWidth: true
-                text: card.isQuestion ? i18n("is asking")
-                    : card.isPlan ? i18n("has a plan")
-                    : i18n("wants to run")
-                opacity: 0.8
+                text: card.isQuestion ? i18n("Asks")
+                    : card.isPlan ? i18n("Has a plan")
+                    : card.request && String(card.request.tool || "") !== ""
+                      ? i18n("Wants to run %1", String(card.request.tool))
+                      : i18n("Wants to run")
+                textFormat: Text.PlainText
+                font: Kirigami.Theme.smallFont
+                opacity: 0.65
+                elide: Text.ElideRight
             }
 
             Rectangle {
                 Layout.fillWidth: true
                 visible: card.isPermission
-                implicitHeight: commandText.height + Kirigami.Units.smallSpacing * 2
-                radius: Kirigami.Units.smallSpacing
+                implicitHeight: commandText.height + Kirigami.Units.smallSpacing * 4
+                radius: 6
                 color: Kirigami.Theme.alternateBackgroundColor
                 border.width: 1
-                border.color: Kirigami.Theme.disabledTextColor
-
-                PlasmaComponents.Label {
-                    id: toolLabel
-                    anchors.left: parent.left
-                    anchors.top: parent.top
-                    anchors.margins: Kirigami.Units.smallSpacing
-                    text: card.request ? String(card.request.tool || "") : ""
-                    font.bold: true
-                }
+                border.color: card.line
 
                 TextEdit {
                     id: commandText
                     anchors.left: parent.left
                     anchors.right: parent.right
-                    anchors.top: toolLabel.bottom
-                    anchors.margins: Kirigami.Units.smallSpacing
-                    anchors.topMargin: Kirigami.Units.smallSpacing / 2
+                    anchors.top: parent.top
+                    anchors.margins: Kirigami.Units.smallSpacing * 2
                     // Verbatim, selectable, wrapped: what is being authorised.
                     text: card.request ? String(card.request.command || "") : ""
                     readOnly: true
@@ -382,11 +371,13 @@ FocusScope {
                     wrapMode: TextEdit.WrapAnywhere
                     textFormat: TextEdit.PlainText
                     font.family: "monospace"
+                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.72)
                     color: Kirigami.Theme.textColor
                     selectionColor: Kirigami.Theme.highlightColor
                     selectedTextColor: Kirigami.Theme.highlightedTextColor
                     height: Math.min(Math.max(contentHeight, font.pixelSize * 1.5),
                                      Kirigami.Units.gridUnit * 8)
+                    clip: true
                 }
             }
 
@@ -400,10 +391,10 @@ FocusScope {
                     Math.max(planArea.contentHeight + Kirigami.Units.smallSpacing * 2,
                              Kirigami.Units.gridUnit * 3),
                     Kirigami.Units.gridUnit * 14)
-                radius: Kirigami.Units.smallSpacing
+                radius: 6
                 color: Kirigami.Theme.alternateBackgroundColor
                 border.width: 1
-                border.color: Kirigami.Theme.disabledTextColor
+                border.color: card.line
 
                 PlasmaComponents.ScrollView {
                     anchors.fill: parent
@@ -420,7 +411,7 @@ FocusScope {
                         text: card.planHtml
                         color: Kirigami.Theme.textColor
                         background: null
-                        padding: Kirigami.Units.smallSpacing
+                        padding: Kirigami.Units.smallSpacing * 2
                         wrapMode: TextEdit.Wrap
                         selectionColor: Kirigami.Theme.highlightColor
                         selectedTextColor: Kirigami.Theme.highlightedTextColor
@@ -436,19 +427,19 @@ FocusScope {
                 objectName: "alwaysPanel"
                 Layout.fillWidth: true
                 visible: card.isPermission && card.alwaysOpen
-                implicitHeight: alwaysBox.implicitHeight + Kirigami.Units.smallSpacing * 2
-                radius: Kirigami.Units.smallSpacing
-                color: Kirigami.Theme.alternateBackgroundColor
+                implicitHeight: alwaysBox.implicitHeight + Kirigami.Units.smallSpacing * 4
+                radius: 6
+                color: "transparent"
                 border.width: 1
-                border.color: Kirigami.Theme.neutralTextColor
+                border.color: card.line
 
                 ColumnLayout {
                     id: alwaysBox
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.margins: Kirigami.Units.smallSpacing
-                    spacing: Kirigami.Units.smallSpacing
+                    anchors.margins: Kirigami.Units.smallSpacing * 2
+                    spacing: Kirigami.Units.smallSpacing * 2
 
                     PlasmaComponents.Label {
                         Layout.fillWidth: true
@@ -460,22 +451,14 @@ FocusScope {
                     PlasmaComponents.Label {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
-                        opacity: 0.75
+                        opacity: 0.65
+                        font: Kirigami.Theme.smallFont
                         text: i18n("Coucou may still refuse to remember a risky command; this request would then be allowed once, and the reason shown.")
                     }
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: Kirigami.Units.smallSpacing
+                        spacing: Kirigami.Units.smallSpacing * 2
 
-                        Item { Layout.fillWidth: true }
-
-                        CardButton {
-                            objectName: "alwaysCancelButton"
-                            text: i18n("Cancel")
-                            kind: "normal"
-                            enabled: card.armed
-                            onTapped: card.alwaysOpen = false
-                        }
                         CardButton {
                             objectName: "rememberButton"
                             text: i18n("Remember and allow")
@@ -485,6 +468,14 @@ FocusScope {
                                 card.performAlways(x, y, Logic.pointerName(pointer));
                             }
                         }
+                        CardButton {
+                            objectName: "alwaysCancelButton"
+                            text: i18n("Cancel")
+                            kind: "normal"
+                            enabled: card.armed
+                            onTapped: card.alwaysOpen = false
+                        }
+                        Item { Layout.fillWidth: true }
                     }
                 }
             }
@@ -493,7 +484,7 @@ FocusScope {
             ColumnLayout {
                 Layout.fillWidth: true
                 visible: card.isQuestion
-                spacing: Kirigami.Units.smallSpacing
+                spacing: Kirigami.Units.smallSpacing * 2
 
                 Repeater {
                     model: card.request && card.isQuestion ? card.request.questions : []
@@ -503,12 +494,13 @@ FocusScope {
                         required property var modelData
                         required property int index
                         Layout.fillWidth: true
+                        spacing: Kirigami.Units.smallSpacing
 
                         PlasmaComponents.Label {
                             Layout.fillWidth: true
                             text: String(questionBlock.modelData.question || "")
+                            textFormat: Text.PlainText
                             wrapMode: Text.Wrap
-                            font.bold: true
                         }
 
                         ColumnLayout {
@@ -544,6 +536,12 @@ FocusScope {
                                 onTapped: if (card.armed) card.toggleOther()
                             }
 
+                            PlasmaComponents.Label {
+                                visible: otherField.visible
+                                text: i18n("Your answer")
+                                font: Kirigami.Theme.smallFont
+                                opacity: 0.65
+                            }
                             PlasmaComponents.TextField {
                                 id: otherField
                                 objectName: "otherField"
@@ -551,7 +549,6 @@ FocusScope {
                                 Layout.fillWidth: true
                                 enabled: card.armed
                                 maximumLength: Approvals.MAX_ANSWER
-                                placeholderText: i18n("Type an answer the agent did not offer")
                                 text: card.otherText
                                 // The field is inside a delegate: only items in
                                 // this scope can focus it.
@@ -564,30 +561,21 @@ FocusScope {
                 }
             }
 
+            // The action that goes ahead is first; the refusal is apart, at the
+            // far end.
             RowLayout {
                 Layout.fillWidth: true
-                spacing: Kirigami.Units.smallSpacing
-
-                Item { Layout.fillWidth: true }
+                spacing: Kirigami.Units.smallSpacing * 2
 
                 CardButton {
-                    objectName: "denyButton"
+                    objectName: "allowButton"
                     visible: !card.isQuestion
-                    text: card.isPlan ? i18n("Keep planning") : i18n("Deny")
-                    kind: "destructive"
+                    text: card.isPlan ? i18n("Approve plan") : i18n("Allow")
+                    kind: "primary"
                     enabled: card.armed
                     onTapped: function (x, y, pointer) {
-                        card.perform("deny", x, y, Logic.pointerName(pointer));
+                        card.perform("allow", x, y, Logic.pointerName(pointer));
                     }
-                }
-
-                CardButton {
-                    objectName: "alwaysAllowButton"
-                    visible: card.isPermission && card.ruleMatch !== ""
-                    text: i18n("Always allow…")
-                    kind: "normal"
-                    enabled: card.armed
-                    onTapped: if (card.armed) card.alwaysOpen = !card.alwaysOpen
                 }
 
                 CardButton {
@@ -613,14 +601,12 @@ FocusScope {
                 }
 
                 CardButton {
-                    objectName: "allowButton"
-                    visible: !card.isQuestion
-                    text: card.isPlan ? i18n("Approve plan") : i18n("Allow")
-                    kind: "primary"
+                    objectName: "alwaysAllowButton"
+                    visible: card.isPermission && card.ruleMatch !== ""
+                    text: i18n("Always allow…")
+                    kind: card.alwaysOpen ? "selected" : "normal"
                     enabled: card.armed
-                    onTapped: function (x, y, pointer) {
-                        card.perform("allow", x, y, Logic.pointerName(pointer));
-                    }
+                    onTapped: if (card.armed) card.alwaysOpen = !card.alwaysOpen
                 }
 
                 CardButton {
@@ -635,13 +621,28 @@ FocusScope {
                         card.handBackRequested(card.request.id);
                     }
                 }
+
+                Item { Layout.fillWidth: true }
+
+                CardButton {
+                    objectName: "denyButton"
+                    visible: !card.isQuestion
+                    text: card.isPlan ? i18n("Keep planning") : i18n("Deny")
+                    kind: "destructive"
+                    enabled: card.armed
+                    onTapped: function (x, y, pointer) {
+                        card.perform("deny", x, y, Logic.pointerName(pointer));
+                    }
+                }
             }
 
             PlasmaComponents.Label {
                 Layout.fillWidth: true
                 visible: card.armed && card.activeFocus && card.keyboardCard && !card.isQuestion
-                text: card.isPlan ? i18n("Y approve · N keep planning") : i18n("Y allow · N deny")
-                opacity: 0.7
+                text: card.isPlan ? i18n("Press Y to approve, N to keep planning")
+                                  : i18n("Press Y to allow, N to deny")
+                font: Kirigami.Theme.smallFont
+                opacity: 0.65
             }
         }
     }

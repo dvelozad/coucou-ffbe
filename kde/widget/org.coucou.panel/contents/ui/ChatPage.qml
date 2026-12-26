@@ -1,9 +1,11 @@
 // i18n is injected by Plasma, so it is not declared in this file.
 // qmllint disable unqualified
 // Chat: the conversation with the daemon's chat interface, streamed into place.
-// Assistant output is drawn as plain text and monospace code blocks built from
-// the text itself — never HTML, never a web engine. Text is selectable and each
-// answer has its own copy button.
+// The page is read from the top: which model answers and the saved chats, the
+// conversation, then the message being written and Send. Assistant output is
+// drawn as plain text and monospace code blocks built from the text itself,
+// never HTML, never a web engine. Text is selectable and each answer has its
+// own copy button.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -20,16 +22,36 @@ Item {
     id: chat
 
     property var daemon: null
-    // The conversation's look (Look.qml), and the companion who keeps this page.
+    // The conversation's look (Look.qml). The page draws no companion; main.qml
+    // still sets these, and animationLevel and playing decide whether the
+    // "answering" indicator turns.
     property var look: null
     property var units: null
     property string companionDir: ""
     property string animationLevel: "full"
     property bool playing: true
-    // Short while there is nothing said; then as tall as the talk, to a limit.
-    readonly property real wantedHeight: chat.turns.length === 0
-        ? Kirigami.Units.gridUnit * 21
-        : Kirigami.Units.gridUnit * 10 + conversation.contentHeight
+
+    // The spacing scale: 4, 8, 12, 16.
+    readonly property real s1: Kirigami.Units.smallSpacing
+    readonly property real s2: Kirigami.Units.smallSpacing * 2
+    readonly property real s3: Kirigami.Units.smallSpacing * 3
+    readonly property real s4: Kirigami.Units.smallSpacing * 4
+    readonly property color line: Qt.alpha(Kirigami.Theme.textColor, 0.14)
+    readonly property real monoSize: Math.round(Kirigami.Units.gridUnit * 0.67)
+    // A narrow dashboard: the toolbar's buttons keep their icon and lose their words.
+    readonly property bool compact: chat.width < Kirigami.Units.gridUnit * 22
+    // The conversation has a colour scheme of its own (not the desktop's).
+    readonly property bool framed: chat.look !== null && chat.look.framed === true
+    // Its ground, as on a session's page: each message stands on the colour its
+    // text was made for, and the page's own controls stay on the desktop's.
+    readonly property color ground: chat.framed ? Qt.alpha(chat.look.bg, chat.look.groundAlpha) : "transparent"
+
+    // What stands above and below the conversation, then the opening lines
+    // while nothing is said, or the talk itself (the popup caps the height).
+    readonly property real wantedHeight: head.implicitHeight + foot.implicitHeight + chat.s2 * 2
+        + (chat.turns.length === 0
+           ? opening.implicitHeight + chat.s4
+           : conversation.contentHeight)
     readonly property var starters: [
         i18n("What needs me right now?"),
         i18n("Summarise what my sessions did today"),
@@ -279,6 +301,46 @@ Item {
         height: 1
     }
 
+    // A small drawn mark: a chevron that points right, or down when open.
+    component Chevron: Shape {
+        id: chevron
+        property bool down: false
+        property color ink: Kirigami.Theme.textColor
+        width: 10
+        height: 10
+        preferredRendererType: Shape.CurveRenderer
+        rotation: chevron.down ? 90 : 0
+        ShapePath {
+            strokeColor: chevron.ink
+            strokeWidth: 1.6
+            capStyle: ShapePath.RoundCap
+            joinStyle: ShapePath.RoundJoin
+            fillColor: "transparent"
+            PathMove { x: 3.5; y: 1.5 }
+            PathLine { x: 7; y: 5 }
+            PathLine { x: 3.5; y: 8.5 }
+        }
+    }
+
+    // The mark beside the model in use.
+    component Tick: Shape {
+        id: tick
+        property color ink: Kirigami.Theme.textColor
+        width: 12
+        height: 10
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            strokeColor: tick.ink
+            strokeWidth: 1.6
+            capStyle: ShapePath.RoundCap
+            joinStyle: ShapePath.RoundJoin
+            fillColor: "transparent"
+            PathMove { x: 1.5; y: 5.5 }
+            PathLine { x: 4.5; y: 8.5 }
+            PathLine { x: 10.5; y: 1.5 }
+        }
+    }
+
     PlasmaComponents.Label {
         anchors.centerIn: parent
         width: parent.width - Kirigami.Units.gridUnit * 2
@@ -286,141 +348,163 @@ Item {
         text: i18n("This Coucou does not have chat yet.")
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
-        opacity: 0.7
+        opacity: 0.6
     }
 
     ColumnLayout {
         anchors.fill: parent
         visible: chat.daemon === null || chat.daemon.chatAvailable
-        spacing: Kirigami.Units.smallSpacing
+        spacing: chat.s2
 
-        // ── The model and the conversation's own controls ────────────────────
-        RowLayout {
+        // ── The model, the saved chats, a new chat ───────────────────────────
+        ColumnLayout {
+            id: head
             Layout.fillWidth: true
-            spacing: Kirigami.Units.smallSpacing
+            spacing: chat.s2
 
-            FFWindow {
-                id: modelButton
-                lit: false
-                hot: modelHover.hovered
-                opacity: !chat.streaming && chat.models.length > 0 ? 1 : 0.6
-                implicitWidth: modelRow.implicitWidth + Kirigami.Units.gridUnit * 1.2
-                implicitHeight: Math.round(Kirigami.Units.gridUnit * 1.7)
-                Row {
-                    id: modelRow
-                    anchors.centerIn: parent
-                    spacing: 6
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: chat.s1
+
+                // The model in use; a click opens the list of them.
+                Rectangle {
+                    id: modelButton
+                    readonly property bool usable: !chat.streaming && chat.models.length > 0
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: implicitWidth
+                    implicitWidth: Math.ceil(modelName.implicitWidth) + chat.s2 * 3 + modelChevron.width
+                    implicitHeight: Math.round(Kirigami.Units.gridUnit * 1.6)
+                    radius: 6
+                    opacity: modelButton.usable ? 1 : 0.6
+                    color: modelHover.hovered && modelButton.usable ? Qt.alpha(Kirigami.Theme.textColor, 0.08) : "transparent"
+                    border.width: 1
+                    border.color: Qt.alpha(Kirigami.Theme.textColor, 0.25)
+                    Behavior on color { ColorAnimation { duration: 120 } }
+
                     Text {
+                        id: modelName
+                        anchors.left: parent.left
+                        anchors.leftMargin: chat.s2
+                        anchors.right: modelChevron.left
+                        anchors.rightMargin: chat.s2
+                        anchors.verticalCenter: parent.verticalCenter
                         text: chat.modelId !== "" ? chat.modelName : i18n("Choose a model")
-                        color: "#ffffff"
-                        style: Text.Outline
-                        styleColor: "#0a1030"
-                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.68)
-                        font.weight: Font.DemiBold
+                        textFormat: Text.PlainText
+                        color: Kirigami.Theme.textColor
+                        font: Kirigami.Theme.defaultFont
+                        elide: Text.ElideRight
+                    }
+                    Chevron {
+                        id: modelChevron
+                        down: true
+                        anchors.right: parent.right
+                        anchors.rightMargin: chat.s2
                         anchors.verticalCenter: parent.verticalCenter
                     }
-                    Text {
-                        text: "▾"
-                        color: "#ffe9a3"
-                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.66)
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
+                    HoverHandler { id: modelHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: chat.openModelMenu() }
+                    Accessible.role: Accessible.Button
+                    Accessible.name: i18n("Model")
                 }
-                HoverHandler { id: modelHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: chat.openModelMenu() }
-                Accessible.role: Accessible.Button
-                Accessible.name: i18n("Model")
+
+                Item { Layout.fillWidth: true }
+
+                PlasmaComponents.Label {
+                    visible: chat.copied
+                    text: i18n("Copied")
+                    font: Kirigami.Theme.smallFont
+                    color: Kirigami.Theme.positiveTextColor
+                }
+
+                PlasmaComponents.ToolButton {
+                    id: historyButton
+                    icon.name: "view-history"
+                    text: i18n("Chats")
+                    display: chat.compact ? PlasmaComponents.AbstractButton.IconOnly
+                                          : PlasmaComponents.AbstractButton.TextBesideIcon
+                    enabled: chat.daemon !== null
+                    onClicked: { chat.daemon.chatList(); chat.deleting = ""; historyMenu.open(); }
+                    PlasmaComponents.ToolTip.text: i18n("Saved chats")
+                    PlasmaComponents.ToolTip.visible: hovered
+                    PlasmaComponents.ToolTip.delay: 500
+                }
+                PlasmaComponents.ToolButton {
+                    icon.name: "document-new"
+                    text: i18n("New chat")
+                    display: chat.compact ? PlasmaComponents.AbstractButton.IconOnly
+                                          : PlasmaComponents.AbstractButton.TextBesideIcon
+                    enabled: chat.daemon !== null && !chat.streaming && chat.turns.length > 0
+                    onClicked: chat.daemon.chatNew()
+                    PlasmaComponents.ToolTip.text: text
+                    PlasmaComponents.ToolTip.visible: hovered && chat.compact
+                    PlasmaComponents.ToolTip.delay: 500
+                }
             }
 
-            Item { Layout.fillWidth: true }
-
-            PlasmaComponents.Label {
-                visible: chat.copied
-                text: i18n("Copied")
-                color: Kirigami.Theme.positiveTextColor
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 1
+                color: chat.line
             }
 
-            PlasmaComponents.ToolButton {
-                id: historyButton
-                icon.name: "view-history"
-                text: i18n("Chats")
-                display: PlasmaComponents.AbstractButton.TextBesideIcon
-                enabled: chat.daemon !== null
-                onClicked: { chat.daemon.chatList(); chat.deleting = ""; historyMenu.open(); }
+            Notice {
+                Layout.fillWidth: true
+                visible: chat.daemon !== null && chat.daemon.chatError !== ""
+                kind: "error"
+                text: chat.daemon !== null ? String(chat.daemon.chatError) : ""
             }
-            PlasmaComponents.ToolButton {
-                icon.name: "document-new"
-                text: i18n("New chat")
-                display: PlasmaComponents.AbstractButton.TextBesideIcon
-                enabled: chat.daemon !== null && !chat.streaming && chat.turns.length > 0
-                onClicked: chat.daemon.chatNew()
+
+            Notice {
+                Layout.fillWidth: true
+                visible: chat.extraError !== ""
+                kind: "error"
+                text: chat.extraError
             }
-        }
-
-        Notice {
-            Layout.fillWidth: true
-            visible: chat.daemon !== null && chat.daemon.chatError !== ""
-            kind: "error"
-            text: chat.daemon !== null ? String(chat.daemon.chatError) : ""
-        }
-
-        Notice {
-            Layout.fillWidth: true
-            visible: chat.extraError !== ""
-            kind: "error"
-            text: chat.extraError
         }
 
         // ── The conversation ────────────────────────────────────────────────
-        Controls.ScrollView {
+        PlasmaComponents.ScrollView {
             id: scroll
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: chat.turns.length > 0
-            Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
+            PlasmaComponents.ScrollBar.horizontal.policy: PlasmaComponents.ScrollBar.AlwaysOff
 
             ListView {
                 id: conversation
                 clip: true
-                spacing: Kirigami.Units.largeSpacing
+                spacing: chat.s3
                 model: chat.turns
+                boundsBehavior: Flickable.StopAtBounds
 
                 delegate: Column {
                     id: turnItem
                     required property var modelData
                     width: conversation.width
-                    spacing: Kirigami.Units.smallSpacing
+                    spacing: chat.s1
 
                     readonly property bool mine: String(turnItem.modelData.role || "") === "user"
                     readonly property string body: String(turnItem.modelData.text || "")
+                    readonly property bool busy: !turnItem.mine && turnItem.modelData.done === false
 
-                    TextMetrics {
-                        id: userMetrics
-                        font: userText.font
-                        text: turnItem.body
-                    }
-
-                    // What was asked: a band with the prompt's mark, as on a session's page.
+                    // What was asked: the same words on a quiet band.
                     Rectangle {
                         visible: turnItem.mine
                         width: turnItem.width
-                        height: turnItem.mine ? userText.height + Kirigami.Units.smallSpacing * 2.5 : 0
+                        height: turnItem.mine ? userText.height + chat.s2 * 2 : 0
                         radius: 6
-                        color: Qt.alpha(chat.look.text, 0.08)
+                        color: chat.ground
 
-                        Text {
-                            x: Kirigami.Units.smallSpacing * 1.5
-                            y: Kirigami.Units.smallSpacing * 1.25
-                            text: "❯"
-                            color: chat.look.user
-                            font.pixelSize: chat.look.size
-                            font.bold: true
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 6
+                            color: Qt.alpha(chat.look.text, 0.08)
                         }
                         TextEdit {
                             id: userText
-                            x: Math.round(Kirigami.Units.gridUnit * 1.3)
-                            y: Kirigami.Units.smallSpacing * 1.25
-                            width: parent.width - x - Kirigami.Units.smallSpacing * 2
+                            x: chat.s3
+                            y: chat.s2
+                            width: parent.width - chat.s3 * 2
                             text: turnItem.body
                             readOnly: true
                             selectByMouse: true
@@ -443,46 +527,63 @@ Item {
                         id: answer
                         visible: !turnItem.mine
                         width: turnItem.width
-                        spacing: Kirigami.Units.smallSpacing
+                        spacing: chat.s1
 
-                        TextEdit {
-                            x: Kirigami.Units.smallSpacing
-                            width: answer.width - Kirigami.Units.smallSpacing * 2
-                            height: Math.max(contentHeight, font.pixelSize * 1.4)
-                            visible: !turnItem.mine
-                            // A finished answer is shaped once and cached as a
-                            // texture; a streaming one changes every delta and is
-                            // left alone.
-                            layer.enabled: !turnItem.mine && turnItem.modelData !== null
-                                           && turnItem.modelData.done === true
-                            layer.smooth: true
-                            text: {
-                                if (turnItem.mine)
-                                    return "";
-                                chat.daemon.mathRev;
-                                const look = Object.assign({}, chat.look, { maxWidth: answer.width - Kirigami.Units.gridUnit * 2 });
-                                return Md.render(turnItem.body, look,
-                                                 (tex, display) => chat.daemon.mathFor(tex, display, chat.look.text, chat.look.size * 12));
+                        Rectangle {
+                            width: answer.width
+                            height: answerText.height + answerText.y * 2
+                            radius: 6
+                            color: chat.ground
+
+                            TextEdit {
+                                id: answerText
+                                x: chat.framed ? chat.s3 : chat.s1
+                                y: chat.framed ? chat.s2 : 0
+                                width: answer.width - x * 2
+                                height: Math.max(contentHeight, font.pixelSize * 1.4)
+                                visible: !turnItem.mine
+                                // A finished answer is shaped once and cached as a
+                                // texture; a streaming one changes every delta and is
+                                // left alone.
+                                layer.enabled: !turnItem.mine && turnItem.modelData !== null
+                                               && turnItem.modelData.done === true
+                                layer.smooth: true
+                                text: {
+                                    if (turnItem.mine)
+                                        return "";
+                                    chat.daemon.mathRev;
+                                    const look = Object.assign({}, chat.look, { maxWidth: answerText.width + chat.s2 - Kirigami.Units.gridUnit * 2 });
+                                    return Md.render(turnItem.body, look,
+                                                     (tex, display) => chat.daemon.mathFor(tex, display, chat.look.text, chat.look.size * 12));
+                                }
+                                textFormat: TextEdit.RichText
+                                readOnly: true
+                                selectByMouse: true
+                                activeFocusOnPress: false
+                                wrapMode: TextEdit.Wrap
+                                color: chat.look.text
+                                font.family: chat.look.font
+                                font.pixelSize: chat.look.size
+                                selectionColor: Kirigami.Theme.highlightColor
+                                selectedTextColor: Kirigami.Theme.highlightedTextColor
+                                onLinkActivated: function (link) { Qt.openUrlExternally(link) }
                             }
-                            textFormat: TextEdit.RichText
-                            readOnly: true
-                            selectByMouse: true
-                            activeFocusOnPress: false
-                            wrapMode: TextEdit.Wrap
-                            color: chat.look.text
-                            font.family: chat.look.font
-                            font.pixelSize: chat.look.size
-                            selectionColor: Kirigami.Theme.highlightColor
-                            selectedTextColor: Kirigami.Theme.highlightedTextColor
-                            onLinkActivated: function (link) { Qt.openUrlExternally(link) }
                         }
 
                         RowLayout {
                             visible: !turnItem.mine
-                            width: answer.width
-                            spacing: Kirigami.Units.smallSpacing
+                            x: chat.s1
+                            width: answer.width - chat.s1
+                            spacing: chat.s1
 
-                            PlasmaComponents.Label {
+                            // A model is answering: the one thing here that moves.
+                            PlasmaComponents.BusyIndicator {
+                                visible: turnItem.busy && chat.playing && chat.animationLevel !== "off"
+                                running: visible
+                                implicitWidth: Kirigami.Units.iconSizes.small
+                                implicitHeight: Kirigami.Units.iconSizes.small
+                            }
+                            Text {
                                 Layout.fillWidth: true
                                 text: {
                                     if (!turnItem.modelData)
@@ -493,23 +594,16 @@ Item {
                                             && String(turnItem.modelData.error) !== "")
                                         line = String(turnItem.modelData.error);
                                     else if (turnItem.modelData.stopped === true)
-                                        line = i18n("Stopped · %1", line);
+                                        line = i18n("Stopped, %1", line);
                                     else if (turnItem.modelData.done === false)
                                         line = i18n("Answering…");
                                     return line;
                                 }
-                                readonly property bool busy: turnItem.modelData && turnItem.modelData.done === false
-                                color: busy ? "#d97757" : Kirigami.Theme.textColor
-                                font.weight: busy ? Font.DemiBold : Font.Normal
-                                opacity: busy ? 1 : 0.6
+                                textFormat: Text.PlainText
+                                color: Kirigami.Theme.textColor
+                                opacity: turnItem.busy ? 1 : 0.6
+                                font: Kirigami.Theme.smallFont
                                 elide: Text.ElideRight
-                                SequentialAnimation on opacity {
-                                    running: turnItem.modelData && turnItem.modelData.done === false
-                                             && chat.playing && chat.animationLevel !== "off"
-                                    loops: Animation.Infinite
-                                    OpacityAnimator { to: 0.5; duration: 800 }
-                                    OpacityAnimator { to: 1; duration: 800 }
-                                }
                             }
                             PlasmaComponents.ToolButton {
                                 visible: turnItem.modelData !== undefined && turnItem.modelData !== null
@@ -519,191 +613,184 @@ Item {
                                 display: PlasmaComponents.AbstractButton.IconOnly
                                 enabled: chat.daemon !== null && !chat.streaming
                                 onClicked: chat.regenerate()
+                                PlasmaComponents.ToolTip.text: text
+                                PlasmaComponents.ToolTip.visible: hovered
+                                PlasmaComponents.ToolTip.delay: 500
                             }
                             PlasmaComponents.ToolButton {
                                 icon.name: "edit-copy"
                                 text: i18n("Copy answer")
                                 display: PlasmaComponents.AbstractButton.IconOnly
                                 onClicked: chat.copyText(turnItem.body)
+                                PlasmaComponents.ToolTip.text: text
+                                PlasmaComponents.ToolTip.visible: hovered
+                                PlasmaComponents.ToolTip.delay: 500
                             }
                         }
-                    }
-
-                    Item {
-                        width: 1
-                        height: turnItem.mine ? 0 : Kirigami.Units.smallSpacing
-                        visible: false
                     }
                 }
             }
         }
 
-        // Nothing said yet: the companion asks, with a few ways to start.
+        // Nothing said yet: what the chat is for, and a few ways to start. It
+        // sits just above the field its lines are put into.
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            implicitHeight: opening.implicitHeight
             visible: chat.turns.length === 0
 
-            Actor {
-                id: host
-                x: Kirigami.Units.gridUnit * 1.2
-                anchors.bottom: speech.bottom
-                unit: chat.units ? chat.units.unitFor(chat.companionDir) : null
-                density: 1.1
-                state_: "idle"
-                level: chat.animationLevel
-                playing: chat.playing && chat.visible
-                interactive: true
-            }
-            FFWindow {
-                id: speech
-                anchors.left: host.right
-                anchors.leftMargin: Kirigami.Units.largeSpacing
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                height: speechColumn.implicitHeight + Kirigami.Units.largeSpacing * 2
-                Column {
-                    id: speechColumn
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: Kirigami.Units.largeSpacing
-                    spacing: Kirigami.Units.smallSpacing * 1.5
-                    Text {
-                        width: parent.width
-                        text: i18n("Kupo! What shall we look into?")
-                        color: "#ffffff"
-                        style: Text.Outline
-                        styleColor: "#0a1030"
-                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.86)
-                        font.weight: Font.DemiBold
-                        wrapMode: Text.Wrap
-                    }
-                    Text {
-                        width: parent.width
-                        text: i18n("Ask about your sessions, or about a file you dropped here.")
-                        color: "#c9d3e6"
-                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.66)
-                        wrapMode: Text.Wrap
-                    }
-                    // The game's menu: pick a line to start from.
-                    Repeater {
-                        model: chat.starters
-                        Item {
-                            id: starter
-                            required property string modelData
-                            width: speechColumn.width
-                            height: Math.round(Kirigami.Units.gridUnit * 1.35)
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: 4
-                                color: starterHover.hovered ? Qt.rgba(1, 1, 1, 0.16) : "transparent"
-                            }
-                            Text {
-                                x: starterHover.hovered ? 8 : 4
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "▸  " + starter.modelData
-                                color: starterHover.hovered ? "#ffe9a3" : "#eef2fb"
-                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.72)
-                                Behavior on x { XAnimator { duration: 100 } }
-                            }
-                            HoverHandler { id: starterHover; cursorShape: Qt.PointingHandCursor }
-                            TapHandler {
-                                onTapped: {
-                                    input.text = starter.modelData;
-                                    input.forceActiveFocus();
-                                    input.cursorPosition = input.text.length;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // ── Attachments from a drop ──────────────────────────────────────────
-        Flow {
-            Layout.fillWidth: true
-            Layout.preferredHeight: visible ? implicitHeight : 0
-            visible: chat.daemon !== null && chat.daemon.chatAttachments.length > 0
-            spacing: Kirigami.Units.smallSpacing
-
-            Repeater {
-                model: chat.daemon !== null ? chat.daemon.chatAttachments : []
-
-                Rectangle {
-                    id: chip
-                    required property var modelData
-                    width: chipRow.implicitWidth + Kirigami.Units.smallSpacing * 2
-                    height: chipRow.implicitHeight + Kirigami.Units.smallSpacing
-                    radius: height / 2
-                    color: Kirigami.Theme.alternateBackgroundColor
-
-                    RowLayout {
-                        id: chipRow
-                        anchors.centerIn: parent
-                        spacing: Kirigami.Units.smallSpacing / 2
-
-                        Kirigami.Icon {
-                            source: "mail-attachment"
-                            implicitWidth: Kirigami.Units.iconSizes.small
-                            implicitHeight: implicitWidth
-                        }
-                        PlasmaComponents.Label {
-                            text: Drop.basename(String(chip.modelData))
-                        }
-                        PlasmaComponents.ToolButton {
-                            icon.name: "dialog-close"
-                            text: i18n("Remove")
-                            display: PlasmaComponents.AbstractButton.IconOnly
-                            onClicked: chat.daemon.chatDetach(String(chip.modelData))
-                        }
-                    }
-                }
-            }
-        }
-
-        // ── The field: one box, the words centred in it, the send mark inside ──
-        Rectangle {
-            id: composer
-            Layout.fillWidth: true
-            implicitHeight: Math.min(Math.max(input.contentHeight + Kirigami.Units.gridUnit * 1.5,
-                                              Kirigami.Units.gridUnit * 3.2),
-                                     Kirigami.Units.gridUnit * 9)
-            radius: 12
-            color: Qt.alpha(Kirigami.Theme.textColor, 0.06)
-            border.width: input.activeFocus ? 1.5 : 1
-            border.color: input.activeFocus ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.2)
-            Behavior on border.color { ColorAnimation { duration: 140 } }
-
-            Controls.ScrollView {
+            Column {
+                id: opening
                 anchors.left: parent.left
-                anchors.right: sendMark.left
-                anchors.top: parent.top
+                anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                anchors.leftMargin: Kirigami.Units.largeSpacing
-                anchors.rightMargin: Kirigami.Units.smallSpacing
-                anchors.topMargin: 2
-                anchors.bottomMargin: 2
-                Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
+                spacing: 0
 
-                Controls.TextArea {
-                    id: input
-                    background: null
-                    wrapMode: TextEdit.Wrap
+                Text {
+                    width: parent.width
+                    text: i18n("New chat")
                     color: Kirigami.Theme.textColor
-                    selectionColor: Kirigami.Theme.highlightColor
-                    selectedTextColor: Kirigami.Theme.highlightedTextColor
-                    placeholderTextColor: Qt.alpha(Kirigami.Theme.textColor, 0.45)
+                    font.family: Kirigami.Theme.defaultFont.family
+                    font.pointSize: Kirigami.Theme.defaultFont.pointSize
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+                Text {
+                    width: parent.width
+                    topPadding: chat.s1
+                    bottomPadding: chat.s3
+                    text: i18n("Ask about your sessions, or about a file you dropped here.")
+                    color: Kirigami.Theme.textColor
+                    opacity: 0.6
+                    font: Kirigami.Theme.smallFont
+                    wrapMode: Text.Wrap
+                }
+                // A line to start from: a click puts it in the field, nothing is sent.
+                Repeater {
+                    model: chat.starters
+                    Item {
+                        id: starter
+                        required property string modelData
+                        width: opening.width
+                        height: Math.max(Math.round(Kirigami.Units.gridUnit * 2), starterText.implicitHeight + chat.s2 * 2)
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            height: 1
+                            color: chat.line
+                        }
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.topMargin: 1
+                            color: starterHover.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.06) : "transparent"
+                            Behavior on color { ColorAnimation { duration: 120 } }
+                        }
+                        Text {
+                            id: starterText
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: chat.s1
+                            anchors.rightMargin: chat.s1
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: starter.modelData
+                            color: Kirigami.Theme.textColor
+                            font: Kirigami.Theme.defaultFont
+                            wrapMode: Text.Wrap
+                        }
+                        HoverHandler { id: starterHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler {
+                            onTapped: {
+                                input.text = starter.modelData;
+                                input.forceActiveFocus();
+                                input.cursorPosition = input.text.length;
+                            }
+                        }
+                        Accessible.role: Accessible.Button
+                        Accessible.name: starter.modelData
+                    }
+                }
+            }
+        }
+
+        // ── What is attached, the message, and Send ──────────────────────────
+        ColumnLayout {
+            id: foot
+            Layout.fillWidth: true
+            spacing: chat.s2
+
+            // Files from a drop: each one named, each one removable.
+            Flow {
+                id: attachments
+                Layout.fillWidth: true
+                Layout.preferredHeight: visible ? implicitHeight : 0
+                visible: chat.daemon !== null && chat.daemon.chatAttachments.length > 0
+                spacing: chat.s1
+
+                Repeater {
+                    model: chat.daemon !== null ? chat.daemon.chatAttachments : []
+
+                    Rectangle {
+                        id: chip
+                        required property var modelData
+                        width: Math.min(chipRow.implicitWidth + chat.s2 + 2, attachments.width)
+                        height: chipRow.implicitHeight + 2
+                        radius: 6
+                        color: Kirigami.Theme.alternateBackgroundColor
+                        border.width: 1
+                        border.color: chat.line
+
+                        RowLayout {
+                            id: chipRow
+                            anchors.fill: parent
+                            anchors.leftMargin: chat.s2
+                            anchors.rightMargin: 2
+                            spacing: chat.s1
+
+                            Kirigami.Icon {
+                                source: "mail-attachment"
+                                implicitWidth: Kirigami.Units.iconSizes.small
+                                implicitHeight: Kirigami.Units.iconSizes.small
+                            }
+                            PlasmaComponents.Label {
+                                Layout.fillWidth: true
+                                text: Drop.basename(String(chip.modelData))
+                                textFormat: Text.PlainText
+                                elide: Text.ElideMiddle
+                            }
+                            PlasmaComponents.ToolButton {
+                                icon.name: "dialog-close"
+                                text: i18n("Remove")
+                                display: PlasmaComponents.AbstractButton.IconOnly
+                                onClicked: chat.daemon.chatDetach(String(chip.modelData))
+                                PlasmaComponents.ToolTip.text: text
+                                PlasmaComponents.ToolTip.visible: hovered
+                                PlasmaComponents.ToolTip.delay: 500
+                            }
+                        }
+                    }
+                }
+            }
+
+            // The message: the desktop's own text field, which grows with what
+            // is typed, to a limit.
+            PlasmaComponents.ScrollView {
+                id: composer
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(Math.max(input.contentHeight + input.topPadding + input.bottomPadding,
+                                                          Math.round(Kirigami.Units.gridUnit * 3)),
+                                                 Kirigami.Units.gridUnit * 9)
+                PlasmaComponents.ScrollBar.horizontal.policy: PlasmaComponents.ScrollBar.AlwaysOff
+
+                PlasmaComponents.TextArea {
+                    id: input
+                    wrapMode: TextEdit.Wrap
                     font.pixelSize: chat.look ? chat.look.size : Math.round(Kirigami.Units.gridUnit * 0.78)
                     font.family: chat.look ? chat.look.font : Kirigami.Theme.defaultFont.family
-                    // One line sits in the middle of the box; more lines start at the top.
-                    topPadding: Math.max(Kirigami.Units.smallSpacing * 1.5,
-                                         (composer.implicitHeight - 4 - contentHeight) / 2)
-                    bottomPadding: Kirigami.Units.smallSpacing * 1.5
-                    leftPadding: 0
-                    rightPadding: 0
-                    placeholderText: i18n("Ask me anything…  (Enter sends, Shift+Enter for a new line)")
+                    placeholderText: i18n("Write a message")
+                    Accessible.name: i18n("Message")
                     Keys.onPressed: function (event) {
                         const action = Chat.enterAction(
                             event.key === Qt.Key_Return ? "return"
@@ -723,64 +810,25 @@ Item {
                 }
             }
 
-            // Send, or stop while it answers: one round mark.
-            Rectangle {
-                id: sendMark
-                readonly property bool ready: chat.streaming || Chat.cleanMessage(chat.draft) !== ""
-                anchors.right: parent.right
-                anchors.rightMargin: Kirigami.Units.smallSpacing * 1.5
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: (Math.min(composer.implicitHeight, Kirigami.Units.gridUnit * 3.2) - height) / 2
-                width: Math.round(Kirigami.Units.gridUnit * 2.1)
-                height: width
-                radius: width / 2
-                color: chat.streaming ? "#e0484c" : sendMark.ready ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.14)
-                scale: sendTap.pressed && sendMark.ready ? 0.92 : sendHover.hovered && sendMark.ready ? 1.06 : 1
-                Behavior on scale { ScaleAnimator { duration: 90 } }
-                Behavior on color { ColorAnimation { duration: 140 } }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: chat.s2
 
-                // The mark is drawn with ShapePaths: a Canvas would re-upload
-                // its texture on every hover, press and stream change.
-                Shape {
-                    id: sendArrow
-                    anchors.centerIn: parent
-                    visible: !chat.streaming
-                    width: parent.width * 0.5
-                    height: width
-                    preferredRendererType: Shape.CurveRenderer
-                    ShapePath {
-                        strokeColor: sendMark.ready ? "#2a1c00" : "#888888"
-                        strokeWidth: Math.max(2, sendArrow.width * 0.14)
-                        capStyle: ShapePath.RoundCap
-                        joinStyle: ShapePath.RoundJoin
-                        fillColor: "transparent"
-                        PathMove { x: sendArrow.width / 2; y: sendArrow.width * 0.9 }
-                        PathLine { x: sendArrow.width / 2; y: sendArrow.width * 0.12 }
-                        PathMove { x: sendArrow.width * 0.14; y: sendArrow.width * 0.48 }
-                        PathLine { x: sendArrow.width / 2; y: sendArrow.width * 0.1 }
-                        PathLine { x: sendArrow.width * 0.86; y: sendArrow.width * 0.48 }
-                    }
+                Text {
+                    Layout.fillWidth: true
+                    text: i18n("Enter sends, Shift+Enter starts a new line")
+                    color: Kirigami.Theme.textColor
+                    opacity: 0.6
+                    font: Kirigami.Theme.smallFont
+                    elide: Text.ElideRight
                 }
-                Shape {
-                    id: stopSquare
-                    anchors.centerIn: parent
-                    visible: chat.streaming
-                    width: parent.width * 0.5
-                    height: width
-                    preferredRendererType: Shape.CurveRenderer
-                    ShapePath {
-                        fillColor: "#ffffff"
-                        strokeWidth: -1
-                        PathMove { x: stopSquare.width * 0.18; y: stopSquare.width * 0.18 }
-                        PathLine { x: stopSquare.width * 0.82; y: stopSquare.width * 0.18 }
-                        PathLine { x: stopSquare.width * 0.82; y: stopSquare.width * 0.82 }
-                        PathLine { x: stopSquare.width * 0.18; y: stopSquare.width * 0.82 }
-                        PathLine { x: stopSquare.width * 0.18; y: stopSquare.width * 0.18 }
-                    }
-                }
-                HoverHandler { id: sendHover; cursorShape: sendMark.ready ? Qt.PointingHandCursor : Qt.ArrowCursor }
-                TapHandler {
-                    id: sendTap
+                // Send, or Stop while it answers: the page's one main action.
+                CardButton {
+                    id: sendMark
+                    readonly property bool ready: chat.streaming || Chat.cleanMessage(chat.draft) !== ""
+                    text: chat.streaming ? i18n("Stop") : i18n("Send")
+                    kind: chat.streaming ? "destructive" : "primary"
+                    enabled: sendMark.ready
                     onTapped: {
                         if (chat.streaming) {
                             if (chat.daemon !== null)
@@ -789,9 +837,9 @@ Item {
                             chat.send();
                         }
                     }
+                    Accessible.role: Accessible.Button
+                    Accessible.name: sendMark.text
                 }
-                Accessible.role: Accessible.Button
-                Accessible.name: chat.streaming ? i18n("Stop") : i18n("Send")
             }
         }
     }
@@ -800,13 +848,14 @@ Item {
     property string deleting: ""
     Controls.Popup {
         id: historyMenu
+        objectName: "historyMenu"
         parent: chat
         x: Math.max(0, chat.width - width)
         y: historyButton.mapToItem(chat, 0, historyButton.height).y
         width: Math.min(chat.width, Kirigami.Units.gridUnit * 26)
-        height: Math.min(Kirigami.Units.gridUnit * 22,
-                         Math.max(Kirigami.Units.gridUnit * 5, historyList.contentHeight + Kirigami.Units.largeSpacing))
-        padding: Kirigami.Units.smallSpacing
+        height: Math.min(Kirigami.Units.gridUnit * 22, Math.max(Kirigami.Units.gridUnit * 5, chat.height - y),
+                         Math.max(Kirigami.Units.gridUnit * 5, historyList.contentHeight + chat.s1 * 2))
+        padding: chat.s1
         closePolicy: Controls.Popup.CloseOnEscape | Controls.Popup.CloseOnPressOutside
 
         contentItem: ListView {
@@ -814,6 +863,7 @@ Item {
             clip: true
             spacing: 2
             model: chat.daemon !== null ? chat.daemon.chatConversations : []
+            boundsBehavior: Flickable.StopAtBounds
 
             PlasmaComponents.Label {
                 anchors.centerIn: parent
@@ -827,33 +877,39 @@ Item {
                 required property var modelData
                 readonly property bool open: chat.daemon !== null && String(chat.daemon.chatConversation) === String(saved.modelData.id)
                 width: historyList.width
-                height: Math.round(Kirigami.Units.gridUnit * 2.5)
+                height: Math.round(Kirigami.Units.gridUnit * 2.6)
                 radius: 6
-                color: saved.open ? Qt.alpha("#f5c542", 0.16)
-                     : savedHover.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.1) : "transparent"
+                color: savedHover.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.06) : "transparent"
+                // The chat on show is the chosen one of the list.
+                border.width: saved.open ? 1 : 0
+                border.color: Kirigami.Theme.highlightColor
+                Behavior on color { ColorAnimation { duration: 120 } }
 
                 Column {
                     anchors.left: parent.left
                     anchors.right: savedTools.left
-                    anchors.leftMargin: Kirigami.Units.largeSpacing
+                    anchors.leftMargin: chat.s2
+                    anchors.rightMargin: chat.s1
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 1
+                    spacing: 2
                     Text {
                         width: parent.width
                         text: String(saved.modelData.title || i18n("(no question yet)"))
                         textFormat: Text.PlainText
                         color: Kirigami.Theme.textColor
-                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.72)
-                        font.weight: saved.open ? Font.Bold : Font.Normal
+                        font.family: Kirigami.Theme.defaultFont.family
+                        font.pointSize: Kirigami.Theme.defaultFont.pointSize
+                        font.weight: saved.open ? Font.DemiBold : Font.Normal
                         elide: Text.ElideRight
                     }
                     Text {
                         width: parent.width
-                        text: i18np("%1 message", "%1 messages", Number(saved.modelData.turns || 0)) + "  ·  "
-                              + Chat.since(saved.modelData.updatedAt, Date.now())
+                        text: i18n("%1, %2", i18np("%1 message", "%1 messages", Number(saved.modelData.turns || 0)),
+                                   Chat.since(saved.modelData.updatedAt, Date.now()))
                         color: Kirigami.Theme.textColor
-                        opacity: 0.55
-                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.6)
+                        opacity: 0.6
+                        font: Kirigami.Theme.smallFont
+                        elide: Text.ElideRight
                     }
                 }
                 HoverHandler { id: savedHover; cursorShape: Qt.PointingHandCursor }
@@ -866,7 +922,7 @@ Item {
                 Row {
                     id: savedTools
                     anchors.right: parent.right
-                    anchors.rightMargin: Kirigami.Units.smallSpacing
+                    anchors.rightMargin: chat.s1
                     anchors.verticalCenter: parent.verticalCenter
                     PlasmaComponents.ToolButton {
                         readonly property bool sure: chat.deleting === String(saved.modelData.id)
@@ -881,6 +937,9 @@ Item {
                                 chat.deleting = String(saved.modelData.id);
                             }
                         }
+                        PlasmaComponents.ToolTip.text: i18n("Delete this chat")
+                        PlasmaComponents.ToolTip.visible: hovered && !sure
+                        PlasmaComponents.ToolTip.delay: 500
                     }
                 }
             }
@@ -890,63 +949,124 @@ Item {
     // The picker: grouped by kind, unavailable models greyed with their reason.
     Controls.Popup {
         id: modelMenu
+        objectName: "modelMenu"
         parent: chat
         x: modelButton.mapToItem(chat, 0, modelButton.height).x
-        y: modelButton.mapToItem(chat, 0, modelButton.height).y
-        width: Kirigami.Units.gridUnit * 24
-        height: Math.min(Kirigami.Units.gridUnit * 26,
-                         Math.max(Kirigami.Units.gridUnit * 7,
-                                  chat.pickerRows.length * Kirigami.Units.gridUnit * 1.7))
-        padding: Kirigami.Units.smallSpacing
+        y: modelButton.mapToItem(chat, 0, modelButton.height).y + 2
+        width: Math.min(chat.width, Kirigami.Units.gridUnit * 24)
+        height: Math.min(Kirigami.Units.gridUnit * 26, Math.max(Kirigami.Units.gridUnit * 7, chat.height - y),
+                         Math.max(Kirigami.Units.gridUnit * 7, modelList.contentHeight + chat.s1 * 2))
+        padding: chat.s1
         closePolicy: Controls.Popup.CloseOnEscape | Controls.Popup.CloseOnPressOutside
 
         contentItem: ListView {
             id: modelList
             clip: true
             model: chat.pickerRows
+            boundsBehavior: Flickable.StopAtBounds
 
             delegate: Controls.ItemDelegate {
                 id: modelItem
                 required property var modelData
+                readonly property string rowKind: String(modelItem.modelData.kind || "")
+                readonly property bool quiet: modelItem.rowKind === "header" || modelItem.rowKind === "sub-loading"
+                                              || modelItem.rowKind === "sub-empty" || modelItem.rowKind === "sub-error"
                 width: modelList.width
-                height: modelData.kind === "header"
-                        ? Math.round(implicitHeight * 0.75) : implicitHeight
-                leftPadding: modelData.kind === "submodel"
-                             ? Kirigami.Units.gridUnit * 2.1 : Kirigami.Units.smallSpacing
-                enabled: modelData.kind === "model" || modelData.kind === "persona"
-                         || (modelData.kind === "submodel" && modelData.available === true)
+                height: modelItem.rowKind === "header" ? Math.round(Kirigami.Units.gridUnit * 1.6)
+                                                       : Math.round(Kirigami.Units.gridUnit * 1.9)
+                leftPadding: chat.s2
+                rightPadding: chat.s2
+                topPadding: 0
+                bottomPadding: 0
+                enabled: modelItem.rowKind === "model" || modelItem.rowKind === "persona"
+                         || (modelItem.rowKind === "submodel" && modelItem.modelData.available === true)
                 text: {
-                    if (modelData.kind === "header")
-                        return chat.groupLabel(String(modelData.group));
-                    if (modelData.kind === "sub-loading")
+                    if (modelItem.rowKind === "header")
+                        return chat.groupLabel(String(modelItem.modelData.group));
+                    if (modelItem.rowKind === "sub-loading")
                         return i18n("Reading the models…");
-                    if (modelData.kind === "sub-empty")
+                    if (modelItem.rowKind === "sub-empty")
                         return i18n("No models listed.");
-                    if (modelData.kind === "sub-error")
+                    if (modelItem.rowKind === "sub-error")
                         return i18n("Could not read this provider's models.");
-                    if (modelData.kind === "persona")
+                    if (modelItem.rowKind === "persona")
                         return i18n("Persona…");
-                    if (modelData.kind === "submodel") {
-                        let sub = String(modelData.label || modelData.id);
-                        return modelData.current === true ? "✓ " + sub : "    " + sub;
-                    }
-                    let line = (modelData.expanded ? "▾ " : "▸ ")
-                             + String(modelData.label || modelData.id);
-                    if (modelData.current === true)
-                        line = line + "  ✓";
-                    if (modelData.available !== true && String(modelData.why || "") !== "")
-                        line = line + " · " + String(modelData.why);
-                    return line;
+                    return String(modelItem.modelData.label || modelItem.modelData.id);
                 }
-                font.bold: modelData.kind === "header" || modelData.kind === "persona"
-                           || modelData.current === true
-                opacity: modelData.kind === "submodel" && modelData.available !== true ? 0.5 : 1
+                Accessible.name: modelItem.text
+
+                contentItem: RowLayout {
+                    spacing: chat.s2
+
+                    // A provider folds and unfolds; its models are one step in.
+                    Item {
+                        implicitWidth: 12
+                        implicitHeight: 10
+                        visible: modelItem.rowKind !== "header" && modelItem.rowKind !== "persona"
+                        Layout.leftMargin: modelItem.rowKind === "model" ? 0 : chat.s4
+
+                        Chevron {
+                            anchors.centerIn: parent
+                            visible: modelItem.rowKind === "model"
+                            down: modelItem.modelData.expanded === true
+                            opacity: 0.7
+                        }
+                        Tick {
+                            anchors.centerIn: parent
+                            visible: modelItem.rowKind === "submodel" && modelItem.modelData.current === true
+                        }
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: Math.ceil(implicitWidth)
+                        text: modelItem.text
+                        textFormat: Text.PlainText
+                        color: Kirigami.Theme.textColor
+                        opacity: modelItem.quiet ? 0.6
+                               : modelItem.rowKind === "submodel" && modelItem.modelData.available !== true ? 0.5 : 1
+                        font.family: Kirigami.Theme.defaultFont.family
+                        font.pointSize: modelItem.rowKind === "header" ? Kirigami.Theme.smallFont.pointSize
+                                                                       : Kirigami.Theme.defaultFont.pointSize
+                        font.weight: modelItem.modelData.current === true ? Font.DemiBold : Font.Normal
+                        elide: Text.ElideRight
+                    }
+                    Tick {
+                        visible: modelItem.rowKind === "model" && modelItem.modelData.current === true
+                    }
+                    // Why a provider cannot be used, in the daemon's words.
+                    Text {
+                        Layout.fillWidth: true
+                        visible: modelItem.rowKind === "model" && modelItem.modelData.available !== true
+                                 && String(modelItem.modelData.why || "") !== ""
+                        text: String(modelItem.modelData.why || "")
+                        textFormat: Text.PlainText
+                        color: Kirigami.Theme.textColor
+                        opacity: 0.6
+                        font: Kirigami.Theme.smallFont
+                        elide: Text.ElideRight
+                    }
+                    Item {
+                        Layout.fillWidth: true
+                        implicitWidth: 0
+                    }
+                }
+
+                // The persona is not a model: a line sets it apart.
+                Rectangle {
+                    visible: modelItem.rowKind === "persona"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    height: 1
+                    color: chat.line
+                }
+
                 onClicked: {
-                    if (modelData.kind === "model")
-                        chat.toggleProvider(modelData);
-                    else if (modelData.kind === "submodel")
-                        chat.chooseSubmodel(modelData);
-                    else if (modelData.kind === "persona")
+                    if (modelItem.rowKind === "model")
+                        chat.toggleProvider(modelItem.modelData);
+                    else if (modelItem.rowKind === "submodel")
+                        chat.chooseSubmodel(modelItem.modelData);
+                    else if (modelItem.rowKind === "persona")
                         chat.openPersona();
                 }
             }
@@ -957,63 +1077,60 @@ Item {
     // conversation's first question. Its text is the user's and is never logged.
     Controls.Dialog {
         id: personaDialog
+        objectName: "personaDialog"
         parent: Controls.Overlay.overlay
         anchors.centerIn: parent
         modal: true
         title: i18n("Persona")
-        width: Kirigami.Units.gridUnit * 30
+        width: Math.min(Kirigami.Units.gridUnit * 30,
+                        (parent ? parent.width : chat.width) - Kirigami.Units.gridUnit)
         closePolicy: chat.personaSaving ? Controls.Popup.NoAutoClose : Controls.Popup.CloseOnEscape
         standardButtons: Controls.Dialog.NoButton
 
         contentItem: ColumnLayout {
-            spacing: Kirigami.Units.smallSpacing
+            spacing: chat.s2
 
             PlasmaComponents.Label {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                opacity: 0.75
+                opacity: 0.65
                 text: i18n("Given to every provider before the conversation's first question. It applies to new conversations and to a regenerated answer; a provider that already holds a history keeps the persona it had.")
             }
-            Rectangle {
+            PlasmaComponents.Label {
+                Layout.fillWidth: true
+                Layout.topMargin: chat.s1
+                text: chat.personaLoading ? i18n("Reading…") : i18n("How you want your agents to answer")
+                font: Kirigami.Theme.smallFont
+                elide: Text.ElideRight
+            }
+            PlasmaComponents.ScrollView {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Kirigami.Units.gridUnit * 8
-                radius: 6
-                color: Qt.alpha(Kirigami.Theme.textColor, 0.06)
-                border.width: personaField.activeFocus ? 1.5 : 1
-                border.color: personaField.activeFocus ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.2)
+                PlasmaComponents.ScrollBar.horizontal.policy: PlasmaComponents.ScrollBar.AlwaysOff
 
-                Controls.ScrollView {
-                    anchors.fill: parent
-                    anchors.margins: 2
-                    Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
-
-                    Controls.TextArea {
-                        id: personaField
-                        objectName: "personaText"
-                        background: null
-                        wrapMode: TextEdit.Wrap
-                        enabled: !chat.personaLoading && !chat.personaSaving
-                        text: chat.personaText
-                        placeholderText: chat.personaLoading ? i18n("Reading…") : i18n("A paragraph about how you want your agents to answer.")
-                        color: Kirigami.Theme.textColor
-                        selectionColor: Kirigami.Theme.highlightColor
-                        selectedTextColor: Kirigami.Theme.highlightedTextColor
-                        placeholderTextColor: Qt.alpha(Kirigami.Theme.textColor, 0.45)
-                        onTextChanged: {
-                            // TextArea has no maximumLength; keep the bound here.
-                            if (personaField.text.length > 2000)
-                                personaField.text = personaField.text.slice(0, 2000);
-                            chat.personaText = personaField.text;
-                        }
+                PlasmaComponents.TextArea {
+                    id: personaField
+                    objectName: "personaText"
+                    wrapMode: TextEdit.Wrap
+                    enabled: !chat.personaLoading && !chat.personaSaving
+                    text: chat.personaText
+                    Accessible.name: i18n("Persona")
+                    onTextChanged: {
+                        // TextArea has no maximumLength; keep the bound here.
+                        if (personaField.text.length > 2000)
+                            personaField.text = personaField.text.slice(0, 2000);
+                        chat.personaText = personaField.text;
                     }
                 }
             }
             RowLayout {
                 Layout.fillWidth: true
+                spacing: chat.s2
                 PlasmaComponents.Label {
-                    Layout.fillWidth: true
                     text: i18n("%1 / 2000", Array.from(chat.personaText).length)
-                    opacity: 0.55
+                    font.family: "monospace"
+                    font.pixelSize: chat.monoSize
+                    opacity: 0.6
                 }
                 PlasmaComponents.Label {
                     visible: chat.extraError !== ""

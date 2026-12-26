@@ -1,12 +1,13 @@
 // i18n is injected by Plasma, so it is not declared in this file.
 // qmllint disable unqualified
-// New session: pick a harness from the registry, a machine, a workspace, a
-// project folder and a prompt; the daemon starts it in a new herdr pane.
+// New session: a form. Pick a harness from the registry (and its model), a
+// machine, a workspace, a project folder and a prompt; Start asks the daemon to
+// open it in a new herdr pane. Every input has its label above it.
 pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Controls as Controls
+import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
 import "../code/logic.js" as Logic
 import "../code/chat.js" as Chat
@@ -15,13 +16,22 @@ Item {
     id: newSession
 
     property var daemon: null
-    // The companion who does the summoning.
+    // The form draws no companion and nothing on it moves; main.qml still sets these.
     property var units: null
     property string companionDir: ""
     property string animationLevel: "full"
     property bool playing: true
     // As tall as its form.
     readonly property real wantedHeight: form_.implicitHeight + Kirigami.Units.largeSpacing * 2
+
+    // The spacing scale: 4, 8, 12, 16.
+    readonly property real s1: Kirigami.Units.smallSpacing
+    readonly property real s2: Kirigami.Units.smallSpacing * 2
+    readonly property real s3: Kirigami.Units.smallSpacing * 3
+    readonly property real s4: Kirigami.Units.smallSpacing * 4
+    readonly property real monoSize: Math.round(Kirigami.Units.gridUnit * 0.72)
+    // Two columns where there is room for them, one in a narrow drawer.
+    readonly property bool wide: newSession.width >= Kirigami.Units.gridUnit * 32
     // The folder was filled in from a project (and may be replaced by the next one picked).
     property bool folderFromProject: true
     readonly property bool ready: daemon !== null && daemon.registered && Logic.launchRequest(newSession.form()) !== ""
@@ -105,382 +115,334 @@ Item {
         function onLaunchFailed(message) { newSession.problem = message }
     }
 
-    // A choice among a few: a chip, lit when it is the one.
-    component Choice: Rectangle {
+    // What still keeps Start from working, in words; "" when nothing does.
+    readonly property string missing: {
+        if (newSession.daemon === null || !newSession.daemon.registered)
+            return i18n("Coucou is not running.");
+        if (newSession.idAt(newSession.harnesses, newSession.harnessIndex) === "")
+            return i18n("Choose a harness.");
+        if (newSession.idAt(newSession.machines, newSession.machineIndex) === "")
+            return i18n("Choose a machine.");
+        if (cwdField.text === "")
+            return i18n("Enter the folder it works in.");
+        if (cwdField.text.charAt(0) !== "/")
+            return i18n("The folder must be a full path, starting with /.");
+        if (promptField.text.trim() === "")
+            return i18n("Write a prompt.");
+        return "";
+    }
+
+    // One of a few choices: a plain surface, with the highlight line around
+    // the chosen one. One that cannot be used is dimmed and says why.
+    component Choice: Surface {
         id: choice
         property string label: ""
         property string note: ""
         property bool on: false
         property bool usable: true
         signal picked()
-        width: choiceRow.implicitWidth + Kirigami.Units.largeSpacing * 1.6
-        height: Math.round(Kirigami.Units.gridUnit * 1.6)
-        radius: height / 2
-        opacity: choice.usable ? 1 : 0.4
-        color: choice.on ? Qt.alpha("#f5c542", 0.22)
-             : choiceHover.hovered && choice.usable ? Qt.alpha(Kirigami.Theme.textColor, 0.14) : Qt.alpha(Kirigami.Theme.textColor, 0.06)
-        border.width: choice.on ? 1.5 : 1
-        border.color: choice.on ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.16)
-        Behavior on color { ColorAnimation { duration: 120 } }
-        Row {
+        selected: choice.on
+        hot: choiceHover.hovered && choice.usable
+        color: choice.on ? Qt.tint(Kirigami.Theme.backgroundColor, Qt.alpha(Kirigami.Theme.highlightColor, 0.2))
+             : choice.hot ? Qt.tint(Kirigami.Theme.backgroundColor, Qt.alpha(Kirigami.Theme.textColor, 0.06))
+             : Kirigami.Theme.backgroundColor
+        width: Math.min(Math.ceil(choiceRow.implicitWidth) + newSession.s3 * 2,
+                        parent ? parent.width : Number.POSITIVE_INFINITY)
+        height: Math.round(Kirigami.Units.gridUnit * 1.75)
+        opacity: choice.usable ? 1 : 0.5
+
+        RowLayout {
             id: choiceRow
-            anchors.centerIn: parent
-            spacing: 5
+            anchors.fill: parent
+            anchors.leftMargin: newSession.s3
+            anchors.rightMargin: newSession.s3
+            spacing: newSession.s2
             Text {
+                Layout.fillWidth: true
                 text: choice.label
+                textFormat: Text.PlainText
                 color: Kirigami.Theme.textColor
-                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.7)
-                font.weight: choice.on ? Font.Bold : Font.Normal
-                anchors.verticalCenter: parent.verticalCenter
+                font: Kirigami.Theme.defaultFont
+                elide: Text.ElideRight
             }
             Text {
                 visible: choice.note !== ""
                 text: choice.note
                 color: Kirigami.Theme.textColor
-                opacity: 0.5
-                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.58)
-                anchors.verticalCenter: parent.verticalCenter
+                opacity: 0.6
+                font: Kirigami.Theme.smallFont
             }
         }
         HoverHandler { id: choiceHover; cursorShape: choice.usable ? Qt.PointingHandCursor : Qt.ArrowCursor }
         TapHandler { onTapped: if (choice.usable) choice.picked() }
         Accessible.role: Accessible.RadioButton
-        Accessible.name: choice.label
+        Accessible.name: choice.note !== "" ? i18n("%1, %2", choice.label, choice.note) : choice.label
         Accessible.checked: choice.on
     }
 
-    // A step's name, as the game's menu headers are.
-    component Step: RowLayout {
-        property string label: ""
+    // The label above an input.
+    component FieldLabel: PlasmaComponents.Label {
         Layout.fillWidth: true
-        Layout.topMargin: Kirigami.Units.smallSpacing
-        spacing: Kirigami.Units.smallSpacing
-        Text {
-            text: parent.label
-            color: "#f5c542"
-            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.62)
-            font.weight: Font.Bold
-            font.capitalization: Font.AllUppercase
-            font.letterSpacing: 0.8
-        }
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: 1
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0; color: Qt.alpha("#f5c542", 0.6) }
-                GradientStop { position: 1; color: Qt.alpha("#f5c542", 0.05) }
-            }
-        }
+        font: Kirigami.Theme.smallFont
+        opacity: 0.65
+        elide: Text.ElideRight
     }
 
-    ColumnLayout {
-        id: form_
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        spacing: Kirigami.Units.smallSpacing * 1.5
+    PlasmaComponents.ScrollView {
+        id: scroller
+        anchors.fill: parent
+        contentWidth: availableWidth
+        contentHeight: form_.implicitHeight
+        PlasmaComponents.ScrollBar.horizontal.policy: PlasmaComponents.ScrollBar.AlwaysOff
 
-        // ── The summoner ────────────────────────────────────────────────────
-        Item {
-            Layout.fillWidth: true
-            implicitHeight: Kirigami.Units.gridUnit * 4.6
+        ColumnLayout {
+            id: form_
+            width: scroller.availableWidth
+            spacing: newSession.s3
 
-            Actor {
-                id: summoner
-                x: Kirigami.Units.gridUnit * 0.8
-                anchors.bottom: parent.bottom
-                unit: newSession.units ? newSession.units.unitFor(newSession.companionDir) : null
-                density: 0.85
-                // It gathers itself once the form can be sent.
-                state_: newSession.ready ? "working" : "idle"
-                level: newSession.animationLevel
-                playing: newSession.playing && newSession.visible
-                interactive: true
+            PlasmaComponents.Label {
+                Layout.fillWidth: true
+                text: i18n("New session")
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
             }
-            FFWindow {
-                anchors.left: summoner.right
-                anchors.leftMargin: Kirigami.Units.largeSpacing
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                height: Math.round(Kirigami.Units.gridUnit * 3.4)
-                Column {
-                    anchors.verticalCenter: parent.verticalCenter
-                    x: Kirigami.Units.largeSpacing
-                    width: parent.width - Kirigami.Units.largeSpacing * 2
-                    spacing: 2
-                    Text {
-                        width: parent.width
-                        text: i18n("Summon a session")
-                        color: "#ffffff"
-                        style: Text.Outline
-                        styleColor: "#0a1030"
-                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.9)
-                        font.weight: Font.DemiBold
-                    }
-                    Text {
-                        width: parent.width
-                        text: {
-                            const who = newSession.labelAt(newSession.harnesses, newSession.harnessIndex, i18n("an agent"));
-                            const where = newSession.labelAt(newSession.machines, newSession.machineIndex, i18n("this computer"));
-                            const space = newSession.workspaceIndex >= 0
-                                ? " · " + newSession.labelAt(newSession.workspaces, newSession.workspaceIndex, "") : "";
-                            return i18n("%1 on %2%3", who, where, space);
+
+            // ── Which agent, and with which model ───────────────────────────
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: newSession.s1
+
+                FieldLabel { text: i18n("Harness") }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: newSession.s1
+                    Repeater {
+                        model: newSession.harnesses
+                        Choice {
+                            required property var modelData
+                            required property int index
+                            label: String(modelData.label || modelData.id)
+                            note: modelData.installed === false ? i18n("not installed") : ""
+                            usable: modelData.installed !== false
+                            on: newSession.harnessIndex === index
+                            onPicked: { newSession.harnessIndex = index; newSession.problem = ""; }
                         }
-                        color: "#ffe9a3"
-                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.68)
-                        elide: Text.ElideRight
                     }
                 }
             }
-        }
 
-        // ── Who ─────────────────────────────────────────────────────────────
-        Step { label: i18n("Who") }
-        Flow {
-            Layout.fillWidth: true
-            spacing: Kirigami.Units.smallSpacing
-            Repeater {
-                model: newSession.harnesses
-                Choice {
-                    required property var modelData
-                    required property int index
-                    label: String(modelData.label || modelData.id)
-                    note: modelData.installed === false ? i18n("not installed") : ""
-                    usable: modelData.installed !== false
-                    on: newSession.harnessIndex === index
-                    onPicked: { newSession.harnessIndex = index; newSession.problem = ""; }
+            // The model, where the harness takes one: a few names, or any
+            // other typed in.
+            GridLayout {
+                Layout.fillWidth: true
+                visible: newSession.takesModel
+                columns: newSession.wide ? 2 : 1
+                columnSpacing: newSession.s4
+                rowSpacing: newSession.s3
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.alignment: Qt.AlignTop
+                    spacing: newSession.s1
+
+                    FieldLabel { text: i18n("Model") }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: newSession.s1
+                        Repeater {
+                            model: Chat.modelChoices(newSession.kind)
+                            Choice {
+                                required property string modelData
+                                label: modelData === "" ? i18n("Its default") : modelData
+                                on: newSession.model === modelData && modelField.text === ""
+                                onPicked: { modelField.text = ""; newSession.model = modelData; }
+                            }
+                        }
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.alignment: Qt.AlignTop
+                    spacing: newSession.s1
+
+                    FieldLabel { text: i18n("Another model, by its name") }
+                    PlasmaComponents.TextField {
+                        id: modelField
+                        Layout.fillWidth: true
+                        font.family: "monospace"
+                        font.pixelSize: newSession.monoSize
+                        onTextEdited: newSession.model = text.trim()
+                    }
                 }
             }
-        }
 
-        // The model, where the harness takes one: a few names, or any other typed in.
-        Flow {
-            Layout.fillWidth: true
-            visible: newSession.takesModel
-            spacing: Kirigami.Units.smallSpacing
-            Text {
-                text: i18n("Model")
-                color: Kirigami.Theme.textColor
-                opacity: 0.6
-                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.64)
-                height: Math.round(Kirigami.Units.gridUnit * 1.6)
-                verticalAlignment: Text.AlignVCenter
-            }
-            Repeater {
-                model: Chat.modelChoices(newSession.kind)
-                Choice {
-                    required property string modelData
-                    label: modelData === "" ? i18n("Its default") : modelData
-                    on: newSession.model === modelData && modelField.text === ""
-                    onPicked: { modelField.text = ""; newSession.model = modelData; }
+            // ── Where it runs ───────────────────────────────────────────────
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: newSession.s1
+
+                FieldLabel { text: i18n("Machine") }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: newSession.s1
+                    Repeater {
+                        model: newSession.machines
+                        Choice {
+                            required property var modelData
+                            required property int index
+                            label: String(modelData.label || modelData.id)
+                            note: modelData.reachable === false ? i18n("offline") : ""
+                            usable: modelData.reachable !== false
+                            on: newSession.machineIndex === index
+                            onPicked: { newSession.machineIndex = index; newSession.problem = ""; }
+                        }
+                    }
                 }
             }
-            Rectangle {
-                width: Kirigami.Units.gridUnit * 11
-                height: Math.round(Kirigami.Units.gridUnit * 1.6)
-                radius: height / 2
-                color: Qt.alpha(Kirigami.Theme.textColor, 0.06)
-                border.width: modelField.text !== "" ? 1.5 : 1
-                border.color: modelField.text !== "" ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.16)
-                Controls.TextField {
-                    id: modelField
-                    anchors.fill: parent
-                    anchors.leftMargin: Kirigami.Units.smallSpacing * 1.5
-                    anchors.rightMargin: Kirigami.Units.smallSpacing
-                    background: null
-                    verticalAlignment: TextInput.AlignVCenter
-                    color: Kirigami.Theme.textColor
-                    placeholderTextColor: Qt.alpha(Kirigami.Theme.textColor, 0.45)
+
+            // The herdr space it opens in, and the project it belongs to: there
+            // can be many of either, so each is a list to pick from.
+            GridLayout {
+                Layout.fillWidth: true
+                visible: newSession.workspaces.length > 0 || newSession.projects.length > 0
+                columns: newSession.wide ? 2 : 1
+                columnSpacing: newSession.s4
+                rowSpacing: newSession.s3
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    visible: newSession.workspaces.length > 0
+                    spacing: newSession.s1
+
+                    FieldLabel { text: i18n("Space") }
+                    PlasmaComponents.ComboBox {
+                        id: spaceBox
+                        Layout.fillWidth: true
+                        // The first row is "none chosen": a new space.
+                        model: [i18n("A new one")].concat(newSession.workspaces.map(
+                            function (w) { return String(w.label || w.id); }))
+                        function sync() {
+                            const want = Math.max(0, Math.min(newSession.workspaceIndex + 1, count - 1));
+                            if (currentIndex !== want)
+                                currentIndex = want;
+                        }
+                        onActivated: function (index) { newSession.workspaceIndex = index - 1 }
+                        onCountChanged: sync()
+                        onModelChanged: sync()
+                        Component.onCompleted: sync()
+                        Connections {
+                            target: newSession
+                            function onWorkspaceIndexChanged() { spaceBox.sync() }
+                        }
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    visible: newSession.projects.length > 0
+                    spacing: newSession.s1
+
+                    FieldLabel { text: i18n("Project") }
+                    PlasmaComponents.ComboBox {
+                        id: projectBox
+                        Layout.fillWidth: true
+                        // The first row is "none chosen".
+                        model: [i18n("None")].concat(newSession.projects.map(
+                            function (p) { return String(p.label || p.id); }))
+                        function sync() {
+                            const want = Math.max(0, Math.min(newSession.projectIndex + 1, count - 1));
+                            if (currentIndex !== want)
+                                currentIndex = want;
+                        }
+                        // A project fills the folder in, as long as none was typed.
+                        onActivated: function (index) { newSession.pickProject(index - 1) }
+                        onCountChanged: sync()
+                        onModelChanged: sync()
+                        Component.onCompleted: sync()
+                        Connections {
+                            target: newSession
+                            function onProjectIndexChanged() { projectBox.sync() }
+                        }
+                    }
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: newSession.s1
+
+                FieldLabel { text: i18n("Folder it works in") }
+                PlasmaComponents.TextField {
+                    id: cwdField
+                    Layout.fillWidth: true
                     font.family: "monospace"
-                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.62)
-                    placeholderText: i18n("another model…")
-                    onTextEdited: newSession.model = text.trim()
+                    font.pixelSize: newSession.monoSize
+                    onTextEdited: { newSession.folderFromProject = false; newSession.problem = ""; }
                 }
             }
-        }
 
-        // ── Where ───────────────────────────────────────────────────────────
-        Step { label: i18n("Where") }
-        Flow {
-            Layout.fillWidth: true
-            spacing: Kirigami.Units.smallSpacing
-            Repeater {
-                model: newSession.machines
-                Choice {
-                    required property var modelData
-                    required property int index
-                    label: String(modelData.label || modelData.id)
-                    note: modelData.reachable === false ? i18n("offline") : ""
-                    usable: modelData.reachable !== false
-                    on: newSession.machineIndex === index
-                    onPicked: { newSession.machineIndex = index; newSession.problem = ""; }
-                }
-            }
-        }
-        Flow {
-            Layout.fillWidth: true
-            visible: newSession.workspaces.length > 0
-            spacing: Kirigami.Units.smallSpacing
-            Text {
-                text: i18n("Space")
-                color: Kirigami.Theme.textColor
-                opacity: 0.6
-                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.64)
-                height: Math.round(Kirigami.Units.gridUnit * 1.6)
-                verticalAlignment: Text.AlignVCenter
-            }
-            Choice {
-                label: i18n("A new one")
-                on: newSession.workspaceIndex < 0
-                onPicked: newSession.workspaceIndex = -1
-            }
-            Repeater {
-                model: newSession.workspaces
-                Choice {
-                    required property var modelData
-                    required property int index
-                    label: String(modelData.label || modelData.id)
-                    on: newSession.workspaceIndex === index
-                    onPicked: newSession.workspaceIndex = index
-                }
-            }
-        }
-        Flow {
-            Layout.fillWidth: true
-            visible: newSession.projects.length > 0
-            spacing: Kirigami.Units.smallSpacing
-            Text {
-                text: i18n("Project")
-                color: Kirigami.Theme.textColor
-                opacity: 0.6
-                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.64)
-                height: Math.round(Kirigami.Units.gridUnit * 1.6)
-                verticalAlignment: Text.AlignVCenter
-            }
-            Choice {
-                label: i18n("None")
-                on: newSession.projectIndex < 0
-                onPicked: newSession.projectIndex = -1
-            }
-            Repeater {
-                model: newSession.projects
-                Choice {
-                    required property var modelData
-                    required property int index
-                    label: String(modelData.label || modelData.id)
-                    on: newSession.projectIndex === index
-                    onPicked: newSession.pickProject(index)
-                }
-            }
-        }
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: Math.round(Kirigami.Units.gridUnit * 2.3)
-            radius: 8
-            color: Qt.alpha(Kirigami.Theme.textColor, 0.06)
-            border.width: cwdField.activeFocus ? 1.5 : 1
-            border.color: cwdField.activeFocus ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.2)
-            Kirigami.Icon {
-                id: folderIcon
-                x: Kirigami.Units.largeSpacing
-                anchors.verticalCenter: parent.verticalCenter
-                source: "folder"
-                width: Kirigami.Units.iconSizes.small
-                height: width
-            }
-            Controls.TextField {
-                id: cwdField
-                anchors.left: folderIcon.right
-                anchors.right: parent.right
-                anchors.leftMargin: Kirigami.Units.smallSpacing
-                anchors.rightMargin: Kirigami.Units.smallSpacing
-                anchors.verticalCenter: parent.verticalCenter
-                background: null
-                color: Kirigami.Theme.textColor
-                placeholderTextColor: Qt.alpha(Kirigami.Theme.textColor, 0.45)
-                font.family: "monospace"
-                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.68)
-                placeholderText: i18n("The folder it works in")
-                onTextEdited: { newSession.folderFromProject = false; newSession.problem = ""; }
-            }
-        }
+            // ── What it should do ───────────────────────────────────────────
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: newSession.s1
 
-        // ── What ────────────────────────────────────────────────────────────
-        Step { label: i18n("What") }
-        Rectangle {
-            id: promptBox
-            Layout.fillWidth: true
-            implicitHeight: Math.min(Math.max(promptField.contentHeight + Kirigami.Units.gridUnit * 1.4,
-                                              Kirigami.Units.gridUnit * 5), Kirigami.Units.gridUnit * 11)
-            radius: 12
-            color: Qt.alpha(Kirigami.Theme.textColor, 0.06)
-            border.width: promptField.activeFocus ? 1.5 : 1
-            border.color: promptField.activeFocus ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.2)
-            Controls.ScrollView {
-                anchors.fill: parent
-                anchors.margins: 2
-                anchors.leftMargin: Kirigami.Units.largeSpacing
-                anchors.rightMargin: Kirigami.Units.smallSpacing
-                Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
-                Controls.TextArea {
-                    id: promptField
-                    background: null
-                    wrapMode: TextEdit.Wrap
-                    color: Kirigami.Theme.textColor
-                    placeholderTextColor: Qt.alpha(Kirigami.Theme.textColor, 0.45)
-                    selectionColor: Kirigami.Theme.highlightColor
-                    selectedTextColor: Kirigami.Theme.highlightedTextColor
-                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.76)
-                    topPadding: Kirigami.Units.smallSpacing * 2
-                    leftPadding: 0
-                    placeholderText: i18n("What should it do?")
-                    onTextChanged: newSession.problem = ""
+                FieldLabel { text: i18n("Prompt") }
+                PlasmaComponents.ScrollView {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(Math.max(promptField.contentHeight + promptField.topPadding
+                                                              + promptField.bottomPadding,
+                                                              Kirigami.Units.gridUnit * 5),
+                                                     Kirigami.Units.gridUnit * 11)
+                    PlasmaComponents.ScrollBar.horizontal.policy: PlasmaComponents.ScrollBar.AlwaysOff
+
+                    PlasmaComponents.TextArea {
+                        id: promptField
+                        wrapMode: TextEdit.Wrap
+                        Accessible.name: i18n("Prompt")
+                        onTextChanged: newSession.problem = ""
+                    }
                 }
             }
-        }
 
-        // ── Go ──────────────────────────────────────────────────────────────
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Kirigami.Units.largeSpacing
-
+            // ── Start ───────────────────────────────────────────────────────
+            // What went wrong, or what is still missing, or what Start will do.
             Text {
                 Layout.fillWidth: true
-                text: newSession.problem !== "" ? newSession.problem
-                    : newSession.ready ? "" : i18n("It needs someone to call, a folder and something to do.")
+                text: {
+                    if (newSession.problem !== "")
+                        return newSession.problem;
+                    if (!newSession.ready)
+                        return newSession.missing;
+                    const who = newSession.labelAt(newSession.harnesses, newSession.harnessIndex, i18n("an agent"));
+                    const where = newSession.labelAt(newSession.machines, newSession.machineIndex, i18n("this computer"));
+                    return newSession.workspaceIndex >= 0
+                        ? i18n("%1 on %2, in %3", who, where,
+                               newSession.labelAt(newSession.workspaces, newSession.workspaceIndex, ""))
+                        : i18n("%1 on %2", who, where);
+                }
+                textFormat: Text.PlainText
                 color: newSession.problem !== "" ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.textColor
-                opacity: newSession.problem !== "" ? 1 : 0.55
-                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.66)
+                opacity: newSession.problem !== "" ? 1 : 0.65
+                font: newSession.problem !== "" ? Kirigami.Theme.defaultFont : Kirigami.Theme.smallFont
                 wrapMode: Text.Wrap
             }
-            Rectangle {
-                id: go
-                implicitWidth: goText.implicitWidth + Kirigami.Units.gridUnit * 2.4
-                implicitHeight: Math.round(Kirigami.Units.gridUnit * 2.2)
-                radius: 8
-                opacity: newSession.ready ? 1 : 0.4
-                scale: goTap.pressed && newSession.ready ? 0.96 : 1
-                Behavior on scale { ScaleAnimator { duration: 80 } }
-                border.width: 1.5
-                border.color: "#fff2b8"
-                gradient: Gradient {
-                    GradientStop { position: 0; color: goHover.hovered && newSession.ready ? "#ffe07a" : "#f7d060" }
-                    GradientStop { position: 0.55; color: "#d9a02a" }
-                    GradientStop { position: 1; color: "#b97c0a" }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: newSession.s2
+
+                CardButton {
+                    id: go
+                    text: i18n("Start")
+                    kind: "primary"
+                    enabled: newSession.ready
+                    onTapped: if (newSession.ready) newSession.launch()
+                    Accessible.role: Accessible.Button
+                    Accessible.name: go.text
                 }
-                Text {
-                    id: goText
-                    anchors.centerIn: parent
-                    text: i18n("Summon")
-                    color: "#2a1c00"
-                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.82)
-                    font.weight: Font.Bold
-                }
-                HoverHandler { id: goHover; cursorShape: newSession.ready ? Qt.PointingHandCursor : Qt.ArrowCursor }
-                TapHandler { id: goTap; onTapped: if (newSession.ready) newSession.launch() }
-                Accessible.role: Accessible.Button
-                Accessible.name: goText.text
+                Item { Layout.fillWidth: true }
             }
         }
     }

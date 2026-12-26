@@ -1,8 +1,9 @@
 // i18n is injected by Plasma, so it is not declared in this file.
 // qmllint disable unqualified
-// Recap: what the agents did, from the daemon's own counts — the five totals,
-// one bar per local day, the busiest harnesses/machines/projects, and the
-// weekly recap's fixed fact lines. Every word in the facts comes from the
+// Recap: what the agents did while the reader was away, from the daemon's own
+// counts. The week's fixed fact lines come first, then the activity of a
+// chosen range: the five totals, one bar per local day, and the busiest
+// harnesses, machines and projects. Every word in the facts comes from the
 // daemon's templates and is drawn as plain text; nothing here invents a number.
 //
 // The stats and the week are two different calls (Recap1.Stats and .Week), so
@@ -31,6 +32,15 @@ Item {
     property bool loadingStats: false
     property bool loadingWeek: false
 
+    // The spacing scale (4, 8, 12, 16), the divider and the size of the
+    // monospace figures, as on Home.
+    readonly property real s1: Kirigami.Units.smallSpacing
+    readonly property real s2: Kirigami.Units.smallSpacing * 2
+    readonly property real s3: Kirigami.Units.smallSpacing * 3
+    readonly property real s4: Kirigami.Units.smallSpacing * 4
+    readonly property color line: Qt.alpha(Kirigami.Theme.textColor, 0.14)
+    readonly property real monoSize: Math.round(Kirigami.Units.gridUnit * 0.67)
+
     readonly property var rangeChoices: [
         { value: "today", label: i18n("Today") },
         { value: "week", label: i18n("This week") },
@@ -53,7 +63,16 @@ Item {
         Math.min(Kirigami.Units.gridUnit * 44,
                  column.implicitHeight + Kirigami.Units.largeSpacing * 2))
 
-    // Prediction of a bar's two parts, so the sessions segment sits on the red.
+    // Which week the facts are about, in words.
+    function weekWords() {
+        if (recap.offset === 0)
+            return i18n("this week");
+        if (recap.offset === 1)
+            return i18n("last week");
+        return i18n("%1 weeks ago", recap.offset);
+    }
+
+    // A bar's two parts: the errors sit on top of the sessions.
     function barTotalHeight(bar) {
         return Recap.barHeight(bar.total, recap.barMax, recap.chartHeight);
     }
@@ -199,51 +218,47 @@ Item {
 
     Component.onCompleted: recap.load()
 
-    // A range pill, as the game's menu choices are.
-    component Pill: Rectangle {
-        id: pill
-        property string label: ""
-        property bool on: false
-        signal picked()
 
-        implicitWidth: pillText.implicitWidth + Kirigami.Units.largeSpacing * 1.6
-        implicitHeight: Math.round(Kirigami.Units.gridUnit * 1.6)
-        radius: height / 2
-        color: pill.on ? Qt.alpha("#f5c542", 0.22)
-             : pillHover.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.14)
-             : Qt.alpha(Kirigami.Theme.textColor, 0.06)
-        border.width: pill.on ? 1.5 : 1
-        border.color: pill.on ? "#f5c542" : Qt.alpha(Kirigami.Theme.textColor, 0.16)
-        Behavior on color { ColorAnimation { duration: 120 } }
+    // ── The pieces the page is made of ───────────────────────────────────────
 
-        Text {
-            id: pillText
-            anchors.centerIn: parent
-            text: pill.label
-            color: Kirigami.Theme.textColor
-            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.7)
-            font.weight: pill.on ? Font.Bold : Font.Normal
-        }
-        HoverHandler { id: pillHover; cursorShape: Qt.PointingHandCursor }
-        TapHandler { onTapped: pill.picked() }
-        Accessible.role: Accessible.RadioButton
-        Accessible.name: pill.label
-        Accessible.checked: pill.on
+    // The line between two parts.
+    component Divider: Rectangle {
+        Layout.fillWidth: true
+        implicitHeight: 1
+        color: recap.line
     }
 
-    // One of the three breakdown lists: a name, its numbers, and a small bar.
+    component Quiet: Text {
+        color: Kirigami.Theme.textColor
+        opacity: 0.6
+        font: Kirigami.Theme.smallFont
+        textFormat: Text.PlainText
+    }
+
+    // A part's name.
+    component Heading: Text {
+        color: Kirigami.Theme.textColor
+        font.family: Kirigami.Theme.defaultFont.family
+        font.pointSize: Kirigami.Theme.defaultFont.pointSize
+        font.weight: Font.DemiBold
+        textFormat: Text.PlainText
+    }
+
+    // One of the three breakdown lists: a name, its numbers, and a thin bar
+    // for its share of the busiest.
     component StatList: ColumnLayout {
         id: list
         property string title: ""
         property var rows: []
         Layout.fillWidth: true
-        spacing: Kirigami.Units.smallSpacing
+        Layout.topMargin: recap.s4
+        Layout.leftMargin: recap.s1
+        Layout.rightMargin: recap.s1
+        spacing: recap.s2
 
-        PlasmaComponents.Label {
+        Quiet {
             Layout.fillWidth: true
             text: list.title
-            font.bold: true
-            textFormat: Text.PlainText
         }
         Repeater {
             model: list.rows
@@ -251,86 +266,103 @@ Item {
                 id: stat
                 required property var modelData
                 Layout.fillWidth: true
-                spacing: 1
+                spacing: recap.s1
 
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: Kirigami.Units.smallSpacing
+                    spacing: recap.s2
 
-                    PlasmaComponents.Label {
+                    Text {
                         Layout.fillWidth: true
                         text: String(stat.modelData.name)
+                        color: Kirigami.Theme.textColor
+                        font: Kirigami.Theme.defaultFont
                         elide: Text.ElideRight
                         textFormat: Text.PlainText
                     }
-                    PlasmaComponents.Label {
+                    Quiet {
+                        Layout.minimumWidth: Math.round(Kirigami.Units.gridUnit * 4)
                         text: i18np("%1 session", "%1 sessions", Number(stat.modelData.sessions))
-                        opacity: 0.7
-                        textFormat: Text.PlainText
+                        horizontalAlignment: Text.AlignRight
                     }
-                    PlasmaComponents.Label {
-                        visible: Number(stat.modelData.errors) > 0
-                        text: i18np("%1 error", "%1 errors", Number(stat.modelData.errors))
+                    // A column of its own, empty where nothing went wrong.
+                    Text {
+                        Layout.minimumWidth: Math.round(Kirigami.Units.gridUnit * 3)
+                        text: Number(stat.modelData.errors) > 0
+                            ? i18np("%1 error", "%1 errors", Number(stat.modelData.errors)) : ""
                         color: Kirigami.Theme.negativeTextColor
+                        font: Kirigami.Theme.smallFont
+                        horizontalAlignment: Text.AlignRight
                         textFormat: Text.PlainText
                     }
-                    PlasmaComponents.Label {
+                    Text {
+                        Layout.minimumWidth: Math.round(Kirigami.Units.gridUnit * 4.5)
                         text: String(stat.modelData.worked)
-                        opacity: 0.55
+                        color: Kirigami.Theme.textColor
+                        opacity: 0.6
+                        font.family: "monospace"
+                        font.pixelSize: recap.monoSize
+                        horizontalAlignment: Text.AlignRight
                         textFormat: Text.PlainText
                     }
                 }
                 Rectangle {
                     id: track
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 3
-                    radius: 1.5
-                    color: Qt.alpha(Kirigami.Theme.textColor, 0.1)
+                    Layout.preferredHeight: 4
+                    radius: 2
+                    color: Qt.alpha(Kirigami.Theme.textColor, 0.15)
 
                     Rectangle {
                         width: Math.round(track.width * Number(stat.modelData.shareOfMax || 0))
                         height: parent.height
                         radius: parent.radius
-                        color: "#f5c542"
+                        color: Qt.alpha(Kirigami.Theme.textColor, 0.7)
                     }
                 }
             }
         }
-        PlasmaComponents.Label {
+        Quiet {
             Layout.fillWidth: true
             visible: list.rows.length === 0
             text: i18n("Nothing in this range.")
-            opacity: 0.6
-            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
         }
     }
 
     Controls.ScrollView {
+        id: scroll
         anchors.fill: parent
         Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
+        // The page is as wide as the view and no wider: it scrolls one way.
+        contentWidth: availableWidth
         clip: true
 
         ColumnLayout {
             id: column
-            width: parent.width
-            spacing: Kirigami.Units.largeSpacing
+            width: scroll.availableWidth
+            spacing: 0
 
+            // ── The page's name and Refresh ──────────────────────────────────
             RowLayout {
                 Layout.fillWidth: true
-                spacing: Kirigami.Units.smallSpacing
+                Layout.preferredHeight: Math.round(Kirigami.Units.gridUnit * 2.25)
+                spacing: recap.s2
 
-                PlasmaComponents.Label {
+                Text {
                     Layout.fillWidth: true
+                    Layout.leftMargin: recap.s1
                     text: i18n("Recap")
-                    font.bold: true
-                    font.pointSize: Math.round(Kirigami.Theme.defaultFont.pointSize * 1.2)
+                    color: Kirigami.Theme.textColor
+                    font.family: Kirigami.Theme.defaultFont.family
+                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.15
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
                     textFormat: Text.PlainText
                 }
-                PlasmaComponents.Label {
+                Quiet {
                     visible: recap.loadingStats || recap.loadingWeek
                     text: i18n("Reading…")
-                    opacity: 0.55
-                    textFormat: Text.PlainText
                 }
                 PlasmaComponents.ToolButton {
                     icon.name: "view-refresh"
@@ -338,27 +370,16 @@ Item {
                     display: PlasmaComponents.AbstractButton.IconOnly
                     enabled: recap.daemon !== null
                     onClicked: recap.load()
+                    PlasmaComponents.ToolTip.text: text
+                    PlasmaComponents.ToolTip.visible: hovered
+                    PlasmaComponents.ToolTip.delay: 500
                 }
             }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Kirigami.Units.smallSpacing
-
-                Repeater {
-                    model: recap.rangeChoices
-                    delegate: Pill {
-                        required property var modelData
-                        label: String(modelData.label)
-                        on: recap.range === String(modelData.value)
-                        onPicked: recap.chooseRange(String(modelData.value))
-                    }
-                }
-                Item { Layout.fillWidth: true }
-            }
+            Divider {}
 
             Notice {
                 Layout.fillWidth: true
+                Layout.topMargin: recap.s2
                 visible: recap.error !== ""
                 kind: "error"
                 text: recap.error
@@ -366,6 +387,7 @@ Item {
 
             Notice {
                 Layout.fillWidth: true
+                Layout.topMargin: recap.s2
                 visible: recap.daemon === null
                 kind: "warning"
                 text: i18n("Coucou is not running, so there is no recap to read.")
@@ -373,9 +395,11 @@ Item {
 
             PlasmaComponents.Label {
                 Layout.fillWidth: true
+                Layout.topMargin: recap.s3
+                Layout.leftMargin: recap.s1
                 visible: recap.daemon !== null && recap.unavailable
                 text: i18n("This Coucou does not have a recap yet.")
-                opacity: 0.7
+                opacity: 0.6
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
             }
@@ -383,37 +407,131 @@ Item {
             ColumnLayout {
                 Layout.fillWidth: true
                 visible: recap.daemon !== null && !recap.unavailable
-                spacing: Kirigami.Units.largeSpacing
+                spacing: 0
 
-                // ── The five numbers ────────────────────────────────────────
+                // ── The week, in the daemon's own sentences ─────────────────
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: Kirigami.Units.smallSpacing
+                    Layout.topMargin: recap.s2
+                    Layout.leftMargin: recap.s1
+                    spacing: recap.s2
+
+                    Heading {
+                        text: recap.weekLabel !== "" ? recap.weekLabel : i18n("The week")
+                    }
+                    Quiet {
+                        Layout.fillWidth: true
+                        text: recap.week !== null ? recap.weekWords() : ""
+                        elide: Text.ElideRight
+                    }
+                    PlasmaComponents.ToolButton {
+                        icon.name: "go-previous"
+                        text: i18n("Previous week")
+                        display: PlasmaComponents.AbstractButton.IconOnly
+                        onClicked: recap.stepWeek(1)
+                        PlasmaComponents.ToolTip.text: text
+                        PlasmaComponents.ToolTip.visible: hovered
+                        PlasmaComponents.ToolTip.delay: 500
+                    }
+                    PlasmaComponents.ToolButton {
+                        icon.name: "go-next"
+                        text: i18n("Next week")
+                        display: PlasmaComponents.AbstractButton.IconOnly
+                        enabled: recap.offset > 0
+                        onClicked: recap.stepWeek(-1)
+                        PlasmaComponents.ToolTip.text: text
+                        PlasmaComponents.ToolTip.visible: hovered
+                        PlasmaComponents.ToolTip.delay: 500
+                    }
+                }
+
+                Repeater {
+                    model: recap.facts
+                    delegate: Text {
+                        required property string modelData
+                        Layout.fillWidth: true
+                        Layout.topMargin: recap.s1
+                        Layout.leftMargin: recap.s1
+                        Layout.rightMargin: recap.s1
+                        text: modelData
+                        color: Kirigami.Theme.textColor
+                        font: Kirigami.Theme.defaultFont
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                    }
+                }
+                Quiet {
+                    Layout.fillWidth: true
+                    Layout.topMargin: recap.s1
+                    Layout.leftMargin: recap.s1
+                    Layout.rightMargin: recap.s1
+                    visible: recap.week !== null && recap.facts.length === 0
+                    text: i18n("No activity this week.")
+                    wrapMode: Text.Wrap
+                }
+
+                Divider { Layout.topMargin: recap.s4 }
+
+                // ── The activity of a chosen range ──────────────────────────
+                Heading {
+                    Layout.fillWidth: true
+                    Layout.topMargin: recap.s3
+                    Layout.leftMargin: recap.s1
+                    text: i18n("Activity")
+                }
+
+                Flow {
+                    Layout.fillWidth: true
+                    Layout.topMargin: recap.s2
+                    Layout.leftMargin: recap.s1
+                    Layout.rightMargin: recap.s1
+                    spacing: recap.s1
+
+                    Repeater {
+                        model: recap.rangeChoices
+                        delegate: CardButton {
+                            id: choice
+                            required property var modelData
+                            readonly property bool on: recap.range === String(choice.modelData.value)
+                            text: String(choice.modelData.label)
+                            kind: choice.on ? "selected" : "normal"
+                            onTapped: recap.chooseRange(String(choice.modelData.value))
+                            HoverHandler { cursorShape: Qt.PointingHandCursor }
+                            Accessible.role: Accessible.RadioButton
+                            Accessible.name: choice.text
+                            Accessible.checked: choice.on
+                            Accessible.onPressAction: recap.chooseRange(String(choice.modelData.value))
+                        }
+                    }
+                }
+
+                // The five totals, each a name and its figure, on one line that wraps.
+                Flow {
+                    Layout.fillWidth: true
+                    Layout.topMargin: recap.s3
+                    Layout.leftMargin: recap.s1
+                    Layout.rightMargin: recap.s1
+                    spacing: recap.s4
 
                     Repeater {
                         model: recap.totals
-                        delegate: ColumnLayout {
+                        delegate: Row {
                             id: total
                             required property var modelData
-                            Layout.fillWidth: true
-                            spacing: 0
+                            readonly property bool wrong: String(total.modelData.key) === "errors"
+                                                          && String(total.modelData.value) !== "0"
+                            spacing: recap.s1
 
-                            PlasmaComponents.Label {
-                                Layout.fillWidth: true
-                                text: String(total.modelData.value)
-                                font.bold: true
-                                font.pointSize: Math.round(Kirigami.Theme.defaultFont.pointSize * 1.7)
-                                horizontalAlignment: Text.AlignHCenter
-                                elide: Text.ElideRight
-                                textFormat: Text.PlainText
-                            }
-                            PlasmaComponents.Label {
-                                Layout.fillWidth: true
+                            Quiet {
+                                id: totalLabel
                                 text: String(total.modelData.label)
-                                opacity: 0.55
-                                font.pointSize: Math.round(Kirigami.Theme.defaultFont.pointSize * 0.8)
-                                horizontalAlignment: Text.AlignHCenter
+                            }
+                            Text {
+                                text: String(total.modelData.value)
+                                color: total.wrong ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.textColor
+                                font: Kirigami.Theme.defaultFont
                                 textFormat: Text.PlainText
+                                anchors.baseline: totalLabel.baseline
                             }
                         }
                     }
@@ -422,40 +540,38 @@ Item {
                 // ── Per day ────────────────────────────────────────────────
                 ColumnLayout {
                     Layout.fillWidth: true
+                    Layout.topMargin: recap.s4
+                    Layout.leftMargin: recap.s1
+                    Layout.rightMargin: recap.s1
                     visible: recap.stats !== null
-                    spacing: Kirigami.Units.smallSpacing
+                    spacing: recap.s2
 
-                    RowLayout {
+                    Quiet {
                         Layout.fillWidth: true
-                        PlasmaComponents.Label {
-                            Layout.fillWidth: true
-                            text: i18n("Sessions per day")
-                            font.bold: true
-                            textFormat: Text.PlainText
-                        }
-                        PlasmaComponents.Label {
-                            text: Recap.rangeLabel(recap.range)
-                            opacity: 0.55
-                            textFormat: Text.PlainText
-                        }
+                        text: i18n("Sessions per day")
                     }
 
-                    PlasmaComponents.Label {
+                    Quiet {
                         Layout.fillWidth: true
                         visible: !recap.hasActivity
                         text: i18n("No activity in this range.")
-                        opacity: 0.65
                         wrapMode: Text.Wrap
-                        textFormat: Text.PlainText
                     }
 
                     Flickable {
+                        id: chart
+                        // As wide as the room allows, between 7 and 24 pixels a
+                        // day; a long range scrolls sideways.
+                        readonly property real barWidth: recap.bars.length === 0 ? 7
+                            : Math.max(7, Math.min(24, Math.floor(
+                                (chart.width - 2 * (recap.bars.length - 1)) / recap.bars.length)))
                         Layout.fillWidth: true
                         Layout.preferredHeight: recap.chartHeight + 10
                         visible: recap.hasActivity && recap.bars.length > 0
                         clip: true
                         contentWidth: Math.max(width, chartRow.width)
                         contentHeight: height
+                        boundsBehavior: Flickable.StopAtBounds
                         Controls.ScrollBar.horizontal: Controls.ScrollBar {}
 
                         Row {
@@ -467,21 +583,21 @@ Item {
                                 delegate: Item {
                                     id: bar
                                     required property var modelData
-                                    width: 7
+                                    width: chart.barWidth
                                     height: recap.chartHeight
 
                                     Rectangle {
                                         anchors.bottom: parent.bottom
                                         width: parent.width
                                         height: recap.barSessionHeight(bar.modelData)
-                                        color: "#f5c542"
+                                        color: Qt.alpha(Kirigami.Theme.textColor, 0.7)
                                     }
                                     Rectangle {
                                         anchors.bottom: parent.bottom
                                         anchors.bottomMargin: recap.barSessionHeight(bar.modelData)
                                         width: parent.width
                                         height: recap.barErrorHeight(bar.modelData)
-                                        color: "#e0484c"
+                                        color: Kirigami.Theme.negativeTextColor
                                     }
                                 }
                             }
@@ -491,126 +607,68 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         visible: recap.bars.length > 0
-                        PlasmaComponents.Label {
+                        spacing: recap.s2
+                        Quiet {
                             text: recap.bars.length > 0 ? Recap.dayLabel(recap.bars[0].date) : ""
-                            opacity: 0.55
-                            textFormat: Text.PlainText
                         }
                         Item { Layout.fillWidth: true }
-                        PlasmaComponents.Label {
+                        Quiet {
                             text: recap.bars.length > 0
                                 ? Recap.dayLabel(recap.bars[recap.bars.length - 1].date) : ""
-                            opacity: 0.55
-                            textFormat: Text.PlainText
                         }
                     }
                     RowLayout {
                         visible: recap.hasActivity
-                        spacing: Kirigami.Units.smallSpacing
-                        Rectangle { Layout.preferredWidth: 8; Layout.preferredHeight: 8; radius: 2; color: "#f5c542" }
-                        PlasmaComponents.Label { text: i18n("sessions"); opacity: 0.6 }
-                        Rectangle { Layout.preferredWidth: 8; Layout.preferredHeight: 8; radius: 2; color: "#e0484c" }
-                        PlasmaComponents.Label { text: i18n("errors"); opacity: 0.6 }
+                        spacing: recap.s1
+                        Rectangle {
+                            Layout.preferredWidth: 8
+                            Layout.preferredHeight: 8
+                            radius: 2
+                            color: Qt.alpha(Kirigami.Theme.textColor, 0.7)
+                        }
+                        Quiet { text: i18n("sessions") }
+                        Rectangle {
+                            Layout.leftMargin: recap.s2
+                            Layout.preferredWidth: 8
+                            Layout.preferredHeight: 8
+                            radius: 2
+                            color: Kirigami.Theme.negativeTextColor
+                        }
+                        Quiet { text: i18n("errors") }
                         Item { Layout.fillWidth: true }
                     }
                 }
 
                 // ── By harness, machine and project ─────────────────────────
-                StatList {
-                    title: i18n("Harnesses")
-                    rows: recap.harnessRows
-                }
-                StatList {
-                    title: i18n("Machines")
-                    rows: recap.machineRows
-                }
-                StatList {
-                    title: i18n("Projects")
-                    rows: recap.projectRows
-                }
-
-                // ── The weekly recap ───────────────────────────────────────
-                FFWindow {
+                // Side by side where there is room for three, else one
+                // under the other.
+                GridLayout {
                     Layout.fillWidth: true
-                    implicitHeight: weekColumn.implicitHeight + Kirigami.Units.largeSpacing * 2
+                    columns: column.width >= Kirigami.Units.gridUnit * 56 ? 3 : 1
+                    columnSpacing: recap.s4
+                    rowSpacing: 0
 
-                    ColumnLayout {
-                        id: weekColumn
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.margins: Kirigami.Units.largeSpacing
-                        spacing: Kirigami.Units.smallSpacing
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Kirigami.Units.smallSpacing
-
-                            Item {
-                                implicitWidth: Math.round(Kirigami.Units.gridUnit * 1.8)
-                                implicitHeight: implicitWidth
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "‹"
-                                    color: "#ffe9a3"
-                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 1.4)
-                                }
-                                HoverHandler { cursorShape: Qt.PointingHandCursor }
-                                TapHandler { onTapped: recap.stepWeek(1) }
-                                Accessible.role: Accessible.Button
-                                Accessible.name: i18n("Previous week")
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                text: recap.weekLabel !== "" ? recap.weekLabel : i18n("The week")
-                                color: "#ffffff"
-                                style: Text.Outline
-                                styleColor: "#0a1030"
-                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.78)
-                                font.weight: Font.DemiBold
-                                horizontalAlignment: Text.AlignHCenter
-                                textFormat: Text.PlainText
-                            }
-                            Item {
-                                implicitWidth: Math.round(Kirigami.Units.gridUnit * 1.8)
-                                implicitHeight: implicitWidth
-                                opacity: recap.offset > 0 ? 1 : 0.3
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "›"
-                                    color: "#ffe9a3"
-                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 1.4)
-                                }
-                                HoverHandler { cursorShape: Qt.PointingHandCursor }
-                                TapHandler { enabled: recap.offset > 0; onTapped: recap.stepWeek(-1) }
-                                Accessible.role: Accessible.Button
-                                Accessible.name: i18n("Next week")
-                            }
-                        }
-
-                        Repeater {
-                            model: recap.facts
-                            delegate: Text {
-                                required property string modelData
-                                Layout.fillWidth: true
-                                text: modelData
-                                color: "#eef2fb"
-                                wrapMode: Text.Wrap
-                                textFormat: Text.PlainText
-                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.7)
-                            }
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            visible: recap.week !== null && recap.facts.length === 0
-                            text: i18n("No activity this week.")
-                            color: "#c9d3e6"
-                            wrapMode: Text.Wrap
-                            textFormat: Text.PlainText
-                            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.7)
-                        }
+                    StatList {
+                        Layout.alignment: Qt.AlignTop
+                        Layout.preferredWidth: 1
+                        title: i18n("Harnesses")
+                        rows: recap.harnessRows
+                    }
+                    StatList {
+                        Layout.alignment: Qt.AlignTop
+                        Layout.preferredWidth: 1
+                        title: i18n("Machines")
+                        rows: recap.machineRows
+                    }
+                    StatList {
+                        Layout.alignment: Qt.AlignTop
+                        Layout.preferredWidth: 1
+                        title: i18n("Projects")
+                        rows: recap.projectRows
                     }
                 }
+
+                Item { Layout.preferredHeight: recap.s3 }
             }
         }
     }

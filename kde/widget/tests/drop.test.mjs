@@ -125,7 +125,7 @@ test("the session picker puts the ones that need a person first", () => {
     { id: "", title: "no id" }
   ]);
   assert.deepEqual(rows.map((r) => r.id), ["b", "c", "a"]);
-  assert.equal(rows[0].label, "blocked one — Claude Code");
+  assert.equal(rows[0].label, "blocked one, Claude Code");
 });
 
 // ── The storage card ────────────────────────────────────────────────────────

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const src = readFileSync(new URL("../org.coucou.panel/contents/code/home.js", import.meta.url), "utf8").replace(".pragma library", "");
-const H = new Function(`${src}; return { outline, tabName, battles, spaces, mood, startsFolded, columnCount };`)();
+const H = new Function(`${src}; return { outline, tabName, battles, spaces, mood, startsFolded, columnCount, statusToken, folderName, taskLine, requestsBySession, strayRequests };`)();
 
 const s = (id, state, tab) => ({ id, state, seen: true, pane: tab ? { tab } : null });
 const group = { workspaces: [
@@ -73,4 +73,36 @@ test("tabs side by side: one row per space with several tabs", () => {
     assert.equal(H.columnCount(700, 300, 5, 3), 2);
     assert.equal(H.columnCount(200, 300, 5, 3), 1);
     assert.equal(H.columnCount(2000, 300, 2, 3), 2);
+});
+
+test("a row's status word", () => {
+    assert.equal(H.statusToken({ state: "blocked" }), "needs");
+    assert.equal(H.statusToken({ state: "error" }), "error");
+    assert.equal(H.statusToken({ state: "working" }), "working");
+    assert.equal(H.statusToken({ state: "done", seen: false }), "done");
+    assert.equal(H.statusToken({ state: "done", seen: true }), "idle");
+    assert.equal(H.statusToken({ state: "gone" }), "gone");
+    assert.equal(H.statusToken({}), "idle");
+    assert.equal(H.statusToken(null), "idle");
+});
+
+test("the line under a session's name", () => {
+    assert.equal(H.folderName("/srv/work/thing/"), "thing");
+    assert.equal(H.folderName("thing"), "thing");
+    assert.equal(H.folderName(""), "");
+    assert.equal(H.taskLine({ state: "working", cwd: "/srv/a" }, "Edit main.rs"), "Edit main.rs");
+    assert.equal(H.taskLine({ state: "working", cwd: "/srv/a" }, ""), "a");
+    assert.equal(H.taskLine({ state: "idle", cwd: "/srv/a" }, "Edit main.rs"), "a");
+});
+
+test("requests go to their session's row, or above the list when it has none", () => {
+    const requests = [{ id: "r1", session: "b" }, { id: "r2", session: "zzz" }, { id: "r3", session: "b" }, { id: "r4", session: "a" }];
+    const by = H.requestsBySession(requests);
+    assert.deepEqual(by.b.map(r => r.id), ["r1", "r3"]);
+    // Space w1 folded: its sessions have no row, so their requests are strays.
+    const folded = H.outline(group, { "space:w1": true }, "open", "", false);
+    assert.deepEqual(H.strayRequests(requests, folded).map(r => r.id), ["r1", "r2", "r3", "r4"]);
+    const open = H.outline(group, {}, "open", "", false);
+    assert.deepEqual(H.strayRequests(requests, open).map(r => r.id), ["r2"]);
+    assert.deepEqual(H.strayRequests([], open), []);
 });
