@@ -1,8 +1,9 @@
 // The dashboard as a drawer: a layer-shell window of the panel's own process,
 // held against the left or the right edge of the screen and as tall as the
-// room the panels leave. Its ground is the Plasma style's own: the same
-// background, translucency and blur as the panel's popups, with the style's
-// edge along the inner side only. It appears and goes at once.
+// room the panels leave. Its ground is the panel's own: the Plasma style's
+// panel background, as see-through as the panels are, over the compositor's
+// blur, with the style's edge along the inner side only. How it comes and
+// goes is the compositor's business (linux/kde/kwin-effect/coucou-drawer).
 //
 // It closes when another window is clicked (unless it is kept open), on
 // Escape, and when whoever opened it asks again. Its inner edge can be dragged
@@ -14,6 +15,7 @@ import QtQuick
 import QtQuick.Window
 import org.kde.layershell as LayerShell
 import org.kde.kirigami as Kirigami
+import org.kde.ksvg as KSvg
 import org.kde.plasma.core as PlasmaCore
 
 PlasmaCore.Window {
@@ -42,9 +44,21 @@ PlasmaCore.Window {
     // it mean "the user went elsewhere".
     property bool held: false
 
-    // The style draws its frame on the inner edge alone: the other three
-    // sides lie against the screen's edge and the panels.
-    borders: drawer.side === "right" ? Qt.LeftEdge : Qt.RightEdge
+    // The window is Plasma's for one thing only: it asks the compositor for
+    // the blur behind it. Its own ground is the style's popup background,
+    // which is more opaque than a panel, so that is faded out and the panel's
+    // background is drawn in its place (the popup does the same to follow its
+    // opacity setting). No frame of its own, hence no padding.
+    // (No edge at all, written as a sum: a bare 0 is not taken as a set of edges.)
+    borders: Qt.TopEdge & Qt.BottomEdge
+    function clearGround() {
+        const items = drawer.contentItem ? drawer.contentItem.children : [];
+        for (let i = 0; i < items.length; i++) {
+            if (String(items[i]).indexOf("DialogBackground") >= 0)
+                items[i].opacity = 0;
+        }
+    }
+    Component.onCompleted: drawer.clearGround()
     height: Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight : 800
 
     LayerShell.Window.scope: "coucou-dashboard"
@@ -63,6 +77,7 @@ PlasmaCore.Window {
     LayerShell.Window.wantsToBeOnActiveScreen: true
 
     onVisibleChanged: {
+        drawer.clearGround();
         drawer.held = false;
         drawer.engaged = false;
         if (drawer.visible && drawer.takesFocus)
@@ -88,13 +103,32 @@ PlasmaCore.Window {
             drawer.closeAsked();
     }
 
-    // Laid out by the window inside the style's frame.
+    // The window lays its main item out inside the popup style's padding,
+    // which it keeps even without a frame; the drawer's own ground and
+    // contents take the whole window.
     mainItem: Item {
+      Item {
         id: frame
+        x: -drawer.leftPadding
+        y: -drawer.topPadding
+        width: drawer.width
+        height: drawer.height
+
+        // The panel's background, with its edge on the inner side alone: the
+        // other three sides lie against the screen's edge and the panels.
+        KSvg.FrameSvgItem {
+            id: ground
+            anchors.fill: parent
+            imagePath: "widgets/panel-background"
+            prefix: [drawer.side === "right" ? "east" : "west", ""]
+            enabledBorders: drawer.side === "right" ? KSvg.FrameSvg.LeftBorder : KSvg.FrameSvg.RightBorder
+        }
 
         FocusScope {
             id: host
             anchors.fill: parent
+            anchors.leftMargin: drawer.side === "right" ? ground.margins.left : 0
+            anchors.rightMargin: drawer.side === "right" ? 0 : ground.margins.right
             focus: true
             Kirigami.Theme.colorSet: Kirigami.Theme.Window
             Kirigami.Theme.inherit: false
@@ -149,5 +183,6 @@ PlasmaCore.Window {
             }
             hoverEnabled: true
         }
+      }
     }
 }

@@ -1,0 +1,13 @@
+{
+    "KPackageStructure": "KWin/Effect",
+    "KPlugin": {
+        "Category": "Appearance",
+        "Description": "Slides the Coucou dashboard in from its screen edge, and out again",
+        "EnabledByDefault": true,
+        "Id": "coucou-drawer",
+        "License": "MIT",
+        "Name": "Coucou Dashboard Drawer"
+    },
+    "X-KDE-Ordering": 60,
+    "X-Plasma-API": "javascript"
+}
