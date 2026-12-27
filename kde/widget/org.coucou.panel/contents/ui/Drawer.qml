@@ -1,7 +1,8 @@
 // The dashboard as a drawer: a layer-shell window of the panel's own process,
 // held against the left or the right edge of the screen and as tall as the
-// room the panels leave. A solid surface with one line along its inner edge;
-// it appears and goes at once.
+// room the panels leave. Its ground is the Plasma style's own: the same
+// background, translucency and blur as the panel's popups, with the style's
+// edge along the inner side only. It appears and goes at once.
 //
 // It closes when another window is clicked (unless it is kept open), on
 // Escape, and when whoever opened it asks again. Its inner edge can be dragged
@@ -13,8 +14,9 @@ import QtQuick
 import QtQuick.Window
 import org.kde.layershell as LayerShell
 import org.kde.kirigami as Kirigami
+import org.kde.plasma.core as PlasmaCore
 
-Window {
+PlasmaCore.Window {
     id: drawer
 
     // left | right
@@ -40,8 +42,9 @@ Window {
     // it mean "the user went elsewhere".
     property bool held: false
 
-    color: host.Kirigami.Theme.backgroundColor
-    flags: Qt.FramelessWindowHint
+    // The style draws its frame on the inner edge alone: the other three
+    // sides lie against the screen's edge and the panels.
+    borders: drawer.side === "right" ? Qt.LeftEdge : Qt.RightEdge
     height: Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight : 800
 
     LayerShell.Window.scope: "coucou-dashboard"
@@ -85,72 +88,66 @@ Window {
             drawer.closeAsked();
     }
 
-    FocusScope {
-        id: host
-        anchors.fill: parent
-        anchors.leftMargin: drawer.side === "right" ? 1 : 0
-        anchors.rightMargin: drawer.side === "right" ? 0 : 1
-        focus: true
-        Kirigami.Theme.colorSet: Kirigami.Theme.Window
-        Kirigami.Theme.inherit: false
-        // A page that uses Escape itself (a field, a menu) gets it first.
-        Keys.onEscapePressed: drawer.closeAsked()
-    }
+    // Laid out by the window inside the style's frame.
+    mainItem: Item {
+        id: frame
 
-    // Sees every press without taking it: what is under it still gets the click.
-    Item {
-        anchors.fill: parent
-        z: 1000
-        TapHandler {
-            acceptedButtons: Qt.AllButtons
-            gesturePolicy: TapHandler.DragThreshold
-            onPressedChanged: if (pressed) drawer.engage()
-        }
-    }
-
-    // The line along the inner edge.
-    Rectangle {
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        x: drawer.side === "right" ? 0 : parent.width - 1
-        width: 1
-        color: Qt.alpha(host.Kirigami.Theme.textColor, 0.2)
-    }
-
-    // The grip on the inner edge.
-    MouseArea {
-        id: grip
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        x: drawer.side === "right" ? 0 : parent.width - width
-        width: 6
-        cursorShape: Qt.SizeHorCursor
-        preventStealing: true
-        // The width the pointer asks for, while it is held.
-        property int wanted: 0
-        function ask(mouseX) {
-            // Scene x: the pointer's place across the window.
-            const sceneX = grip.x + mouseX;
-            const width = drawer.side === "right" ? drawer.width - sceneX : sceneX;
-            grip.wanted = Math.round(Math.max(drawer.minimumDrawerWidth,
-                                              Math.min(drawer.maximumDrawerWidth, width)));
-        }
-        onPressed: function (mouse) { grip.ask(mouse.x) }
-        onPositionChanged: function (mouse) { if (grip.pressed) grip.ask(mouse.x) }
-        onReleased: {
-            if (grip.wanted > 0 && Math.abs(grip.wanted - drawer.width) > 2)
-                drawer.widthPicked(grip.wanted);
-            grip.wanted = 0;
+        FocusScope {
+            id: host
+            anchors.fill: parent
+            focus: true
+            Kirigami.Theme.colorSet: Kirigami.Theme.Window
+            Kirigami.Theme.inherit: false
+            // A page that uses Escape itself (a field, a menu) gets it first.
+            Keys.onEscapePressed: drawer.closeAsked()
         }
 
-        Rectangle {
+        // Sees every press without taking it: what is under it still gets the click.
+        Item {
+            anchors.fill: parent
+            z: 1000
+            TapHandler {
+                acceptedButtons: Qt.AllButtons
+                gesturePolicy: TapHandler.DragThreshold
+                onPressedChanged: if (pressed) drawer.engage()
+            }
+        }
+
+        // The grip on the inner edge.
+        MouseArea {
+            id: grip
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             x: drawer.side === "right" ? 0 : parent.width - width
-            width: 2
-            visible: grip.pressed || grip.containsMouse
-            color: host.Kirigami.Theme.highlightColor
+            width: 6
+            cursorShape: Qt.SizeHorCursor
+            preventStealing: true
+            // The width the pointer asks for, while it is held.
+            property int wanted: 0
+            function ask(mouseX) {
+                // The pointer's place across the window.
+                const sceneX = frame.x + grip.x + mouseX;
+                const width = drawer.side === "right" ? drawer.width - sceneX : sceneX;
+                grip.wanted = Math.round(Math.max(drawer.minimumDrawerWidth,
+                                                  Math.min(drawer.maximumDrawerWidth, width)));
+            }
+            onPressed: function (mouse) { grip.ask(mouse.x) }
+            onPositionChanged: function (mouse) { if (grip.pressed) grip.ask(mouse.x) }
+            onReleased: {
+                if (grip.wanted > 0 && Math.abs(grip.wanted - drawer.width) > 2)
+                    drawer.widthPicked(grip.wanted);
+                grip.wanted = 0;
+            }
+
+            Rectangle {
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                x: drawer.side === "right" ? 0 : parent.width - width
+                width: 2
+                visible: grip.pressed || grip.containsMouse
+                color: host.Kirigami.Theme.highlightColor
+            }
+            hoverEnabled: true
         }
-        hoverEnabled: true
     }
 }

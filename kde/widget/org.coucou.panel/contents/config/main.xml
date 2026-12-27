@@ -36,8 +36,8 @@
     <entry name="toolLines" type="Int"><default>3</default></entry>
     <!-- Transparency, in percent of opaque. popupOpacity fades the popup's own
          background (the desktop behind it stays blurred by the compositor);
-         groundOpacity the conversation's colour-scheme ground. The drawer is
-         always opaque. -->
+         groundOpacity the conversation's colour-scheme ground. The drawer has
+         the Plasma style's own background, as the panel's popups. -->
     <!-- How the dashboard opens from a panel: "drawer" (against a screen
          edge, as tall as the screen allows) or "popup" (under the panel).
          drawerSide is "left" or "right"; a screen edge that opens the

@@ -189,7 +189,7 @@ KCM.SimpleKCM {
             }
             Controls.Label {
                 Layout.maximumWidth: Kirigami.Units.gridUnit * 22
-                text: i18n("100 % is opaque. The drawer is always opaque; this is for the popup. What shows through the popup is blurred by the desktop's own Blur effect; its strength is set for all windows in Desktop Effects. The conversation ground applies to a colour scheme other than “Follow the desktop”.")
+                text: i18n("100 % is opaque. The drawer always has the Plasma style's own background; this slider is for the popup. What shows through the popup is blurred by the desktop's own Blur effect; its strength is set for all windows in Desktop Effects. The conversation ground applies to a colour scheme other than “Follow the desktop”.")
                 wrapMode: Text.Wrap
                 opacity: 0.7
             }
